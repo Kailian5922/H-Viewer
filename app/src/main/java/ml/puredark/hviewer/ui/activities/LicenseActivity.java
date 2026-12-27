@@ -37,13 +37,24 @@ public class LicenseActivity extends BaseActivity {
         setContentView(R.layout.activity_text);
         ButterKnife.bind(this);
         MDStatusBarCompat.setSwipeBackToolBar(this, coordinatorLayout, appbar, toolbar);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            int surfaceColor = android.support.v4.content.ContextCompat.getColor(this, R.color.m3e_surface);
+            getWindow().setStatusBarColor(surfaceColor);
+            getWindow().setNavigationBarColor(surfaceColor);
+            int flags = getWindow().getDecorView().getSystemUiVisibility()
+                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                flags |= 0x00000010; // View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
 
         setSupportActionBar(toolbar);
         getSupportActionBar().setDisplayShowTitleEnabled(false);
 
         setContainer(coordinatorLayout);
-        /* 为返回按钮加载图标 */
         setReturnButton(btnReturn);
+        btnReturn.setImageResource(R.drawable.ic_arrow_back_dark);
 
         tvTitle.setText("开源协议");
 

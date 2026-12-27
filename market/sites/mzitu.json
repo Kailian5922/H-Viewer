@@ -1,0 +1,127 @@
+{
+ "title": "妹子图",
+ "indexUrl": "https://mzitu.click/api/groups?sort=latest",
+ "galleryUrl": "https://mzitu.click/api/groups/{idCode:}",
+ "flag": "noTag|noRating|preloadGallery",
+ "header": "Referer:https://mzitu.click/",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "最新",
+   "url": "https://mzitu.click/api/groups?sort=latest"
+  },
+  {
+   "cid": 2,
+   "title": "热门",
+   "url": "https://mzitu.click/api/groups?sort=popular&period=all"
+  },
+  {
+   "cid": 3,
+   "title": "最新2",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI2NTMiLCJ2YWx1ZSI6IjIwMjYtMTItMjVUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  },
+  {
+   "cid": 4,
+   "title": "最新3",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI2MjkiLCJ2YWx1ZSI6IjIwMjYtMTItMjVUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  },
+  {
+   "cid": 5,
+   "title": "最新4",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI2MDUiLCJ2YWx1ZSI6IjIwMjYtMTItMjJUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  },
+  {
+   "cid": 6,
+   "title": "最新5",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI1ODEiLCJ2YWx1ZSI6IjIwMjYtMTItMjFUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  },
+  {
+   "cid": 7,
+   "title": "最新6",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI1NTciLCJ2YWx1ZSI6IjIwMjYtMTItMjFUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  },
+  {
+   "cid": 8,
+   "title": "最新7",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI1MzMiLCJ2YWx1ZSI6IjIwMjYtMTItMjBUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  },
+  {
+   "cid": 9,
+   "title": "最新8",
+   "url": "https://mzitu.click/api/groups?sort=latest&cursor=eyJ2IjoxLCJzb3J0IjoibGF0ZXN0IiwiaWQiOiI1MDkiLCJ2YWx1ZSI6IjIwMjYtMTItMTlUMjI6MDA6MDAuMDAwMDAwWiJ9"
+  }
+ ],
+ "indexRule": {
+  "item": {
+   "path": "$.data.items"
+  },
+  "idCode": {
+   "path": "$.id"
+  },
+  "title": {
+   "path": "$.blogger.nickname"
+  },
+  "cover": {
+   "path": "$.cover.url"
+  },
+  "category": {
+   "path": "$.blogger.platform",
+   "regex": "(xiaohongshu)",
+   "replacement": "小红书"
+  },
+  "datetime": {
+   "path": "$.published_at",
+   "regex": "^(\\d{4}-\\d{2}-\\d{2})"
+  },
+  "description": {
+   "path": "$.image_count",
+   "regex": "^(\\d+)$",
+   "replacement": "共$1张"
+  }
+ },
+ "galleryRule": {
+  "item": {
+   "path": "$.data"
+  },
+  "idCode": {
+   "path": "$.id"
+  },
+  "title": {
+   "path": "$.blogger.nickname"
+  },
+  "cover": {
+   "path": "$.cover.url"
+  },
+  "category": {
+   "path": "$.blogger.platform",
+   "regex": "(xiaohongshu)",
+   "replacement": "小红书"
+  },
+  "datetime": {
+   "path": "$.published_at",
+   "regex": "^(\\d{4}-\\d{2}-\\d{2})"
+  },
+  "description": {
+   "path": "$.image_count",
+   "regex": "^(\\d+)$",
+   "replacement": "共$1张"
+  },
+  "pictureRule": {
+   "item": {
+    "path": "$.images"
+   },
+   "id": {
+    "path": "$.id"
+   },
+   "thumbnail": {
+    "path": "$.thumbnail_url"
+   },
+   "url": {
+    "path": "$.url"
+   },
+   "highRes": {
+    "path": "$.url"
+   }
+  }
+ }
+}

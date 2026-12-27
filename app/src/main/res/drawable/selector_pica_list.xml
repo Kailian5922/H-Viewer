@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ListView 按压态与卡片同形: 内缩12/3 + 圆角16 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <inset android:insetLeft="12dp" android:insetTop="3dp" android:insetRight="12dp" android:insetBottom="3dp">
+            <shape android:shape="rectangle">
+                <solid android:color="#331ABC9C" />
+                <corners android:radius="16dp" />
+            </shape>
+        </inset>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+</selector>

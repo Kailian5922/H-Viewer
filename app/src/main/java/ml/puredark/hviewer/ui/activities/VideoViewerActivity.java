@@ -13,6 +13,8 @@ import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.SslErrorHandler;
+import android.os.Build;
+import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -39,6 +41,15 @@ import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.ui.listeners.SimpleVideoListener;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_IJKPLAYER;
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_H5PLAYER;
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_OTHERPLAYER;
@@ -63,6 +74,11 @@ public class VideoViewerActivity extends BaseActivity {
     private boolean shouldInterceptVideo = true;
     // 使用什么播放器
     private String videoPlayerType = VIDEO_IJKPLAYER;
+    // embedVideo 模式：embed 页 URL + 详情页 Referer（cossora 校验 Referer，无则 404 Unknown Error）
+    private boolean embedVideo = false;
+    private String embedReferer = null;
+    // 已下载到本地的 embed 视频文件（file://），ijk 本地播放
+    private String localVideo = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -87,6 +103,16 @@ public class VideoViewerActivity extends BaseActivity {
         }
         HViewerApplication.temp = null;
 
+        // embedVideo: content 是 iframe embed 页面，整页在 WebView 里播，不拦截视频流给 ijk
+        // （签名源通常带 Referer/Cookie 校验，ijk 直拉会 403）
+        if (getIntent() != null)
+            localVideo = getIntent().getStringExtra("localVideo");
+        if (getIntent() != null && getIntent().getBooleanExtra("embedVideo", false)) {
+            shouldInterceptVideo = false;
+            embedVideo = true;
+            embedReferer = getIntent().getStringExtra("embedReferer");
+        }
+
         videoPlayerType = (String) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_VIDEO_PLAYER, VIDEO_IJKPLAYER);
         if (!VIDEO_IJKPLAYER.equals(videoPlayerType)
                 && !VIDEO_H5PLAYER.equals(videoPlayerType)
@@ -98,7 +124,43 @@ public class VideoViewerActivity extends BaseActivity {
         initWebView();
         initVideoPlayer();
 
-        if (video.content.startsWith("http"))
+        if (!TextUtils.isEmpty(localVideo)) {
+            String path = android.net.Uri.parse(localVideo).getPath();
+            if (videoPlayer != null && path != null) {
+                webView.setVisibility(View.GONE);
+                coordinatorLayout.setBackgroundColor(0xFF000000);
+                videoPlayer.setVisibility(View.VISIBLE);
+                videoPlayer.setUp(path, false, null, "");
+                videoPlayer.startPlayLogic();
+            } else {
+                // ijk 库未就绪：交外部播放器
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                    intent.setDataAndType(android.net.Uri.parse(localVideo), "video/*");
+                    startActivity(Intent.createChooser(intent, "选择播放器"));
+                } catch (Exception e) {
+                    Toast.makeText(this, "无法打开本地视频", Toast.LENGTH_SHORT).show();
+                }
+                finish();
+            }
+        } else if (embedVideo && video.content.startsWith("http")) {
+            // 不能顶层直开 embed 页：cossora 校验 Referer（须为 cosplaytele 详情页），
+            // 无 Referer 返回 404 {"error":true,"message":"Unknown Error xD"}。
+            // 用详情页 URL 作 base 加载 iframe 壳，浏览器自动带正确 Referer，
+            // 且与原站 iframe 上下文一致（window.top!==window.self）。
+            String base = !TextUtils.isEmpty(embedReferer) ? embedReferer : "https://cosplaytele.com/";
+            String src = video.content.replace("&", "&amp;").replace("\"", "&quot;");
+            // 全屏 iframe 黑底（播放比例原本正常，不改容器比例）；
+            // 初始大按钮界面由注入 embed 文档的 CSS 隐藏 + JS 自动播放跳过。
+            String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+                    + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                    + "<style>html,body{margin:0;padding:0;background:#000;height:100%}"
+                    + "iframe{position:fixed;inset:0;width:100%;height:100%;border:0}</style></head>"
+                    + "<body><iframe src=\"" + src + "\" allowfullscreen "
+                    + "allow=\"autoplay; fullscreen; encrypted-media; picture-in-picture\"></iframe>"
+                    + "</body></html>";
+            webView.loadDataWithBaseURL(base, html, "text/html", "utf-8", null);
+        } else if (video.content.startsWith("http"))
             webView.loadUrl(video.content);
         else
             webView.loadData(video.content, "text/html", "utf-8");
@@ -113,20 +175,46 @@ public class VideoViewerActivity extends BaseActivity {
         settings.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.SINGLE_COLUMN);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
-        settings.setUserAgentString(getResources().getString(R.string.UA));
+        // embed 播放器用现代移动 Chrome UA（旧 Chrome50 UA 易被播放器/风控识别）
+        settings.setUserAgentString(embedVideo
+                ? "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                : getResources().getString(R.string.UA));
         settings.setDefaultTextEncodingName("UTF-8");
         settings.setJavaScriptEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
 //        settings.setAllowUniversalAccessFromFileURLs(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(!embedVideo);
+        // embed 播放器（JWPlayer 等）需要 DOM storage / 数据库 / 第三方 cookie / 混合内容
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+        }
+        CookieManager.getInstance().setAcceptCookie(true);
         settings.setSupportMultipleWindows(true);
-        webView.setBackgroundColor(0); // 设置背景色
-        webView.getBackground().setAlpha(0); // 设置填充透明度 范围：0-255
+        if (embedVideo) {
+            webView.setBackgroundColor(0xFF000000);
+            coordinatorLayout.setBackgroundColor(0xFF000000);
+        } else {
+            webView.setBackgroundColor(0); // 设置背景色
+            webView.getBackground().setAlpha(0); // 设置填充透明度 范围：0-255
+        }
         webView.setWebViewClient(new WebViewClient() {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 Logger.d("VideoViewerActivity", "shouldOverrideUrlLoading:" + url);
+                if (embedVideo) {
+                    // 广告跳转拦截：只放行播放必需域名，其余顶层导航一律吞掉。
+                    // iframe 子帧加载不走此回调，播放器内部请求不受影响。
+                    if (isAllowedEmbedHost(url)) {
+                        view.loadUrl(url);
+                    } else {
+                        Logger.d("VideoViewerActivity", "blocked ad navigation:" + url);
+                    }
+                    return true;
+                }
                 if (!mLoaded || url.contains(".mp4") || url.contains(".webm") || url.contains(".m3u8") || url.contains(".sdp")) {
                     Logger.d("VideoViewerActivity", "shouldOverrideUrlLoading: true");
                     webView.loadUrl(url);
@@ -162,6 +250,13 @@ public class VideoViewerActivity extends BaseActivity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
                 Logger.d("VideoViewerActivity", "shouldInterceptRequest:" + url);
+                if (embedVideo && isEmbedDocument(url)) {
+                    // 跨域 iframe 无法从壳页面注入 CSS，拦截 embed 文档注入样式：
+                    // 黑底、缩小 JWPlayer 大播放按钮、预览图不偏移。失败返回 null 走正常加载。
+                    WebResourceResponse styled = fetchStyledEmbed(url);
+                    if (styled != null)
+                        return styled;
+                }
                 if (shouldInterceptVideo && isVideoUrl(Uri.decode(url))) {
                     Logger.d("VideoViewerActivity", "Intercepted video");
                     if (VIDEO_IJKPLAYER.equals(videoPlayerType) && DynamicIjkLibLoader.isLibrariesDownloaded()) {
@@ -207,6 +302,11 @@ public class VideoViewerActivity extends BaseActivity {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog,
                                           boolean isUserGesture, Message resultMsg) {
+                // embed 模式吞掉 window.open/popunder 广告窗；播放不需要新窗口
+                if (embedVideo) {
+                    Logger.d("VideoViewerActivity", "blocked popup window");
+                    return false;
+                }
                 return true;
             }
 
@@ -297,6 +397,11 @@ public class VideoViewerActivity extends BaseActivity {
 
                 @Override
                 public void onPlayError(String s, Object... objects) {
+                    if (!TextUtils.isEmpty(localVideo)) {
+                        Toast.makeText(VideoViewerActivity.this,
+                                "本地视频播放失败", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     videoPlayer.setVisibility(View.GONE);
                     shouldInterceptVideo = false;
                     if (webView != null) {
@@ -315,6 +420,121 @@ public class VideoViewerActivity extends BaseActivity {
                 if (orientationUtils != null)
                     orientationUtils.setEnable(!lock);
             });
+        }
+    }
+
+    private boolean isEmbedDocument(String url) {
+        if (url == null) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost();
+            String path = uri.getPath();
+            return host != null && (host.equals("cossora.stream") || host.endsWith(".cossora.stream"))
+                    && path != null && path.contains("/embed/");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // 代 fetch embed 文档并注入样式；带 Referer/UA/Cookie 与 WebView 原请求一致，
+    // Set-Cookie 写回 CookieManager。任何异常返回 null，WebView 自行正常加载（不弄坏播放）。
+    private WebResourceResponse fetchStyledEmbed(String url) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+            conn.setRequestProperty("Referer",
+                    !TextUtils.isEmpty(embedReferer) ? embedReferer : "https://cosplaytele.com/");
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookie))
+                conn.setRequestProperty("Cookie", cookie);
+            if (conn.getResponseCode() != 200)
+                return null;
+            Map<String, List<String>> headers = conn.getHeaderFields();
+            if (headers != null) {
+                for (Map.Entry<String, List<String>> e : headers.entrySet()) {
+                    if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
+                        for (String c : e.getValue())
+                            CookieManager.getInstance().setCookie(url, c);
+                    }
+                }
+            }
+            InputStream in = conn.getInputStream();
+            if ("gzip".equalsIgnoreCase(conn.getContentEncoding()))
+                in = new GZIPInputStream(in);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1)
+                out.write(buf, 0, n);
+            in.close();
+            String html = new String(out.toByteArray(), "UTF-8");
+            // 不同视频初始界面不一（有的 idle 大按钮+封面、有的 Resume 弹窗、有的直接播），
+            // 统一处理：idle 时隐藏大按钮/封面/标题黑底等待，隐藏 Resume 弹窗，
+            // JS 轮询容错自动播放（playing/buffering 后停止轮询，不干扰用户后续暂停）。
+            String style = "<style>"
+                    + "html,body{background:#000!important}"
+                    + "#mse,#player,.jwplayer{background:#000!important}"
+                    + ".jw-state-idle .jw-display-icon-container,"
+                    + ".jw-state-idle .jw-icon-display{display:none!important}"
+                    + ".jw-state-idle .jw-preview{opacity:0!important}"
+                    + ".jw-state-idle .jw-title{display:none!important}"
+                    + ".jw-state-paused .jw-display-icon-container,"
+                    + ".jw-state-complete .jw-display-icon-container{width:72px!important;height:72px!important}"
+                    + ".jw-state-paused .jw-svg-icon-play,"
+                    + ".jw-state-complete .jw-svg-icon-play{background-size:36px 36px!important;background-position:center!important}"
+                    + "#resumeModal,.modal-backdrop{display:none!important}"
+                    + ".popup{display:none!important}"
+                    + "</style>";
+            String script = "<script>(function(){var tries=0;var iv=setInterval(function(){tries++;"
+                    + "try{var m=document.getElementById('resumeModal');if(m)m.style.display='none';"
+                    + "var bd=document.querySelectorAll('.modal-backdrop');"
+                    + "for(var i=0;i<bd.length;i++)bd[i].style.display='none';"
+                    + "var p=window.videoPlayer||(window.jwplayer&&jwplayer('mse'))||(window.jwplayer&&jwplayer());"
+                    + "if(p&&p.getState){var st=p.getState();"
+                    + "if(st==='playing'||st==='buffering'){clearInterval(iv);return;}"
+                    + "if(st==='idle'||st==='paused'){if(tries>16&&p.setMute)p.setMute(true);p.play();}}"
+                    + "}catch(e){}"
+                    + "if(tries>60)clearInterval(iv);},300);})();</script>";
+            int idx = html.toLowerCase().indexOf("</head>");
+            if (idx >= 0)
+                html = html.substring(0, idx) + style + html.substring(idx);
+            else
+                html = style + html;
+            int bidx = html.toLowerCase().lastIndexOf("</body>");
+            if (bidx >= 0)
+                html = html.substring(0, bidx) + script + html.substring(bidx);
+            else
+                html = html + script;
+            return new WebResourceResponse("text/html", "utf-8",
+                    new ByteArrayInputStream(html.getBytes("UTF-8")));
+        } catch (Exception e) {
+            Logger.d("VideoViewerActivity", "fetchStyledEmbed failed: " + e);
+            return null;
+        } finally {
+            if (conn != null)
+                conn.disconnect();
+        }
+    }
+
+    // embed 模式顶层导航白名单：播放器与源站域名（含子域），其余视为广告跳转
+    private boolean isAllowedEmbedHost(String url) {
+        if (url == null) return false;
+        if (url.startsWith("about:") || url.startsWith("data:") || url.startsWith("blob:"))
+            return true;
+        try {
+            String host = Uri.parse(url).getHost();
+            if (host == null) return false;
+            host = host.toLowerCase();
+            return host.equals("cossora.stream") || host.endsWith(".cossora.stream")
+                    || host.equals("cosplaytele.com") || host.endsWith(".cosplaytele.com");
+        } catch (Exception e) {
+            return false;
         }
     }
 

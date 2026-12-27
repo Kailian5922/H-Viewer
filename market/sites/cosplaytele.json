@@ -1,0 +1,282 @@
+{
+ "title": "CosplayTele",
+ "indexUrl": "https://cosplaytele.com/page/{page:1}/",
+ "galleryUrl": "https://cosplaytele.com/{idCode:}/",
+ "searchUrl": "https://cosplaytele.com/page/{page:1}/?s={keyword:}",
+ "flag": "noRating|embedVideo",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "最新",
+   "url": "https://cosplaytele.com/page/{page:1}/"
+  },
+  {
+   "cid": 2,
+   "title": "随机",
+   "url": "https://cosplaytele.com/page/{page:1}/?orderby=rand"
+  },
+  {
+   "cid": 3,
+   "title": "评论最多",
+   "url": "https://cosplaytele.com/page/{page:1}/?orderby=comment_count&order=desc"
+  },
+  {
+   "cid": 4,
+   "title": "最早",
+   "url": "https://cosplaytele.com/page/{page:1}/?orderby=date&order=asc"
+  },
+  {
+   "cid": 5,
+   "title": "视频Cosplay",
+   "url": "https://cosplaytele.com/category/video-cosplayyy/page/{page:1}/"
+  },
+  {
+   "cid": 6,
+   "title": "Cosplay裸体",
+   "url": "https://cosplaytele.com/category/cosplay-nudee/page/{page:1}/"
+  },
+  {
+   "cid": 7,
+   "title": "Cosplay Ero",
+   "url": "https://cosplaytele.com/category/cosplay-ero/page/{page:1}/"
+  },
+  {
+   "cid": 8,
+   "title": "Cosplay",
+   "url": "https://cosplaytele.com/category/cosplay/page/{page:1}/"
+  },
+  {
+   "cid": 9,
+   "title": "游戏",
+   "url": "https://cosplaytele.com/category/game/page/{page:1}/"
+  },
+  {
+   "cid": 10,
+   "title": "动漫/漫画",
+   "url": "https://cosplaytele.com/category/anime/page/{page:1}/"
+  },
+  {
+   "cid": 11,
+   "title": "自由式",
+   "url": "https://cosplaytele.com/category/free-style/page/{page:1}/"
+  },
+  {
+   "cid": 12,
+   "title": "纯视频",
+   "url": "https://cosplaytele.com/category/only-video/page/{page:1}/"
+  },
+  {
+   "cid": 13,
+   "title": "AI Art",
+   "url": "https://cosplaytele.com/category/ai-art/page/{page:1}/"
+  },
+  {
+   "cid": 14,
+   "title": "鸣潮",
+   "url": "https://cosplaytele.com/tag/wuthering-waves/page/{page:1}/"
+  },
+  {
+   "cid": 15,
+   "title": "原神",
+   "url": "https://cosplaytele.com/category/genshin-impact/page/{page:1}/"
+  },
+  {
+   "cid": 16,
+   "title": "崩坏：星穹铁道",
+   "url": "https://cosplaytele.com/tag/honkai-star-rail/page/{page:1}/"
+  },
+  {
+   "cid": 17,
+   "title": "绝区零",
+   "url": "https://cosplaytele.com/tag/zenless-zone-zero/page/{page:1}/"
+  },
+  {
+   "cid": 18,
+   "title": "碧蓝档案",
+   "url": "https://cosplaytele.com/tag/blue-archive/page/{page:1}/"
+  },
+  {
+   "cid": 19,
+   "title": "碧蓝航线",
+   "url": "https://cosplaytele.com/category/azur-lane/page/{page:1}/"
+  },
+  {
+   "cid": 20,
+   "title": "Fate/Grand Order",
+   "url": "https://cosplaytele.com/category/fate-grand-order/page/{page:1}/"
+  },
+  {
+   "cid": 21,
+   "title": "NIKKE",
+   "url": "https://cosplaytele.com/tag/nikke/page/{page:1}/"
+  },
+  {
+   "cid": 22,
+   "title": "最佳·ChuChu Magic",
+   "url": "https://cosplaytele.com/category/chuchu-magic/page/{page:1}/"
+  },
+  {
+   "cid": 23,
+   "title": "最佳·铃木美咲",
+   "url": "https://cosplaytele.com/category/misaki-suzuki/page/{page:1}/"
+  },
+  {
+   "cid": 24,
+   "title": "最佳·小丁",
+   "url": "https://cosplaytele.com/category/xiao-ding/page/{page:1}/"
+  },
+  {
+   "cid": 25,
+   "title": "最佳·Rioko凉凉子",
+   "url": "https://cosplaytele.com/category/rioko/page/{page:1}/"
+  },
+  {
+   "cid": 26,
+   "title": "最佳·DemiFairyTW",
+   "url": "https://cosplaytele.com/category/demifairytw/page/{page:1}/"
+  },
+  {
+   "cid": 27,
+   "title": "最佳·Bangni邦尼",
+   "url": "https://cosplaytele.com/category/bangni/page/{page:1}/"
+  },
+  {
+   "cid": 28,
+   "title": "最佳·Arty Huang",
+   "url": "https://cosplaytele.com/category/artyhuang/page/{page:1}/"
+  },
+  {
+   "cid": 29,
+   "title": "最佳·爆机少女喵小吉",
+   "url": "https://cosplaytele.com/category/nekokoyoshi/page/{page:1}/"
+  }
+ ],
+ "indexRule": {
+  "item": {
+   "selector": "div.col.post-item"
+  },
+  "idCode": {
+   "selector": "h5.post-title a",
+   "fun": "attr",
+   "param": "href",
+   "regex": "cosplaytele\\.com/([^/]+)/"
+  },
+  "title": {
+   "selector": "h5.post-title a",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "div.box-image img",
+   "fun": "attr",
+   "param": "src"
+  },
+  "uploader": {
+   "selector": "p.from_the_blog_excerpt",
+   "fun": "text",
+   "regex": "Cosplayer:\\s*(.+?)\\s*Character:"
+  },
+  "tags": {
+   "selector": "p.from_the_blog_excerpt",
+   "fun": "text",
+   "regex": "(?:Cosplayer|Character|Appear In):\\s*(.+?)\\s*(?=Character:|Appear In:|Photos:)"
+  }
+ },
+ "searchRule": {
+  "item": {
+   "selector": "div.col.post-item"
+  },
+  "idCode": {
+   "selector": "h5.post-title a",
+   "fun": "attr",
+   "param": "href",
+   "regex": "cosplaytele\\.com/([^/]+)/"
+  },
+  "title": {
+   "selector": "h5.post-title a",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "div.box-image img",
+   "fun": "attr",
+   "param": "src"
+  },
+  "uploader": {
+   "selector": "p.from_the_blog_excerpt",
+   "fun": "text",
+   "regex": "Cosplayer:\\s*(.+?)\\s*Character:"
+  },
+  "tags": {
+   "selector": "p.from_the_blog_excerpt",
+   "fun": "text",
+   "regex": "(?:Cosplayer|Character|Appear In):\\s*(.+?)\\s*(?=Character:|Appear In:|Photos:)"
+  }
+ },
+ "galleryRule": {
+  "title": {
+   "selector": "h1.entry-title",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "h1.entry-title",
+   "fun": "text",
+   "regex": "^(.+?)\\s+cosplay\\s"
+  },
+  "datetime": {
+   "selector": "time.entry-date",
+   "fun": "attr",
+   "param": "datetime",
+   "regex": "^(\\d{4}-\\d{2}-\\d{2})"
+  },
+  "tagRule": {
+   "item": {
+    "selector": "h6.entry-category a"
+   },
+   "title": {
+    "selector": "this",
+    "fun": "text"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "href",
+    "regex": "(https://cosplaytele\\.com/category/[^/]+/)",
+    "replacement": "$1page/{page:1}/"
+   }
+  },
+  "pictureRule": {
+   "item": {
+    "selector": "div.gallery figure.gallery-item"
+   },
+   "thumbnail": {
+    "selector": "img",
+    "fun": "attr",
+    "param": "src"
+   },
+   "url": {
+    "selector": "a",
+    "fun": "attr",
+    "param": "href"
+   },
+   "highRes": {
+    "selector": "a",
+    "fun": "attr",
+    "param": "href"
+   }
+  },
+  "description": {
+   "selector": "div.entry-content blockquote",
+   "fun": "text",
+   "regex": "(Cosplayer:.*?Photos:[^F]+)"
+  },
+  "videoRule": {
+   "item": {
+    "selector": "iframe[src*='cossora.stream/embed']"
+   },
+   "content": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   }
+  }
+ }
+}

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Expressive Settings Header: 32sp Display Title + Family-inspired WARP Hero Card -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingLeft="16dp"
+    android:paddingTop="2dp"
+    android:paddingRight="16dp"
+    android:paddingBottom="4dp">
+
+    <TextView
+        android:id="@+id/tv_settings_display_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="10dp"
+        android:layout_marginBottom="16dp"
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="-0.02"
+        android:text="设置"
+        android:textColor="@color/m3e_on_surface"
+        android:textSize="32sp" />
+
+    <LinearLayout
+        android:id="@+id/warp_hero_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_m3e_hero_off"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="18dp"
+        android:paddingTop="18dp"
+        android:paddingRight="18dp"
+        android:paddingBottom="18dp">
+
+        <FrameLayout
+            android:id="@+id/warp_hero_icon_bg"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginRight="14dp">
+
+            <ImageView
+                android:id="@+id/warp_hero_icon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_m3_bolt" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/warp_hero_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="WARP 加速"
+                android:textColor="@color/m3e_on_surface"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/warp_hero_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="未开启 · 点按管理节点与账号"
+                android:textColor="@color/m3e_on_surface_variant"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/warp_hero_switch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="12dp"
+            android:showText="false"
+            android:switchMinWidth="50dp"
+            android:textOff=""
+            android:textOn=""
+            android:thumb="@drawable/switch_m3e_thumb"
+            android:thumbTextPadding="0dp"
+            android:track="@drawable/switch_hero_track" />
+    </LinearLayout>
+</LinearLayout>

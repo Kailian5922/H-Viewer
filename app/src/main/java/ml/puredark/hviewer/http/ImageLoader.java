@@ -81,7 +81,8 @@ public class ImageLoader {
         if (imageView instanceof SimpleDraweeView) {
             SimpleDraweeView draweeView = ((SimpleDraweeView) imageView);
             ImageRequestBuilder requestBuilder = ImageRequestBuilder.newBuilderWithSource(uri)
-                    .setResizeOptions(new ResizeOptions(1080, 1920));
+                    .setResizeOptions(new ResizeOptions(1080, 1920))
+                    .setProgressiveRenderingEnabled(true);
             if (noCache)
                 requestBuilder.disableDiskCache();
             ImageRequest request = requestBuilder.build();
@@ -221,6 +222,7 @@ public class ImageLoader {
             ImageRequest request = ImageRequestBuilder.newBuilderWithSource(uri)
                     .setResizeOptions(new ResizeOptions(DensityUtil.dp2px(context, resizeWidthDp), DensityUtil.dp2px(context, resizeHeightDp)))
                     .setImageDecodeOptions(imageDecodeOptions)
+                    .setProgressiveRenderingEnabled(true)
                     .setLocalThumbnailPreviewsEnabled(true)
                     .build();
             DraweeController controller = Fresco.newDraweeControllerBuilder()

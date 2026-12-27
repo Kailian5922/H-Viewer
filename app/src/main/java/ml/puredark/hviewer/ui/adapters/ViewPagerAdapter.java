@@ -27,17 +27,20 @@ public class ViewPagerAdapter extends PagerAdapter {
 
     @Override
     public void destroyItem(ViewGroup container, int position, Object object) {
-        if (viewLists.get(position) != null) {
-            container.removeView(viewLists.get(position));
+        // 按 object 移除而非 position：动态插入 tab 后 position 与旧 view 不再对应
+        if (object instanceof View) {
+            container.removeView((View) object);
         }
     }
 
     @Override
     public Object instantiateItem(ViewGroup container, int position) {
-        if (position > container.getChildCount())
-            return viewLists.get(position);
-        container.addView(viewLists.get(position), position);
-        return viewLists.get(position);
+        View view = viewLists.get(position);
+        if (view.getParent() != null) {
+            ((ViewGroup) view.getParent()).removeView(view);
+        }
+        container.addView(view);
+        return view;
     }
 
     @Override

@@ -21,8 +21,13 @@
             android:id="@+id/iv_video"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/thumbColor"
-            fresco:actualImageScaleType="centerCrop"/>
+            android:background="@color/pica_placeholder"
+            fresco:actualImageScaleType="centerCrop"
+            fresco:placeholderImage="@drawable/ic_gallery_placeholder"
+            fresco:placeholderImageScaleType="center"
+            fresco:failureImage="@drawable/ic_broken_placeholder"
+            fresco:failureImageScaleType="center"
+            fresco:fadeDuration="0"/>
 
         <ImageView
             android:id="@+id/iv_icon"

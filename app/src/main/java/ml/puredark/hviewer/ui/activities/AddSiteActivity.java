@@ -130,14 +130,29 @@ public class AddSiteActivity extends BaseActivity {
             return;
         }
 
-        int sid = siteHolder.addSite(newSite);
-        if (sid < 0) {
-            showSnackBar("插入数据库失败");
-            return;
+        // 同名站点覆盖更新（保留 sid/gid/index 及登录 cookie），并清理历史副本
+        Site existing = siteHolder.getSiteByTitle(newSite.title);
+        if (existing != null) {
+            String oldCookie = existing.cookie;
+            String oldHeader = existing.header;
+            existing.replace(newSite);
+            if (existing.cookie == null || existing.cookie.isEmpty())
+                existing.cookie = oldCookie;
+            if (existing.header == null || existing.header.isEmpty())
+                existing.header = oldHeader;
+            siteHolder.updateSite(existing);
+            siteHolder.deleteDuplicateSites(existing.title, existing.sid);
+            newSite = existing;
+        } else {
+            int sid = siteHolder.addSite(newSite);
+            if (sid < 0) {
+                showSnackBar("插入数据库失败");
+                return;
+            }
+            newSite.sid = sid;
+            newSite.index = sid;
+            siteHolder.updateSiteIndex(newSite);
         }
-        newSite.sid = sid;
-        newSite.index = sid;
-        siteHolder.updateSiteIndex(newSite);
 
         HViewerApplication.temp = newSite;
         Intent intent = new Intent();

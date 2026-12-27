@@ -72,7 +72,10 @@ public class DownloadingTaskAdapter extends RecyclerView.Adapter<DownloadingTask
             holder.rbRating.setRating(task.collection.rating);
             holder.tvSubmittime.setText(task.collection.datetime);
             int percent = 0;
-            if (task.collection.videos != null && task.collection.videos.size() > 0) {
+            // embedVideo 站点图片+视频都真下载，计数合并；视频下载中按其百分比计入
+            boolean embedVideo = task.collection.site != null
+                    && task.collection.site.hasFlag(Site.FLAG_EMBED_VIDEO);
+            if (!embedVideo && task.wantsVideos() && task.collection.videos != null && task.collection.videos.size() > 0) {
                 for (Video video : task.collection.videos) {
                     if (video.status == DownloadItemStatus.STATUS_DOWNLOADING) {
                         percent = video.percent;
@@ -83,12 +86,40 @@ public class DownloadingTaskAdapter extends RecyclerView.Adapter<DownloadingTask
                 }
                 holder.tvCount.setText(task.getDownloadedVideoCount() + "/" + task.collection.videos.size());
             } else {
-                int size = (task.collection.pictures != null) ? task.collection.pictures.size() : 0;
-                holder.tvCount.setText(task.getDownloadedPictureCount() + "/" + size);
-                percent = Math.round(((float) task.getDownloadedPictureCount() * 100 / size));
+                int picSize = (task.wantsPictures() && task.collection.pictures != null)
+                        ? task.collection.pictures.size() : 0;
+                int videoSize = (embedVideo && task.wantsVideos() && task.collection.videos != null)
+                        ? task.collection.videos.size() : 0;
+                int size = picSize + videoSize;
+                int done = (task.wantsPictures() ? task.getDownloadedPictureCount() : 0)
+                        + ((embedVideo && task.wantsVideos()) ? task.getDownloadedVideoCount() : 0);
+                float progress = done;
+                if (embedVideo && task.wantsVideos() && task.collection.videos != null) {
+                    for (Video video : task.collection.videos) {
+                        if (video.status == DownloadItemStatus.STATUS_DOWNLOADING)
+                            progress += video.percent / 100f;
+                    }
+                }
+                holder.tvCount.setText(done + "/" + size);
+                percent = (size > 0) ? Math.round(progress * 100 / size) : 0;
             }
             holder.tvPercentage.setText(percent + "%");
             holder.progressBar.setProgress(percent);
+            // 具体进度：已下/总大小 + 速度（总大小为估算）
+            if (task.progressDownloadedBytes > 0) {
+                StringBuilder detail = new StringBuilder();
+                if (task.progressLabel != null)
+                    detail.append(task.progressLabel).append(' ');
+                detail.append(formatBytes(task.progressDownloadedBytes));
+                if (task.progressTotalBytes > task.progressDownloadedBytes)
+                    detail.append(" / 约 ").append(formatBytes(task.progressTotalBytes));
+                if (task.status == DownloadTask.STATUS_GETTING && task.progressSpeedBps > 0)
+                    detail.append(" · ").append(formatBytes(task.progressSpeedBps)).append("/s");
+                holder.tvProgressDetail.setText(detail.toString());
+                holder.tvProgressDetail.setVisibility(View.VISIBLE);
+            } else {
+                holder.tvProgressDetail.setVisibility(View.GONE);
+            }
             int resID = R.drawable.ic_play_arrow_primary_dark;
             switch (task.status) {
                 case DownloadTask.STATUS_PAUSED:
@@ -120,6 +151,16 @@ public class DownloadingTaskAdapter extends RecyclerView.Adapter<DownloadingTask
             holder.rbRating.setRating(task.collection.rating);
             holder.tvSubmittime.setText(task.collection.datetime);
         }
+    }
+
+    static String formatBytes(long bytes) {
+        if (bytes < 1024)
+            return bytes + " B";
+        if (bytes < 1024 * 1024)
+            return String.format("%.0f KB", bytes / 1024f);
+        if (bytes < 1024L * 1024 * 1024)
+            return String.format("%.1f MB", bytes / 1024f / 1024f);
+        return String.format("%.2f GB", bytes / 1024f / 1024f / 1024f);
     }
 
     private void checkSiteFlags(DownloadTaskViewHolder holder, Site site) {
@@ -214,6 +255,8 @@ public class DownloadingTaskAdapter extends RecyclerView.Adapter<DownloadingTask
         TextView tvPercentage;
         @BindView(R.id.progress_bar)
         ProgressBarDeterminate progressBar;
+        @BindView(R.id.tv_progress_detail)
+        TextView tvProgressDetail;
 
         DownloadingTaskViewHolder(View view) {
             super(view);

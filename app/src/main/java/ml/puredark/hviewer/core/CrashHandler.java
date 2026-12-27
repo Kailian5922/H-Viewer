@@ -101,8 +101,40 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     /**
      * 当UncaughtException发生时会转入该函数来处理
      */
+    /** Synchronous crash log to Android/data/<pkg>/files/crash/ (user-exportable). */
+    private void writeCrashLogSync(Thread thread, Throwable ex) {
+        try {
+            if (mContext == null || ex == null) return;
+            File dir = mContext.getExternalFilesDir("crash");
+            if (dir == null) dir = new File(mContext.getCacheDir(), "crash");
+            if (!dir.exists()) dir.mkdirs();
+            String time = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss").format(new Date());
+            File f = new File(dir, "crash-" + time + ".log");
+            StringWriter sw = new StringWriter();
+            PrintWriter pw = new PrintWriter(sw);
+            pw.println("thread=" + thread.getName() + " time=" + time);
+            ex.printStackTrace(pw);
+            pw.flush();
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+            fos.write(sw.toString().getBytes("UTF-8"));
+            fos.close();
+            SharedPreferencesUtil.saveData(mContext, "last_crash_log_path", f.getAbsolutePath());
+        } catch (Throwable ignored) {}
+    }
+
     @Override
     public void uncaughtException(Thread thread, Throwable ex) {
+        writeCrashLogSync(thread, ex);
+        // 后台线程异常 (WARP/下载/网络等) 只记录不杀进程:
+        // 以前任何后台线程未捕获异常都会把整个 App 带走, 启动期表现为白屏后退出。
+        if (thread != Looper.getMainLooper().getThread()) {
+            try {
+                android.util.Log.e("CrashHandler", "background thread " + thread.getName() + " died", ex);
+                if (mContext != null) MobclickAgent.reportError(mContext, ex);
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         if (!handleException(ex) && mDefaultHandler != null) {
             //如果用户没有处理则让系统默认的异常处理器来处理
             mDefaultHandler.uncaughtException(thread, ex);

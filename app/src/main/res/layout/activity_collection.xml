@@ -44,10 +44,8 @@
                 android:id="@+id/hover"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:alpha="0.8"
-                android:background="@color/colorPrimary"
-                android:fitsSystemWindows="true"
-                android:scaleType="fitXY" />
+                android:background="@drawable/bg_collection_scrim"
+                android:fitsSystemWindows="true" />
 
             <android.support.v7.widget.Toolbar
                 android:id="@+id/toolbar"

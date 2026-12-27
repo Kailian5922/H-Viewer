@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.warp.WarpProxySelector;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.FormBody;
@@ -40,14 +41,24 @@ public class HViewerHttpClient {
     private static Handler mHandler = new Handler(Looper.getMainLooper());
     private static DownloadUtil downloadUtil;
     private static HttpsUtils.SSLParams sslParams = HttpsUtils.getSslSocketFactory(null, null, null, null);
-    private static OkHttpClient mClient = new OkHttpClient.Builder()
-            .addNetworkInterceptor(new StethoInterceptor())
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .dns(new HttpDns())
-            .hostnameVerifier((hostname, session) -> true)
-            .sslSocketFactory(sslParams.sSLSocketFactory, sslParams.trustManager)
-            .build();
+    private static OkHttpClient mClient = buildHttpClient();
+
+    private static OkHttpClient buildHttpClient() {
+        okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+        dispatcher.setMaxRequests(64);
+        dispatcher.setMaxRequestsPerHost(12);
+        return new OkHttpClient.Builder()
+                .proxySelector(WarpProxySelector.INSTANCE)
+                .dispatcher(dispatcher)
+                .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .retryOnConnectionFailure(true)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .dns(new HttpDns())
+                .hostnameVerifier((hostname, session) -> true)
+                .sslSocketFactory(sslParams.sSLSocketFactory, sslParams.trustManager)
+                .build();
+    }
 
     public static DownloadUtil getDownloadUtil(){
         if(downloadUtil==null){
@@ -140,20 +151,26 @@ public class HViewerHttpClient {
     }
 
     public static void get(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, final OnResponseListener callback) {
+        getCall(url, disableHProxy, headers, post, callback);
+    }
+
+    // Same as get(), but returns the OkHttp Call so callers can cancel it
+    // (multi-source search: new query / per-site timeout). Null if not started.
+    public static Call getCall(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, final OnResponseListener callback) {
         if (!post)
-            get(url, disableHProxy, headers, false, null, callback);
+            return get(url, disableHProxy, headers, false, null, callback);
         else {
             String jsonParam = Site.getJsonParams(url, 0, "", null);
             String params = (jsonParam != null) ? jsonParam : url.substring(url.indexOf('?'));
-            post(url, disableHProxy, params, (jsonParam != null), headers, callback);
+            return postCall(url, disableHProxy, params, (jsonParam != null), headers, callback);
         }
     }
 
-    public static void get(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, RequestBody body, final OnResponseListener callback) {
+    public static Call get(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, RequestBody body, final OnResponseListener callback) {
         if (url == null || !url.startsWith("http")) {
             Logger.d("HViewerHttpClient", "url = " + url);
             callback.onFailure(new HttpError(HttpError.ERROR_WRONG_URL));
-            return;
+            return null;
         }
         if (HViewerApplication.isNetworkAvailable()) {
             try {
@@ -167,7 +184,8 @@ public class HViewerHttpClient {
                     builder.post(body);
                 builder.url(url);
                 Request request = builder.build();
-                mClient.newCall(request).enqueue(new HCallback() {
+                Call call = mClient.newCall(request);
+                call.enqueue(new HCallback() {
                     @Override
                     void onFailure(IOException e) {
                         callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
@@ -178,11 +196,14 @@ public class HViewerHttpClient {
                         callback.onSuccess(contentType, body);
                     }
                 });
+                return call;
             } catch (IllegalArgumentException e){
                 callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
+                return null;
             }
         } else {
             callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
+            return null;
         }
     }
 
@@ -193,6 +214,10 @@ public class HViewerHttpClient {
     }
 
     public static void post(String url, boolean disableHProxy, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
+        postCall(url, disableHProxy, params, isPostJson, headers, callback);
+    }
+
+    public static Call postCall(String url, boolean disableHProxy, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
         RequestBody requestBody;
         if(isPostJson){
             requestBody = RequestBody.create(JSON, params);
@@ -206,7 +231,7 @@ public class HViewerHttpClient {
             }
             requestBody = formBody.build();
         }
-        get(url, disableHProxy, headers, true, requestBody, callback);
+        return get(url, disableHProxy, headers, true, requestBody, callback);
     }
 
     /**

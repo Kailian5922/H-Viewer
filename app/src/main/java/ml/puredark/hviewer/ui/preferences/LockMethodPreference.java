@@ -30,20 +30,16 @@ public class LockMethodPreference extends Preference {
     @Override
     public CharSequence getSummary() {
         Context context = getContext();
-        FingerprintManagerCompat manager = FingerprintManagerCompat.from(context);
-        boolean isFingerPrintLock = false;
-        try {
-            isFingerPrintLock = manager.hasEnrolledFingerprints();
-        } catch (Exception e){
+        int method = LockMethodFragment.getCurrentLockMethod(context);
+        boolean fpEnabled = LockMethodFragment.isFingerprintEnabled(context);
+        if (method == LockMethodFragment.METHOD_FINGERPRINT) {
+            return "仅指纹解锁";
+        } else if (method == LockMethodFragment.METHOD_PATTERN) {
+            return fpEnabled ? "图案、指纹" : "图案解锁";
+        } else if (method == LockMethodFragment.METHOD_PIN) {
+            return fpEnabled ? "数字、指纹" : "数字解锁";
         }
-        boolean isPatternLock = LockMethodFragment.getCurrentLockMethod(context) == LockMethodFragment.METHOD_PATTERN;
-        boolean isPinLock = LockMethodFragment.getCurrentLockMethod(context) == LockMethodFragment.METHOD_PIN;
-        String summary = (isPatternLock) ? "图案解锁" : (isPinLock) ? "数字解锁" : "";
-        if (!TextUtils.isEmpty(summary))
-            summary += (isFingerPrintLock) ? "、指纹" : "";
-        else
-            summary = context.getString(R.string.settings_lock_methods_detail_summary);
-        return summary;
+        return context.getString(R.string.settings_lock_methods_detail_summary);
     }
 
 }

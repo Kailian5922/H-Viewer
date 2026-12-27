@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  覆盖 pullloadmorerecyclerview 库的 footer 布局 (app 资源优先于库资源)。
+  注意: 库的 pull_loadmore_layout.xml 是主布局 (SwipeRefreshLayout + RecyclerView
+  + include footer), 绝不能覆盖它, 否则 swipeRefreshLayout/recycler_view/footerView
+  三个 id 会从合并资源里消失, 库 R$id 缺字段, 启动 inflate 直接崩
+  (2026-12-27 事故)。要改的只是这个 footer_layout。
+  结构与 id 与库内一致 (loadMoreLayout / loadMoreProgressBar / loadMoreText),
+  原系统转圈换成 Material 3 形变动画 (MorphLoadingView 继承 ProgressBar)。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@android:color/transparent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:gravity="center_horizontal"
+    android:orientation="horizontal"
+    android:paddingTop="8dp"
+    android:paddingBottom="22dp">
+
+    <LinearLayout
+        android:id="@+id/loadMoreLayout"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/bg_floating_loader"
+        android:elevation="6dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ml.puredark.hviewer.ui.customs.MorphLoadingView
+            android:id="@+id/loadMoreProgressBar"
+            android:layout_width="26dp"
+            android:layout_height="26dp" />
+
+        <TextView
+            android:id="@+id/loadMoreText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/load_more_text"
+            android:textColor="@color/pica_muted"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

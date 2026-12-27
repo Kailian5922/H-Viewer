@@ -14,6 +14,7 @@ import android.preference.PreferenceScreen;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.ui.activities.BaseActivity;
+import ml.puredark.hviewer.ui.preferences.PreferenceCardHelper;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 
 import static android.content.Context.CLIPBOARD_SERVICE;
@@ -47,8 +48,20 @@ public class AboutFragment extends PreferenceFragment {
         super.onCreate(savedInstanceState);
         getPreferenceManager().setSharedPreferencesName(SharedPreferencesUtil.FILE_NAME);
         addPreferencesFromResource(R.xml.about);
+        PreferenceCardHelper.applyLayouts(getPreferenceScreen());
         Preference preference = getPreferenceScreen().findPreference(KEY_PREF_ABOUT_VERSION);
         preference.setSummary(HViewerApplication.getVersionName());
+    }
+
+    @Override
+    public void onActivityCreated(Bundle savedInstanceState) {
+        super.onActivityCreated(savedInstanceState);
+        android.view.View hero = android.view.LayoutInflater.from(getActivity())
+                .inflate(R.layout.view_about_hero, null, false);
+        android.widget.TextView ver = (android.widget.TextView) hero.findViewById(R.id.about_version_badge);
+        if (ver != null) ver.setText("v" + HViewerApplication.getVersionName());
+        PreferenceCardHelper.apply(this, hero);
+        PreferenceCardHelper.bindScrollTitleFade(this, "关于");
     }
 
     @Override

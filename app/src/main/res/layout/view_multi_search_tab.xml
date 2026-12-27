@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="同时搜索全部已添加的站点，结果按站点分组"
+        android:textColor="@android:color/white"
+        android:textSize="15sp" />
+
+    <com.gc.materialdesign.views.ButtonFlat
+        android:id="@+id/btn_multi_search"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:background="@color/colorAccent"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:text="在全部站点搜索" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
+        android:text="使用上方搜索框的关键词，也可以进去再输入"
+        android:textColor="@color/dimgray"
+        android:textSize="13sp" />
+</LinearLayout>

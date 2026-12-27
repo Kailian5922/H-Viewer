@@ -5,13 +5,13 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:layout_marginLeft="4dp"
-    android:layout_marginRight="4dp"
+    android:layout_marginLeft="8dp"
+    android:layout_marginRight="8dp"
     android:gravity="center"
-    android:elevation="4dp"
+    android:elevation="2dp"
     app:cardBackgroundColor="@color/white"
-    app:cardCornerRadius="2dp"
-    app:cardElevation="4dp"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="1dp"
     app:cardPreventCornerOverlap="false"
     app:cardUseCompatPadding="true">
 
@@ -37,15 +37,20 @@
                 android:id="@+id/iv_icon"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/colorPrimary"
-                android:padding="30dp"
-                app:srcCompat="@drawable/ic_gallery_white" />
+                android:background="@color/pica_placeholder"
+                android:scaleType="center"
+                app:srcCompat="@drawable/ic_gallery_placeholder" />
 
             <com.facebook.drawee.view.SimpleDraweeView
                 android:id="@+id/iv_cover"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                fresco:actualImageScaleType="centerCrop"/>
+                fresco:actualImageScaleType="centerCrop"
+                fresco:placeholderImage="@drawable/ic_gallery_placeholder"
+                fresco:placeholderImageScaleType="center"
+                fresco:failureImage="@drawable/ic_broken_placeholder"
+                fresco:failureImageScaleType="center"
+                fresco:fadeDuration="0"/>
 
         </RelativeLayout>
     </com.balysv.materialripple.MaterialRippleLayout>

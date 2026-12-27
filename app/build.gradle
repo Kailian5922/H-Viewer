@@ -1,9 +1,11 @@
 apply plugin: 'com.android.application'
-apply plugin: 'AndResGuard'
+//apply plugin: 'AndResGuard'
 
 buildscript {
     repositories {
-        jcenter()
+        maven { url 'https://maven.aliyun.com/repository/jcenter' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        google()
     }
     dependencies {
         classpath 'com.tencent.mm:AndResGuard-gradle-plugin:1.2.11'
@@ -33,8 +35,8 @@ android {
     buildToolsVersion BUILD_TOOLS
 
     defaultConfig {
-        applicationId "ml.puredark.hviewer"
-        resValue "string", "app_name", "H-Viewer"
+        applicationId "ml.puredark.hviewer.embed"
+        resValue "string", "app_name", "H-Viewer Embed"
         minSdkVersion 17
         targetSdkVersion 25
         versionCode 91
@@ -42,7 +44,7 @@ android {
         flavorDimensions "channel"
         testInstrumentationRunner "android.support.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
-        //multiDexEnabled true
+        multiDexEnabled true
 
     }
     compileOptions {
@@ -51,16 +53,11 @@ android {
     }
     buildTypes {
         debug {
-            applicationIdSuffix '.debug'
-            resValue "string", "app_name", "H-Viewer-debug"
             ndk {
-                abiFilters 'armeabi', 'armeabi-v7a' , 'x86'
+                abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
-            shrinkResources true
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'proguard-fresco.pro'
-            zipAlignEnabled true
-            signingConfig signingConfigs.release
+            shrinkResources false
+            minifyEnabled false
         }
         release {
             shrinkResources true
@@ -101,36 +98,20 @@ android {
     buildToolsVersion '26.0.2'
 }
 
-andResGuard {
-    use7zip = true
-    useSign = true
-    keepRoot = false
-    whiteList = [
-            "R.mipmap.ic_launcher",
-            "R.id.*"
-    ]
-    compressFilePattern = [
-            "*.png",
-            "*.jpg",
-            "*.jpeg",
-            "*.gif"
-    ]
-    sevenzip {
-        artifact = 'com.tencent.mm:SevenZip:1.2.11'
-    }
-}
 
 
 repositories {
-    mavenCentral()
-    jcenter()
+    maven { url 'https://maven.aliyun.com/repository/public' }
+    maven { url 'https://maven.aliyun.com/repository/jcenter' }
+    maven { url 'https://maven.aliyun.com/repository/google' }
+    google()
     maven { url "https://jitpack.io" }
-    maven { url "http://dl.bintray.com/glomadrian/maven" }
-    maven { url 'http://guardian.github.com/maven/repo-releases' }
+    maven { url 'https://guardian.github.io/maven/repo-releases' }
     maven { url "https://raw.github.com/laenger/maven-releases/master/releases" }
 }
 
 dependencies {
+    compileOnly files('stubs/biometric-stubs.jar')
     compile fileTree(include: ['*.jar'], dir: 'libs')
     annotationProcessor 'com.google.dagger:dagger-compiler:2.0'
     testCompile 'junit:junit:4.12'
@@ -148,10 +129,10 @@ dependencies {
     // material widget
     compile 'com.github.vajro:MaterialDesignLibrary:1.6'
     compile 'com.github.opacapp:multiline-collapsingtoolbar:v1.3.1'
-    compile 'com.github.rengwuxian:MaterialEditText:2.1.4'
+    compile 'com.rengwuxian.materialedittext:library:2.1.4'
     compile 'com.github.clans:fab:1.6.1'
     compile 'com.balysv:material-ripple:1.0.2'
-    compile 'com.github.MiguelCatalan:MaterialSearchView:v1.4.0'
+    compile 'com.miguelcatalan:materialsearchview:1.4.0'
 
     //compile 'com.github.glomadrian:MaterialAnimatedSwitch:1.1@aar'
     compile 'com.github.glomadrian:material-animated-switch:50e3e2fcfc'

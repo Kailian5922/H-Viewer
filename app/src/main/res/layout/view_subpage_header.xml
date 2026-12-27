@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Expressive Display Header for Settings sub-pages (Proxy, Lock Methods) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingLeft="26dp"
+    android:paddingTop="4dp"
+    android:paddingRight="26dp"
+    android:paddingBottom="10dp">
+
+    <TextView
+        android:id="@+id/tv_subpage_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="-0.02"
+        android:textColor="@color/m3e_on_surface"
+        android:textSize="28sp" />
+
+    <TextView
+        android:id="@+id/tv_subpage_subtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textColor="@color/m3e_on_surface_variant"
+        android:textSize="13.5sp" />
+</LinearLayout>

@@ -194,6 +194,7 @@ public class MarketActivity extends BaseActivity {
         final MarketSourceHolder marketSourceHolder = new MarketSourceHolder(this);
         final List<MarketSource> sources = marketSourceHolder.getMarketSources();
         sources.add(0, new MarketSource(0, "官方市场", UrlConfig.siteSourceUrl));
+        sources.add(0, new MarketSource(0, "凯琳市场", UrlConfig.ourMarketUrl));
         sources.add(new MarketSource(-1, "添加来源", ""));
 
         String[] names = new String[sources.size()];

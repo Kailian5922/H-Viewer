@@ -69,12 +69,34 @@ public class DownloadManager {
         return file;
     }
 
+    private static String fallbackPath;
+
+    // 分区存储下默认的 Pictures/H-Viewer 裸路径写不了（targetSdk 25，WRITE_EXTERNAL_STORAGE 已无法授权），
+    // 回退到应用专属外部目录，无需权限即可写；用户用系统文档选的 content:// 目录不受影响
+    private static String getFallbackPath() {
+        if (fallbackPath == null) {
+            File dir = HViewerApplication.mContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+            if (dir == null)
+                dir = HViewerApplication.mContext.getFilesDir();
+            File album = new File(dir, Names.appdirname);
+            album.mkdirs();
+            fallbackPath = Uri.encode(album.getAbsolutePath());
+        }
+        return fallbackPath;
+    }
+
     public static String getDownloadPath() {
         String downloadPath = (String) SharedPreferencesUtil.getData(HViewerApplication.mContext, SettingFragment.KEY_PREF_DOWNLOAD_PATH, DEFAULT_PATH);
         if (downloadPath == null)
-            return DEFAULT_PATH;
-        else
+            downloadPath = DEFAULT_PATH;
+        if (downloadPath.startsWith("content://"))
             return downloadPath;
+        File dir = new File(Uri.decode(downloadPath));
+        if (dir.isDirectory() && dir.canWrite())
+            return downloadPath;
+        if (!dir.exists() && dir.mkdirs())
+            return downloadPath;
+        return getFallbackPath();
     }
 
     public static String generateDirName(LocalCollection collection, int i) {
@@ -137,6 +159,10 @@ public class DownloadManager {
     }
 
     public boolean createDownloadTask(LocalCollection collection) {
+        return createDownloadTask(collection, DownloadTask.DOWNLOAD_ALL);
+    }
+
+    public boolean createDownloadTask(LocalCollection collection, int downloadMode) {
         String dirName = generateDirName(collection, 0);
         String path = getDownloadPath() + "/" + Uri.encode(dirName);
         Calendar calendar = Calendar.getInstance();
@@ -145,6 +171,7 @@ public class DownloadManager {
         // -1 标明为下载中item
         collection.gid = -1;
         DownloadTask task = new DownloadTask(getDownloadingTasks().size() + 1, collection, path);
+        task.downloadMode = downloadMode;
         if (binder == null)
             //||holder.isInList(task))
             return false;

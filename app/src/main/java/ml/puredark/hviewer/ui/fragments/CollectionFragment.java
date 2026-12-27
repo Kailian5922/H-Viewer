@@ -42,6 +42,7 @@ import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.activities.BaseActivity;
 import ml.puredark.hviewer.ui.activities.CollectionActivity;
+import ml.puredark.hviewer.ui.activities.MainActivity;
 import ml.puredark.hviewer.ui.adapters.CollectionAdapter;
 import ml.puredark.hviewer.ui.customs.AutoFitGridLayoutManager;
 import ml.puredark.hviewer.ui.customs.WrappedLinearLayoutManager;
@@ -143,7 +144,9 @@ public class CollectionFragment extends MyFragment {
 
         rvCollection.setPullRefreshEnable(true);
         rvCollection.getRecyclerView().setClipToPadding(false);
-        rvCollection.getRecyclerView().setPadding(0, DensityUtil.dp2px(getActivity(), 8), 0, DensityUtil.dp2px(getActivity(), 8));
+        int initialTopInset = (getActivity() instanceof MainActivity)
+                ? ((MainActivity) getActivity()).getCollapsedBarHeight() : 0;
+        applyTopBarInset(initialTopInset);
         rvCollection.getRecyclerView().addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
@@ -200,6 +203,27 @@ public class CollectionFragment extends MyFragment {
         });
 
         return rootView;
+    }
+
+    public void setTopBarInset(int insetPx) {
+        applyTopBarInset(insetPx);
+    }
+
+    private void applyTopBarInset(int insetPx) {
+        if (rvCollection == null || getContext() == null) return;
+        int topPad = Math.max(0, insetPx) + DensityUtil.dp2px(getContext(), 8);
+        int bottomPad = DensityUtil.dp2px(getContext(), 12);
+        RecyclerView rv = rvCollection.getRecyclerView();
+        if (rv != null) {
+            rv.setClipToPadding(false);
+            if (rv.getPaddingTop() != topPad || rv.getPaddingBottom() != bottomPad) {
+                rv.setPadding(0, topPad, 0, bottomPad);
+            }
+        }
+        if (insetPx > 0 && rvCollection.getSwipeRefreshLayout() != null) {
+            rvCollection.getSwipeRefreshLayout().setProgressViewOffset(
+                    false, insetPx, insetPx + DensityUtil.dp2px(getContext(), 56));
+        }
     }
 
     public void toggleWebView() {
@@ -305,6 +329,11 @@ public class CollectionFragment extends MyFragment {
             rule = (keyword != null && site.searchRule != null && site.searchRule.item != null) ? site.searchRule : site.indexRule;
 
             List<Collection> newCollections = RuleParser.getCollections(new ArrayList<>(), html, rule, url);
+            // Random category: only the main list block reshuffles server-side,
+            // other page blocks stay fixed and look unchanged. Shuffle the whole
+            // parsed list client-side so every refresh visibly changes.
+            if (currUrl != null && currUrl.contains("orderby=rand"))
+                java.util.Collections.shuffle(newCollections);
             Logger.d("CollectionFragment", "newCollections.size():" + newCollections.size());
 
             List<Collection> collections = adapter.getDataProvider().getItems();

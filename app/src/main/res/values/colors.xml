@@ -147,10 +147,10 @@
     <color name="navy">#000080</color><!--海军色 -->
     <color name="black">#000000</color><!--黑色 -->
 
-    <color name="bgcolor">#f2f1ed</color>
+    <color name="bgcolor">#F3FAF7</color>
 
 
-    <color name="waterfall_bgcolor">#fafafa</color>
+    <color name="waterfall_bgcolor">#F3FAF7</color>
 
     <color name="transparent">@android:color/transparent</color>
     <color name="white_10">#1AFFFFFF</color>
@@ -179,15 +179,15 @@
 
     <color name="button_pressed">@color/white_20</color>
 
-    <color name="colorPrimary">#1abc9c</color>
-    <color name="colorPrimaryLight">#20e1bb</color>
-    <color name="colorPrimaryDark">#16a085</color>
-    <color name="colorAccent">#1abc9c</color>
-    <color name="colorAccentLight">#20e1bb</color>
-    <color name="colorAccentDark">#16a085</color>
+    <color name="colorPrimary">#1ABC9C</color>
+    <color name="colorPrimaryLight">#20E1BB</color>
+    <color name="colorPrimaryDark">#16A085</color>
+    <color name="colorAccent">#1ABC9C</color>
+    <color name="colorAccentLight">#20E1BB</color>
+    <color name="colorAccentDark">#16A085</color>
 
-    <color name="colorPrimaryMask">#cc1abc9c</color>
-    <color name="colorPrimaryLightest">#4cf5d4</color>
+    <color name="colorPrimaryMask">#CC1ABC9C</color>
+    <color name="colorPrimaryLightest">#4CF5D4</color>
 
     <color name="statusBar">#30000000</color>
 
@@ -195,4 +195,25 @@
     <color name="dialog_label_color">#c7c7c7</color>
 
     <color name="expandable_item_indicator_color">#42000000</color>
+    <color name="pica_bg">#F3FAF7</color>
+    <color name="pica_container">#B5EAD9</color>
+    <color name="pica_on_surface">#162B26</color>
+    <color name="pica_muted">#5B7169</color>
+    <color name="pica_outline">#8AA79D</color>
+    <color name="pica_placeholder">#E2F0EB</color>
+    <color name="pica_placeholder_icon">#A9C6BB</color>
+    <color name="pica_on_container">#0B5C4B</color>
+    <color name="pica_card_stroke">#DCEEE6</color>
+
+    <!-- Material 3 Expressive tonal palette (teal seed #1ABC9C) -->
+    <color name="m3e_surface">#F3F5F4</color>
+    <color name="m3e_surface_container_lowest">#FFFFFF</color>
+    <color name="m3e_surface_container">#E6ECE9</color>
+    <color name="m3e_surface_container_high">#DCEAE4</color>
+    <color name="m3e_on_surface">#141C19</color>
+    <color name="m3e_on_surface_variant">#5A6661</color>
+    <color name="m3e_primary">#0F9D82</color>
+    <color name="m3e_primary_container">#D3F2E7</color>
+    <color name="m3e_on_primary_container">#084C3E</color>
+    <color name="m3e_outline">#84928C</color>
 </resources>

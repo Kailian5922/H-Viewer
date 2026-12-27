@@ -1,11 +1,11 @@
 package ml.puredark.hviewer.ui.activities;
 
-import android.content.DialogInterface;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.support.design.widget.AppBarLayout;
 import android.support.design.widget.CoordinatorLayout;
-import android.support.v7.app.AlertDialog;
+import android.support.v4.view.ViewCompat;
 import android.support.v7.widget.RecyclerView;
 import android.support.v7.widget.Toolbar;
 import android.view.View;
@@ -25,6 +25,7 @@ import ml.puredark.hviewer.dataholders.HistoryHolder;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
 import ml.puredark.hviewer.ui.adapters.CollectionAdapter;
 import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
+import ml.puredark.hviewer.ui.preferences.OpenUiSheet;
 
 public class HistoryActivity extends BaseActivity {
 
@@ -53,8 +54,14 @@ public class HistoryActivity extends BaseActivity {
         setSupportActionBar(toolbar);
         setContainer(coordinatorLayout);
         setReturnButton(btnReturn);
+        btnReturn.setImageResource(R.drawable.ic_arrow_back_dark);
         getSupportActionBar().setDisplayShowTitleEnabled(false);
         MDStatusBarCompat.setSwipeBackToolBar(this, coordinatorLayout, appbar, toolbar);
+        OpenUiSheet.applyLightChrome(this, coordinatorLayout);
+        ViewCompat.setElevation(appbar, 0f);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            appbar.setStateListAnimator(null);
+        }
 
         tvTitle.setText("历史记录");
 
@@ -82,16 +89,12 @@ public class HistoryActivity extends BaseActivity {
             @Override
             public boolean onItemLongClick(View v, int position) {
                 final Collection collection = (Collection) adapter.getDataProvider().getItem(position);
-                new AlertDialog.Builder(HistoryActivity.this).setTitle("是否删除？")
-                        .setMessage("删除后将无法恢复")
-                        .setPositiveButton("确定", new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                historyHolder.deleteHistory(collection);
-                                adapter.getDataProvider().setDataSet(historyHolder.getHistories());
-                                adapter.notifyDataSetChanged();
-                            }
-                        }).setNegativeButton("取消", null).show();
+                OpenUiSheet.showConfirm(HistoryActivity.this, "删除记录",
+                        "删除后将无法恢复，确定删除这条历史记录吗？", "删除", true, () -> {
+                            historyHolder.deleteHistory(collection);
+                            adapter.getDataProvider().setDataSet(historyHolder.getHistories());
+                            adapter.notifyDataSetChanged();
+                        });
                 return true;
             }
         });
@@ -104,16 +107,12 @@ public class HistoryActivity extends BaseActivity {
 
     @OnClick(R.id.btn_clear_all)
     void clear() {
-        new AlertDialog.Builder(HistoryActivity.this).setTitle("是否清空历史记录？")
-                .setMessage("清空后将无法恢复")
-                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        historyHolder.clear();
-                        adapter.getDataProvider().setDataSet(historyHolder.getHistories());
-                        adapter.notifyDataSetChanged();
-                    }
-                }).setNegativeButton("取消", null).show();
+        OpenUiSheet.showConfirm(HistoryActivity.this, "清空历史记录",
+                "清空后所有浏览历史将无法恢复，确定继续吗？", "清空", true, () -> {
+                    historyHolder.clear();
+                    adapter.getDataProvider().setDataSet(historyHolder.getHistories());
+                    adapter.notifyDataSetChanged();
+                });
     }
 
     @Override

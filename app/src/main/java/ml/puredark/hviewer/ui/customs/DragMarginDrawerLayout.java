@@ -42,6 +42,16 @@ public class DragMarginDrawerLayout extends DrawerLayout {
     }
 
     public void setDrawerEdgeSize(float displayWidthPercentage, boolean left) {
+        int ScreenWidth = DensityUtil.getScreenWidth(mContext);
+        applyDrawerEdgeSize((int) (ScreenWidth * displayWidthPercentage), left);
+    }
+
+    // 按 dp 设定边缘识别宽度（只放大不缩小），避开安卓手势导航占的最外侧区域
+    public void setDrawerEdgeSizeDp(int dp, boolean left) {
+        applyDrawerEdgeSize(DensityUtil.dp2px(mContext, dp), left);
+    }
+
+    private void applyDrawerEdgeSize(int edgeSizePx, boolean left) {
         try {
             Field draggerField = getDeclaredField(left ? "mLeftDragger" : "mRightDragger");
             draggerField.setAccessible(true);
@@ -49,8 +59,7 @@ public class DragMarginDrawerLayout extends DrawerLayout {
             Field edgeSizeField = dragger.getClass().getDeclaredField("mEdgeSize");
             edgeSizeField.setAccessible(true);
             int edgeSize = edgeSizeField.getInt(dragger);
-            int ScreenWidth = DensityUtil.getScreenWidth(mContext);
-            edgeSizeField.setInt(dragger, Math.max(edgeSize, (int) (ScreenWidth * displayWidthPercentage)));
+            edgeSizeField.setInt(dragger, Math.max(edgeSize, edgeSizePx));
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -62,6 +71,14 @@ public class DragMarginDrawerLayout extends DrawerLayout {
 
     public void setDrawerRightEdgeSize(float displayWidthPercentage) {
         setDrawerEdgeSize(displayWidthPercentage, false);
+    }
+
+    public void setDrawerLeftEdgeSizeDp(int dp) {
+        setDrawerEdgeSizeDp(dp, true);
+    }
+
+    public void setDrawerRightEdgeSizeDp(int dp) {
+        setDrawerEdgeSizeDp(dp, false);
     }
 
     /**

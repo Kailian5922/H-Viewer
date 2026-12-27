@@ -199,8 +199,14 @@ public class SiteHolder {
         }
     }
 
+    // 删除同名的其他副本，只保留 keepSid（导入覆盖时清理历史堆积）
+    public synchronized void deleteDuplicateSites(String title, int keepSid) {
+        dbHelper.delete(dbName, "`title` = ? AND `sid` != ?",
+                new String[]{title, keepSid + ""});
+    }
+
     public Site getSiteByTitle(String title) {
-        Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `title` = '" + title + "' ORDER BY `index` ASC LIMIT 1");
+        Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `title` = '" + title.replace("'", "''") + "' ORDER BY `index` ASC LIMIT 1");
         try {
             if (cursor.moveToNext()) {
                 int j = cursor.getColumnIndex("json");

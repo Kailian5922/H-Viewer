@@ -1,0 +1,369 @@
+{
+ "title": "宅男女神",
+ "indexUrl": "https://gravurelab.com/tags/chinese?page={page:1}",
+ "galleryUrl": "https://gravurelab.com/gallery/{idCode:}",
+ "searchUrl": "https://gravurelab.com/search?q={keyword:}&page={page:1}",
+ "flag": "noRating",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "中国",
+   "url": "https://gravurelab.com/tags/chinese?page={page:1}"
+  },
+  {
+   "cid": 2,
+   "title": "热门",
+   "url": "https://gravurelab.com/hot?page={page:1}"
+  },
+  {
+   "cid": 3,
+   "title": "最新",
+   "url": "https://gravurelab.com/?page={page:1}"
+  },
+  {
+   "cid": 4,
+   "title": "日本",
+   "url": "https://gravurelab.com/tags/japanese?page={page:1}"
+  },
+  {
+   "cid": 5,
+   "title": "韩国",
+   "url": "https://gravurelab.com/tags/korean?page={page:1}"
+  },
+  {
+   "cid": 6,
+   "title": "欧美",
+   "url": "https://gravurelab.com/tags/western?page={page:1}"
+  },
+  {
+   "cid": 7,
+   "title": "Cosplay",
+   "url": "https://gravurelab.com/tags/cosplay?page={page:1}"
+  },
+  {
+   "cid": 8,
+   "title": "裸体",
+   "url": "https://gravurelab.com/tags/nude?page={page:1}"
+  },
+  {
+   "cid": 9,
+   "title": "AI",
+   "url": "https://gravurelab.com/tags/ai?page={page:1}"
+  },
+  {
+   "cid": 10,
+   "title": "写真集",
+   "url": "https://gravurelab.com/tags/photobook?page={page:1}"
+  },
+  {
+   "cid": 11,
+   "title": "秀人网",
+   "url": "https://gravurelab.com/tags/xiuren?page={page:1}"
+  },
+  {
+   "cid": 12,
+   "title": "尤果网",
+   "url": "https://gravurelab.com/tags/ugirls?page={page:1}"
+  },
+  {
+   "cid": 13,
+   "title": "ROSI",
+   "url": "https://gravurelab.com/tags/rosi?page={page:1}"
+  },
+  {
+   "cid": 14,
+   "title": "雅拉伊",
+   "url": "https://gravurelab.com/tags/yalayi?page={page:1}"
+  },
+  {
+   "cid": 15,
+   "title": "尤蜜荟",
+   "url": "https://gravurelab.com/tags/youmi?page={page:1}"
+  },
+  {
+   "cid": 16,
+   "title": "美媛馆",
+   "url": "https://gravurelab.com/tags/mygirl?page={page:1}"
+  },
+  {
+   "cid": 17,
+   "title": "头条女神",
+   "url": "https://gravurelab.com/tags/%E5%A4%B4%E6%9D%A1%E5%A5%B3%E7%A5%9E?page={page:1}"
+  },
+  {
+   "cid": 18,
+   "title": "语画界",
+   "url": "https://gravurelab.com/tags/xiaoyu?page={page:1}"
+  },
+  {
+   "cid": 19,
+   "title": "爱蜜社",
+   "url": "https://gravurelab.com/tags/imiss?page={page:1}"
+  },
+  {
+   "cid": 20,
+   "title": "模范学院",
+   "url": "https://gravurelab.com/tags/mfstar?page={page:1}"
+  },
+  {
+   "cid": 21,
+   "title": "花漾",
+   "url": "https://gravurelab.com/tags/huayang?page={page:1}"
+  },
+  {
+   "cid": 22,
+   "title": "Beautyleg",
+   "url": "https://gravurelab.com/tags/beautyleg?page={page:1}"
+  },
+  {
+   "cid": 23,
+   "title": "Graphis",
+   "url": "https://gravurelab.com/tags/graphis?page={page:1}"
+  },
+  {
+   "cid": 24,
+   "title": "FLASH",
+   "url": "https://gravurelab.com/tags/flash?page={page:1}"
+  },
+  {
+   "cid": 25,
+   "title": "FRIDAY",
+   "url": "https://gravurelab.com/tags/friday?page={page:1}"
+  },
+  {
+   "cid": 26,
+   "title": "Weekly Playboy",
+   "url": "https://gravurelab.com/tags/weekly%20playboy?page={page:1}"
+  },
+  {
+   "cid": 27,
+   "title": "Minisuka",
+   "url": "https://gravurelab.com/tags/minisuka?page={page:1}"
+  },
+  {
+   "cid": 28,
+   "title": "BlueCake",
+   "url": "https://gravurelab.com/tags/bluecake?page={page:1}"
+  },
+  {
+   "cid": 29,
+   "title": "DJAWA",
+   "url": "https://gravurelab.com/tags/djawa?page={page:1}"
+  },
+  {
+   "cid": 30,
+   "title": "Pure Media",
+   "url": "https://gravurelab.com/tags/pure%20media?page={page:1}"
+  },
+  {
+   "cid": 31,
+   "title": "OnlyTease",
+   "url": "https://gravurelab.com/tags/onlytease?page={page:1}"
+  },
+  {
+   "cid": 32,
+   "title": "JVID",
+   "url": "https://gravurelab.com/tags/jvid?page={page:1}"
+  },
+  {
+   "cid": 33,
+   "title": "Patreon",
+   "url": "https://gravurelab.com/tags/patreon?page={page:1}"
+  },
+  {
+   "cid": 34,
+   "title": "OnlyFans",
+   "url": "https://gravurelab.com/tags/onlyfans?page={page:1}"
+  },
+  {
+   "cid": 35,
+   "title": "比基尼",
+   "url": "https://gravurelab.com/tags/bikini?page={page:1}"
+  },
+  {
+   "cid": 36,
+   "title": "内衣",
+   "url": "https://gravurelab.com/tags/lingerie?page={page:1}"
+  },
+  {
+   "cid": 37,
+   "title": "丝袜",
+   "url": "https://gravurelab.com/tags/stockings?page={page:1}"
+  },
+  {
+   "cid": 38,
+   "title": "JK",
+   "url": "https://gravurelab.com/tags/jk?page={page:1}"
+  },
+  {
+   "cid": 39,
+   "title": "私拍",
+   "url": "https://gravurelab.com/tags/private?page={page:1}"
+  },
+  {
+   "cid": 40,
+   "title": "模特·杨晨晨",
+   "url": "https://gravurelab.com/tags/%E6%9D%A8%E6%99%A8%E6%99%A8?page={page:1}"
+  },
+  {
+   "cid": 41,
+   "title": "模特·王雨纯",
+   "url": "https://gravurelab.com/tags/%E7%8E%8B%E9%9B%A8%E7%BA%AF?page={page:1}"
+  },
+  {
+   "cid": 42,
+   "title": "模特·周于希",
+   "url": "https://gravurelab.com/tags/%E5%91%A8%E4%BA%8E%E5%B8%8C?page={page:1}"
+  },
+  {
+   "cid": 43,
+   "title": "模特·芝芝",
+   "url": "https://gravurelab.com/tags/%E8%8A%9D%E8%8A%9D?page={page:1}"
+  },
+  {
+   "cid": 44,
+   "title": "模特·爆机少女喵小吉",
+   "url": "https://gravurelab.com/tags/%E7%88%86%E6%9C%BA%E5%B0%91%E5%A5%B3%E5%96%B5%E5%B0%8F%E5%90%89?page={page:1}"
+  },
+  {
+   "cid": 45,
+   "title": "模特·黏黏团子兔",
+   "url": "https://gravurelab.com/tags/%E9%BB%8F%E9%BB%8F%E5%9B%A2%E5%AD%90%E5%85%94?page={page:1}"
+  },
+  {
+   "cid": 46,
+   "title": "模特·日奈娇",
+   "url": "https://gravurelab.com/tags/%E6%97%A5%E5%A5%88%E5%A8%87?page={page:1}"
+  },
+  {
+   "cid": 47,
+   "title": "模特·水淼",
+   "url": "https://gravurelab.com/tags/%E6%B0%B4%E6%B7%BC?page={page:1}"
+  },
+  {
+   "cid": 48,
+   "title": "模特·Byoru",
+   "url": "https://gravurelab.com/tags/byoru?page={page:1}"
+  }
+ ],
+ "indexRule": {
+  "item": {
+   "selector": "div[data-gallery-id]"
+  },
+  "idCode": {
+   "selector": "a[href^=/gallery/]",
+   "fun": "attr",
+   "param": "href",
+   "regex": "/gallery/([A-Za-z0-9_-]+)"
+  },
+  "title": {
+   "selector": "h2",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "img.lazy-img",
+   "fun": "attr",
+   "param": "src"
+  },
+  "category": {
+   "selector": "a.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "a.badge:nth-child(2)",
+   "fun": "text"
+  },
+  "tags": {
+   "selector": "a.badge",
+   "fun": "text"
+  }
+ },
+ "searchRule": {
+  "item": {
+   "selector": "div[data-gallery-id]"
+  },
+  "idCode": {
+   "selector": "a[href^=/gallery/]",
+   "fun": "attr",
+   "param": "href",
+   "regex": "/gallery/([A-Za-z0-9_-]+)"
+  },
+  "title": {
+   "selector": "h2",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "img.lazy-img",
+   "fun": "attr",
+   "param": "src"
+  },
+  "category": {
+   "selector": "a.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "a.badge:nth-child(2)",
+   "fun": "text"
+  },
+  "tags": {
+   "selector": "a.badge",
+   "fun": "text"
+  }
+ },
+ "galleryRule": {
+  "title": {
+   "selector": "h1",
+   "fun": "text"
+  },
+  "category": {
+   "selector": "div.mb-10 a.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "div.mb-10 a.badge:nth-child(2)",
+   "fun": "text"
+  },
+  "description": {
+   "selector": "div.mb-10 > p",
+   "fun": "text",
+   "regex": "^(\\d+) photos$",
+   "replacement": "共$1张"
+  },
+  "tagRule": {
+   "item": {
+    "selector": "div.mb-10 a.badge[href^=/tags/]"
+   },
+   "title": {
+    "selector": "this",
+    "fun": "text"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "href",
+    "regex": "(/tags/[^?]+)",
+    "replacement": "https://gravurelab.com$1?page={page:1}"
+   }
+  },
+  "pictureRule": {
+   "item": {
+    "selector": "section > div.relative img.lazy-img, div.pb-4 img.lazy-img"
+   },
+   "thumbnail": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   },
+   "highRes": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   }
+  }
+ }
+}

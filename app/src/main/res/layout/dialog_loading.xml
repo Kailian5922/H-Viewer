@@ -17,12 +17,10 @@
         android:gravity="center"
         android:orientation="vertical" >
 
-        <com.gc.materialdesign.views.ProgressBarCircularIndeterminate
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:background="@color/colorPrimaryDark"
-            >
-        </com.gc.materialdesign.views.ProgressBarCircularIndeterminate>
+        <!-- Material 3 形变动画, 与列表底部 footer 统一 -->
+        <ml.puredark.hviewer.ui.customs.MorphLoadingView
+            android:layout_width="48dp"
+            android:layout_height="48dp" />
 
         <TextView
             android:id="@+id/tv_loading_text"
@@ -30,7 +28,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/half_margin"
             android:textSize="14sp"
-            android:textColor="@color/colorAccent"
+            android:textColor="@color/pica_muted"
             android:text="正在加载" />
 
     </LinearLayout>

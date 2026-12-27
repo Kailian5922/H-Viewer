@@ -5,8 +5,8 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginLeft="4dp"
-    android:layout_marginRight="4dp">
+    android:layout_marginLeft="8dp"
+    android:layout_marginRight="8dp">
     <android.support.v7.widget.CardView
         android:id="@+id/container"
         android:layout_width="match_parent"
@@ -14,8 +14,8 @@
         android:gravity="center"
         android:elevation="2dp"
         app:cardBackgroundColor="@color/white"
-        app:cardCornerRadius="2dp"
-        app:cardElevation="2dp"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="1dp"
         app:cardPreventCornerOverlap="false"
         app:cardUseCompatPadding="true">
 
@@ -33,15 +33,20 @@
                     android:id="@+id/iv_icon"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@color/colorPrimary"
-                    android:padding="30dp"
-                    app:srcCompat="@drawable/ic_gallery_white" />
+                    android:background="@color/pica_placeholder"
+                    android:scaleType="center"
+                    app:srcCompat="@drawable/ic_gallery_placeholder" />
 
                 <com.facebook.drawee.view.SimpleDraweeView
                     android:id="@+id/iv_cover"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    fresco:actualImageScaleType="focusCrop"/>
+                    fresco:actualImageScaleType="focusCrop"
+                    fresco:placeholderImage="@drawable/ic_gallery_placeholder"
+                    fresco:placeholderImageScaleType="center"
+                    fresco:failureImage="@drawable/ic_broken_placeholder"
+                    fresco:failureImageScaleType="center"
+                    fresco:fadeDuration="0"/>
 
             </RelativeLayout>
 
@@ -75,8 +80,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:maxLines="1"
-                            android:textColor="@color/black"
-                            android:textSize="14sp"
+                            android:textColor="@color/pica_on_surface"
+                            android:textSize="15sp"
                             tools:text="本子名称" />
 
                         <LinearLayout

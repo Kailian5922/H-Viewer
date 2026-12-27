@@ -1261,33 +1261,38 @@ public class ExampleSites {
         categories.add(new Category(11, "#KOREAN", "http://nude-atlas.com/blog/index?t=57fb0df05ca24814954f5a2f&p={page:1}"));
         sites.get(sites.size() - 1).setCategories(categories);
 
-        // 宅男女神
+        // 宅男女神（原站 zngirls.com 已死，域名被停放劫持；改用存活的同类站 GravureLab，默认 Chinese 分类）
         indexRule = new Rule();
-        indexRule.item = new Selector("ul>li.galleryli,ul>li.igalleryli", null, null, null, null);
-        indexRule.idCode = new Selector("a.galleryli_link,a.igalleryli_link", "attr", "href", "/g/(\\d*)", null);
-        indexRule.cover = new Selector("a > img", "attr", "data-original", null, null);
-        indexRule.title = new Selector("div.galleryli_title>a,div.igalleryli_title>a", "html", null, null, null);
+        indexRule.item = new Selector("div[data-gallery-id]", null, null, null, null);
+        indexRule.idCode = new Selector("a[href^=/gallery/]", "attr", "href", "/gallery/([A-Za-z0-9_-]+)", null);
+        indexRule.cover = new Selector("img.lazy-img", "attr", "src", null, null);
+        indexRule.title = new Selector("h2", "text", null, null, null);
+        indexRule.tags = new Selector("a.badge", "text", null, null, null);
 
         galleryRule = new Rule();
+        galleryRule.title = new Selector("h1", "text", null, null, null);
         galleryRule.tagRule = new TagRule();
-        galleryRule.tagRule.item = new Selector("ul#utag > li", null, null, null, null);
-        galleryRule.tagRule.title = new Selector("a", "html", null, null, null);
-        galleryRule.tagRule.url = new Selector("a", "attr", "href", "(.*)", "$1{pageStr:{page:1}.html}");
-        galleryRule.description = new Selector("div#ddesc", "html", null, null, null);
-        galleryRule.category = new Selector("div#dinfo", "html", null, ">(\\d+)张.*?浏览了(.*?)次", "$1张照片　浏览$2次");
-        galleryRule.datetime = new Selector("div#dinfo", "html", null, "(\\d{4}/\\d{2}/\\d{2})", null);
+        galleryRule.tagRule.item = new Selector("div.mb-10 a.badge[href^=/tags/]", null, null, null, null);
+        galleryRule.tagRule.title = new Selector("this", "text", null, null, null);
+        galleryRule.tagRule.url = new Selector("this", "attr", "href", "(/tags/[^?]+)", "https://gravurelab.com$1?page={page:1}");
         galleryRule.pictureRule = new PictureRule();
-        galleryRule.pictureRule.item = new Selector("ul#hgallery img", null, null, null, null);
+        galleryRule.pictureRule.item = new Selector("section > div.relative img.lazy-img, div.pb-4 img.lazy-img", null, null, null, null);
         galleryRule.pictureRule.thumbnail = new Selector("this", "attr", "src", null, null);
         galleryRule.pictureRule.url = new Selector("this", "attr", "src", null, null);
 
         sites.add(new Site(65, "宅男女神",
-                "http://www.zngirls.com/gallery/{pageStr:{page:1}.html}",
-                "http://www.zngirls.com/g/{idCode:}/{page:1}.html",
+                "https://gravurelab.com/tags/chinese?page={page:1}",
+                "https://gravurelab.com/gallery/{idCode:}",
+                "https://gravurelab.com/search?q={keyword:}&page={page:1}",
                 null,
-                null,
-                indexRule, galleryRule, null, null,
+                indexRule, galleryRule, indexRule, null,
                 Site.FLAG_NO_RATING + "|" + Site.FLAG_PRELOAD_GALLERY));
+        categories = new ArrayList<>();
+        categories.add(new Category(1, "Chinese", "https://gravurelab.com/tags/chinese?page={page:1}"));
+        categories.add(new Category(2, "全部", "https://gravurelab.com/?page={page:1}"));
+        categories.add(new Category(3, "Japanese", "https://gravurelab.com/tags/japanese?page={page:1}"));
+        categories.add(new Category(4, "Korean", "https://gravurelab.com/tags/korean?page={page:1}"));
+        sites.get(sites.size() - 1).setCategories(categories);
 
         // 花瓣网
         indexRule = new Rule();

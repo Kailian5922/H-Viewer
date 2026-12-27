@@ -96,6 +96,40 @@
                         app:keypadTextColor="@color/white"
                         app:keypadTextSize="24dp" />
                 </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/layout_fingerprint_lock"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:paddingBottom="48dp"
+                    android:visibility="gone">
+
+                    <FrameLayout
+                        android:id="@+id/btn_fingerprint_retry"
+                        android:layout_width="88dp"
+                        android:layout_height="88dp"
+                        android:background="@drawable/bg_lock_fp_circle"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <ImageView
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:layout_gravity="center"
+                            app:srcCompat="@drawable/ic_fingerprint_white" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/tv_fingerprint_hint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:text="轻触图标验证指纹"
+                        android:textColor="@color/white_80"
+                        android:textSize="14sp" />
+                </LinearLayout>
             </FrameLayout>
         </LinearLayout>
 

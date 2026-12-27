@@ -16,6 +16,7 @@ import android.support.v7.widget.OrientationHelper;
 import android.support.v7.widget.RecyclerView;
 import android.support.v7.widget.StaggeredGridLayoutManager;
 import android.support.v7.widget.Toolbar;
+import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
 import android.view.View;
@@ -37,15 +38,21 @@ import butterknife.ButterKnife;
 import butterknife.OnClick;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
+import ml.puredark.hviewer.beans.Collection;
 import ml.puredark.hviewer.beans.Comment;
 import ml.puredark.hviewer.beans.DownloadTask;
 import ml.puredark.hviewer.beans.LocalCollection;
+import ml.puredark.hviewer.beans.Picture;
+import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.Tag;
 import ml.puredark.hviewer.beans.Video;
 import ml.puredark.hviewer.core.HtmlContentParser;
 import ml.puredark.hviewer.core.RuleParser;
+import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.dataholders.FavouriteHolder;
+import ml.puredark.hviewer.helpers.FileHelper;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
+import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.http.ImageLoader;
 import ml.puredark.hviewer.ui.adapters.CollectionTagAdapter;
 import ml.puredark.hviewer.ui.adapters.CommentAdapter;
@@ -87,6 +94,14 @@ public class DownloadTaskActivity extends BaseActivity {
 
     private PictureVideoAdapter pictureVideoAdapter;
     private CommentAdapter commentAdapter;
+
+    // 动态 tab：embedVideo 站点有视频时插入「视频」tab（与在线图册一致）
+    private List<View> pagerViews;
+    private List<String> pagerTitles;
+    private PictureVideoAdapter videoTabAdapter;
+    private boolean videoTabAdded = false;
+    private boolean reparsingVideos = false;
+    private int pendingVideoIndex = -1;
 
     private CollectionViewHolder holder;
     private FavouriteHolder favouriteHolder;
@@ -177,6 +192,8 @@ public class DownloadTaskActivity extends BaseActivity {
         //初始化Tab和ViewPager
         List<View> views = new ArrayList<>();
         List<String> titles = new ArrayList<>();
+        pagerViews = views;
+        pagerTitles = titles;
         titles.add("目录");
         View viewIndex = getLayoutInflater().inflate(R.layout.view_collection_index, null);
         views.add(viewIndex);
@@ -199,6 +216,10 @@ public class DownloadTaskActivity extends BaseActivity {
 
         //初始化相册目录
         rvIndex = (PullLoadMoreRecyclerView) viewIndex.findViewById(R.id.rv_index);
+        if (task.collection.pictures == null)
+            task.collection.pictures = new ArrayList<>();
+        if (task.collection.videos == null)
+            task.collection.videos = new ArrayList<>();
         pictureVideoAdapter = new PictureVideoAdapter(this, new ListDataProvider(task.collection.pictures), new ListDataProvider(task.collection.videos));
         pictureVideoAdapter.setCookie(task.collection.site.cookie);
         rvIndex.setAdapter(pictureVideoAdapter);
@@ -228,6 +249,15 @@ public class DownloadTaskActivity extends BaseActivity {
             else
                 openVideoViewerActivity(position);
         });
+
+        // embedVideo：下载时视频条目（embed URL）已随任务 JSON 落盘，直接加视频 tab；
+        // 老下载若没存视频/地址为空，从详情页重新解析补回
+        if (isEmbedVideoSite()) {
+            if (pictureVideoAdapter.getVideoSize() > 0)
+                addVideoTab();
+            if (needsVideoReparse())
+                reparseVideos();
+        }
 
         //根据item宽度自动设置spanCount
         GridLayoutManager layoutManager = new WrappedGridLayoutManager(this, 6);
@@ -260,8 +290,204 @@ public class DownloadTaskActivity extends BaseActivity {
         startActivity(intent);
     }
 
+    private boolean isEmbedVideoSite() {
+        return task.collection.site != null
+                && task.collection.site.hasFlag(Site.FLAG_EMBED_VIDEO);
+    }
+
+    private boolean needsVideoReparse() {
+        if (task.collection.videos == null || task.collection.videos.size() == 0)
+            return true;
+        for (Video video : task.collection.videos) {
+            if (video == null || TextUtils.isEmpty(video.content)
+                    || !video.content.startsWith("http"))
+                return true;
+        }
+        return false;
+    }
+
+    // embedVideo 站点且有视频时，在目录与详情之间插入独立「视频」tab（与在线图册一致）
+    private void addVideoTab() {
+        if (videoTabAdded || pagerViews == null || pictureVideoAdapter == null)
+            return;
+        videoTabAdded = true;
+        View viewVideo = getLayoutInflater().inflate(R.layout.view_collection_index, null);
+        PullLoadMoreRecyclerView rvVideo = (PullLoadMoreRecyclerView) viewVideo.findViewById(R.id.rv_index);
+        // 与目录共用同一视频数据源，重新解析补回后只需 notify
+        videoTabAdapter = new PictureVideoAdapter(this,
+                new ListDataProvider(new ArrayList<Picture>()),
+                pictureVideoAdapter.getVideoDataProvider());
+        videoTabAdapter.setCookie(task.collection.site.cookie);
+        rvVideo.setAdapter(videoTabAdapter);
+        rvVideo.getRecyclerView().setClipToPadding(false);
+        rvVideo.getRecyclerView().setPadding(
+                DensityUtil.dp2px(this, 8),
+                DensityUtil.dp2px(this, 16),
+                DensityUtil.dp2px(this, 8),
+                DensityUtil.dp2px(this, 16));
+        GridLayoutManager layoutManager = new WrappedGridLayoutManager(this, 6);
+        rvVideo.getRecyclerView().setLayoutManager(layoutManager);
+        videoTabAdapter.setLayoutManager(layoutManager);
+        rvVideo.setPullRefreshEnable(false);
+        rvVideo.setPushRefreshEnable(false);
+        videoTabAdapter.setOnItemClickListener((v, position) -> openVideoViewerByIndex(position));
+
+        int curr = viewPager.getCurrentItem();
+        pagerViews.add(1, viewVideo);
+        pagerTitles.add(1, "视频");
+        viewPager.setAdapter(new ViewPagerAdapter(pagerViews, pagerTitles));
+        tabLayout.setupWithViewPager(viewPager);
+        fixTabIcons();
+        viewPager.setOffscreenPageLimit(3);
+        viewPager.setCurrentItem(curr >= 1 ? curr + 1 : curr, false);
+    }
+
+    // ExTabLayout 按位置取图标，插入视频 tab 后位置错位，按标题重新设置
+    private void fixTabIcons() {
+        for (int i = 0; i < tabLayout.getTabCount(); i++) {
+            android.support.design.widget.TabLayout.Tab tab = tabLayout.getTabAt(i);
+            if (tab == null || tab.getText() == null)
+                continue;
+            String title = tab.getText().toString();
+            if ("目录".equals(title))
+                tab.setIcon(R.drawable.selector_gallery);
+            else if ("视频".equals(title))
+                tab.setIcon(R.drawable.ic_play_arrow_primary_dark);
+            else if ("详情".equals(title))
+                tab.setIcon(R.drawable.selector_description);
+            else if ("评论".equals(title))
+                tab.setIcon(R.drawable.selector_comment);
+        }
+    }
+
+    private String galleryUrl() {
+        Site site = task.collection.site;
+        try {
+            return site.getGalleryUrl(task.collection.idCode, startPage, task.collection.pictures);
+        } catch (Exception e) {
+            return site.indexUrl;
+        }
+    }
+
+    // 老下载没存 embed 视频地址时，从详情页重新解析补回并落盘，下次打开直接可用
+    private void reparseVideos() {
+        if (reparsingVideos || !isEmbedVideoSite()
+                || task.collection.site.galleryRule == null)
+            return;
+        reparsingVideos = true;
+        final Site site = task.collection.site;
+        final String url = galleryUrl();
+        HViewerHttpClient.get(url, site.disableHProxy, site.getHeaders(),
+                site.hasFlag(Site.FLAG_POST_GALLERY), new HViewerHttpClient.OnResponseListener() {
+                    @Override
+                    public void onSuccess(String contentType, Object result) {
+                        reparsingVideos = false;
+                        if (result == null || isFinishing()) {
+                            onReparseFailed();
+                            return;
+                        }
+                        // 解析进临时对象，只取 videos，避免覆盖本地图片路径等已下载数据
+                        Collection temp = new Collection(task.collection.cid);
+                        temp.idCode = task.collection.idCode;
+                        temp.title = task.collection.title;
+                        RuleParser.getCollectionDetail(temp, (String) result, site.galleryRule, url);
+                        if (temp.videos == null || temp.videos.size() == 0) {
+                            onReparseFailed();
+                            return;
+                        }
+                        task.collection.videos.clear();
+                        task.collection.videos.addAll(temp.videos);
+                        pictureVideoAdapter.notifyDataSetChanged();
+                        if (!videoTabAdded)
+                            addVideoTab();
+                        else if (videoTabAdapter != null)
+                            videoTabAdapter.notifyDataSetChanged();
+                        persistTask();
+                        if (pendingVideoIndex >= 0) {
+                            int index = pendingVideoIndex;
+                            pendingVideoIndex = -1;
+                            openVideoViewerByIndex(index);
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(HViewerHttpClient.HttpError error) {
+                        reparsingVideos = false;
+                        onReparseFailed();
+                    }
+                });
+    }
+
+    private void onReparseFailed() {
+        if (pendingVideoIndex >= 0) {
+            pendingVideoIndex = -1;
+            if (!isFinishing())
+                showSnackBar("视频地址获取失败，请检查网络后重试");
+        }
+    }
+
+    private void persistTask() {
+        try {
+            if (task.did > 0)
+                new DownloadTaskHolder(this).updateDownloadTasks(task);
+            if (!TextUtils.isEmpty(task.path) && task.path.contains("/")) {
+                String rootPath = task.path.substring(0, task.path.lastIndexOf("/"));
+                String dirName = task.path.substring(task.path.lastIndexOf("/") + 1);
+                FileHelper.createFileIfNotExist("detail.txt", rootPath, dirName);
+                FileHelper.writeString(HViewerApplication.getGson().toJson(task),
+                        "detail.txt", rootPath, dirName);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
     private void openVideoViewerActivity(int position) {
-        Video video = (Video) pictureVideoAdapter.getVideoDataProvider().getItem(position - pictureVideoAdapter.getPictureSize());
+        openVideoViewerByIndex(position - pictureVideoAdapter.getPictureSize());
+    }
+
+    private void openVideoViewerByIndex(int videoIndex) {
+        if (videoIndex < 0 || videoIndex >= pictureVideoAdapter.getVideoSize())
+            return;
+        Video video = (Video) pictureVideoAdapter.getVideoDataProvider().getItem(videoIndex);
+        if (isEmbedVideoSite() && video != null && video.vlink != null
+                && (video.vlink.startsWith("file://") || video.vlink.startsWith("content://"))) {
+            // 已真下载到本地：本地播放
+            if (video.vlink.startsWith("file://")) {
+                HViewerApplication.temp = video;
+                Intent intent = new Intent(this, VideoViewerActivity.class);
+                intent.putExtra("localVideo", video.vlink);
+                startActivity(intent);
+            } else {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                    intent.setDataAndType(Uri.parse(video.vlink), "video/*");
+                    intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(intent, "选择播放器"));
+                } catch (Exception e) {
+                    showSnackBar("无法打开本地视频");
+                }
+            }
+            return;
+        }
+        if (isEmbedVideoSite()) {
+            // 未下载本地文件：走在线 embed 播放（Referer iframe 壳）
+            if (video != null && !TextUtils.isEmpty(video.content)
+                    && video.content.startsWith("http")) {
+                HViewerApplication.temp = video;
+                Intent intent = new Intent(this, VideoViewerActivity.class);
+                intent.putExtra("embedVideo", true);
+                intent.putExtra("embedReferer", galleryUrl());
+                startActivity(intent);
+            } else {
+                pendingVideoIndex = videoIndex;
+                showSnackBar("正在重新获取视频地址…");
+                reparseVideos();
+                if (!reparsingVideos)
+                    onReparseFailed();
+            }
+            return;
+        }
         if (video.vlink == null) {
             showSnackBar("视频为空，可能下载失败");
             return;

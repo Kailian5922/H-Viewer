@@ -24,10 +24,10 @@
             android:key="pref_view_preload_pages"
             app:MaxValue="10"
             app:MinValue="1"
-            android:summary=" %s 页"
+            android:summary="%s 页"
             android:title="@string/settings_view_preload_pages" />
 
-        <ListPreference
+        <ml.puredark.hviewer.ui.preferences.SheetListPreference
             android:key="pref_view_direction"
             android:title="@string/settings_view_direction"
             android:summary="@string/settings_view_direction_summary"
@@ -54,7 +54,7 @@
             android:title="@string/settings_view_one_hand"
             android:summary="@string/settings_view_one_hand_summary"/>
 
-        <ListPreference
+        <ml.puredark.hviewer.ui.preferences.SheetListPreference
             android:key="pref_view_video_player"
             android:title="@string/settings_view_video_player"
             android:summary="@string/settings_view_video_player_summary"
@@ -124,7 +124,7 @@
             app:MaxValue="600"
             app:MinValue="0"
             android:title="@string/settings_cache_size"
-            android:summary=" %s MB"/>
+            android:summary="%s MB"/>
 
         <Preference
             android:key="pref_cache_clean"

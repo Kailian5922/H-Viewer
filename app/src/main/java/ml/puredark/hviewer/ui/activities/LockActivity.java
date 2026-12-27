@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.support.v7.app.AppCompatActivity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,14 +26,16 @@ import java.util.List;
 import butterknife.BindView;
 import butterknife.ButterKnife;
 import eightbitlab.com.blurview.BlurView;
-import eightbitlab.com.blurview.RenderScriptBlur;
 import me.zhanghai.android.patternlock.PatternView;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
 import ml.puredark.hviewer.http.ImageLoader;
+import ml.puredark.hviewer.ui.customs.SafeBlurAlgorithm;
 import ml.puredark.hviewer.ui.fragments.LockMethodFragment;
+import ml.puredark.hviewer.ui.preferences.PreferenceCardHelper;
+import ml.puredark.hviewer.utils.BiometricAuthHelper;
 import ml.puredark.hviewer.utils.PatternLockUtils;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 import ml.puredark.hviewer.utils.VibratorUtil;
@@ -61,6 +64,10 @@ public class LockActivity extends AppCompatActivity {
     LinearLayout layoutPatternLock;
     @BindView(R.id.layout_pin_lock)
     LinearLayout layoutPinLock;
+    @BindView(R.id.layout_fingerprint_lock)
+    LinearLayout layoutFingerprintLock;
+    @BindView(R.id.btn_fingerprint_retry)
+    View btnFingerprintRetry;
     @BindView(R.id.pattern_lock_view)
     PatternView mPatternView;
     @BindView(R.id.pin_lock_view)
@@ -72,6 +79,8 @@ public class LockActivity extends AppCompatActivity {
 
     private String correctPin;
     private boolean success = false;
+    private boolean isFingerprintOnly = false;
+    private CancellationSignal biometricCancelSignal;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,18 +91,22 @@ public class LockActivity extends AppCompatActivity {
 
         layoutPatternLock.setVisibility(View.GONE);
         layoutPinLock.setVisibility(View.GONE);
+        layoutFingerprintLock.setVisibility(View.GONE);
 
         initBlurryBackground();
 
-        boolean isPatternLock = LockMethodFragment.getCurrentLockMethod(this) == LockMethodFragment.METHOD_PATTERN;
-        boolean isPinLock = LockMethodFragment.getCurrentLockMethod(this) == LockMethodFragment.METHOD_PIN;
+        int lockMethod = LockMethodFragment.getCurrentLockMethod(this);
+        boolean fpEnabled = LockMethodFragment.isFingerprintEnabled(this);
 
         correctPin = (String) SharedPreferencesUtil.getData(this, LockMethodFragment.KEY_PREF_PIN_LOCK, "");
 
-        if (isPatternLock) {
-            initPatternLock();
-        } else if (isPinLock) {
-            initPinkLock();
+        if (lockMethod == LockMethodFragment.METHOD_PATTERN) {
+            initPatternLock(fpEnabled);
+        } else if (lockMethod == LockMethodFragment.METHOD_PIN) {
+            initPinkLock(fpEnabled);
+        } else if (lockMethod == LockMethodFragment.METHOD_FINGERPRINT) {
+            isFingerprintOnly = true;
+            initFingerprintOnlyLock();
         } else {
             Intent intent = new Intent(LockActivity.this, MainActivity.class);
             startActivity(intent);
@@ -101,13 +114,14 @@ public class LockActivity extends AppCompatActivity {
             return;
         }
 
-        initFingerPrintLock();
+        if (isFingerprintOnly || fpEnabled) {
+            // Post to let the window finish attaching so Android 9-17 BiometricPrompt renders reliably
+            layoutContainer.post(this::triggerFingerPrintAuth);
+        }
     }
 
     public static boolean isSetLockMethod(Context context) {
-        boolean isPatternLock = LockMethodFragment.getCurrentLockMethod(context) == LockMethodFragment.METHOD_PATTERN;
-        boolean isPinLock = LockMethodFragment.getCurrentLockMethod(context) == LockMethodFragment.METHOD_PIN;
-        return isPatternLock || isPinLock;
+        return LockMethodFragment.getCurrentLockMethod(context) != LockMethodFragment.METHOD_NONE;
     }
 
     private void initBlurryBackground() {
@@ -119,24 +133,41 @@ public class LockActivity extends AppCompatActivity {
         ImageLoader.loadImageFromUrl(this, dvBackground, currHeaderUrl, null, null, true);
 
         if (Build.VERSION.SDK_INT > 17) {
-            View decorView = getWindow().getDecorView();
-            ViewGroup rootView = (ViewGroup) decorView.findViewById(android.R.id.content);
-            Drawable windowBackground = decorView.getBackground();
+            try {
+                View decorView = getWindow().getDecorView();
+                ViewGroup rootView = (ViewGroup) decorView.findViewById(android.R.id.content);
+                Drawable windowBackground = decorView.getBackground();
 
-            mBlurView.setupWith(rootView)
-                    .windowBackground(windowBackground)
-                    .blurAlgorithm(new RenderScriptBlur(this))
-                    .blurRadius(10);
+                mBlurView.setupWith(rootView)
+                        .windowBackground(windowBackground)
+                        .blurAlgorithm(new SafeBlurAlgorithm(this))
+                        .blurRadius(10);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
-    private void initPatternLock() {
-        tvMessage.setText(LockActivity.this.getString(R.string.pattern_lock_message));
+    private void initFingerprintOnlyLock() {
+        tvMessage.setText(getString(R.string.fingerprint_lock_message));
+        layoutFingerprintLock.setVisibility(View.VISIBLE);
+        PreferenceCardHelper.attachPressFeedback(btnFingerprintRetry);
+        btnFingerprintRetry.setOnClickListener(v -> triggerFingerPrintAuth());
+    }
+
+    private void initPatternLock(boolean fpEnabled) {
+        tvMessage.setText(fpEnabled
+                ? getString(R.string.pattern_lock_message)
+                : getString(R.string.pl_draw_pattern));
+        if (fpEnabled) {
+            tvMessage.setOnClickListener(v -> triggerFingerPrintAuth());
+        }
         layoutPatternLock.setVisibility(View.VISIBLE);
         mPatternView.setOnPatternListener(new PatternView.OnPatternListener() {
             @Override
             public void onPatternStart() {
-                tvMessage.setText(LockActivity.this.getString(R.string.pattern_lock_message));
+                tvMessage.setText(fpEnabled
+                        ? getString(R.string.pattern_lock_message)
+                        : getString(R.string.pl_draw_pattern));
             }
 
             @Override
@@ -162,8 +193,13 @@ public class LockActivity extends AppCompatActivity {
         });
     }
 
-    private void initPinkLock() {
-        tvMessage.setText(LockActivity.this.getString(R.string.pin_lock_message));
+    private void initPinkLock(boolean fpEnabled) {
+        tvMessage.setText(fpEnabled
+                ? getString(R.string.pin_lock_message)
+                : getString(R.string.pin_input_new));
+        if (fpEnabled) {
+            tvMessage.setOnClickListener(v -> triggerFingerPrintAuth());
+        }
         layoutPinLock.setVisibility(View.VISIBLE);
         mPinLockView.attachIndicatorDots(mIndicatorDots);
         mPinLockView.setPinLockListener(new PinLockListener() {
@@ -180,7 +216,6 @@ public class LockActivity extends AppCompatActivity {
 
             @Override
             public void onEmpty() {
-//                tvMessage.setText(LockActivity.this.getString(R.string.pin_lock_message));
             }
 
             @Override
@@ -193,7 +228,55 @@ public class LockActivity extends AppCompatActivity {
         mIndicatorDots.setIndicatorType(IndicatorDots.IndicatorType.FILL);
     }
 
-    private void initFingerPrintLock() {
+    private void triggerFingerPrintAuth() {
+        if (success || isFinishing()) return;
+        cancelPendingBiometric();
+
+        if (BiometricAuthHelper.supportsNativeBiometricPrompt()) {
+            String unavailable = BiometricAuthHelper.getUnavailableReason(this);
+            if (unavailable != null) {
+                if (isFingerprintOnly) {
+                    showErrorMessage(unavailable, false);
+                }
+                return;
+            }
+            String subtitle = isFingerprintOnly ? "验证指纹以进入应用" : "验证指纹或关闭以使用密码";
+            String negative = isFingerprintOnly ? "取消" : "使用密码";
+            biometricCancelSignal = BiometricAuthHelper.authenticateNative(
+                    this, "H-Viewer 解锁", subtitle, negative,
+                    new BiometricAuthHelper.AuthCallback() {
+                        @Override
+                        public void onSucceeded() {
+                            if (!success) {
+                                onSuccessUnlock();
+                            }
+                        }
+
+                        @Override
+                        public void onFailed() {
+                            if (!success) {
+                                showErrorMessage(getString(R.string.finger_print_lock_wrong), true);
+                            }
+                        }
+
+                        @Override
+                        public void onCanceled() {
+                            if (!success && isFingerprintOnly) {
+                                tvMessage.setText("已取消，轻触下方指纹图标重试");
+                            }
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            if (!success && isFingerprintOnly) {
+                                showErrorMessage(message, false);
+                            }
+                        }
+                    });
+            return;
+        }
+
+        // Legacy Android 6-8 FingerprintManager path
         if (Build.VERSION.SDK_INT >= 23 && getSystemService(Context.FINGERPRINT_SERVICE) != null) {
             try {
                 RxFingerPrinter rxFingerPrinter = new RxFingerPrinter(this);
@@ -214,6 +297,9 @@ public class LockActivity extends AppCompatActivity {
                                                 case HARDWARE_MISSIING_ERROR:
                                                 case KEYGUARDSECURE_MISSIING_ERROR:
                                                 case NO_FINGERPRINTERS_ENROOLED_ERROR:
+                                                    if (isFingerprintOnly) {
+                                                        showErrorMessage(((FPerException) e).getDisplayMessage(), false);
+                                                    }
                                                     break;
                                                 case FINGERPRINTERS_FAILED_ERROR:
                                                 default:
@@ -240,7 +326,32 @@ public class LockActivity extends AppCompatActivity {
         }
     }
 
+    private void cancelPendingBiometric() {
+        if (biometricCancelSignal != null) {
+            try {
+                if (!biometricCancelSignal.isCanceled()) {
+                    biometricCancelSignal.cancel();
+                }
+            } catch (Throwable ignored) {
+            }
+            biometricCancelSignal = null;
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        cancelPendingBiometric();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelPendingBiometric();
+        super.onDestroy();
+    }
+
     private void onSuccessUnlock() {
+        cancelPendingBiometric();
         vibrate(20, true);
         success = true;
 

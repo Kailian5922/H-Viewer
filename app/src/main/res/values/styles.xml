@@ -10,6 +10,41 @@
         <item name="windowNoTitle">true</item>
         <item name="android:windowAnimationStyle">@style/ActivityTransition</item>
         <item name="patternViewStyle">@style/MyPatternView</item>
+        <!-- 设置页 Pica 化: 分组卡片条目 (框架 PreferenceFragment 主题级, 子页/新开关自动生效) -->
+        <item name="android:preferenceStyle">@style/PicaPreference</item>
+        <item name="android:preferenceCategoryStyle">@style/PicaPreferenceCategory</item>
+        <item name="android:preferenceScreenStyle">@style/PicaPreference</item>
+        <item name="android:preferenceInformationStyle">@style/PicaPreference</item>
+        <item name="android:dialogPreferenceStyle">@style/PicaPreference</item>
+        <item name="android:editTextPreferenceStyle">@style/PicaPreference</item>
+        <item name="android:ringtonePreferenceStyle">@style/PicaPreference</item>
+        <item name="android:switchPreferenceStyle">@style/PicaSwitchPreference</item>
+        <item name="android:checkBoxPreferenceStyle">@style/PicaCheckBoxPreference</item>
+        <item name="android:listDivider">@android:color/transparent</item>
+        <item name="android:listSelector">@drawable/selector_pica_list</item>
+    </style>
+
+    <style name="PicaPreference">
+        <item name="android:layout">@layout/pref_item</item>
+        <item name="android:widgetLayout">@null</item>
+        <item name="android:selectable">true</item>
+    </style>
+
+    <style name="PicaPreferenceCategory">
+        <item name="android:layout">@layout/pref_category</item>
+        <item name="android:selectable">false</item>
+    </style>
+
+    <style name="PicaSwitchPreference">
+        <item name="android:layout">@layout/pref_item</item>
+        <item name="android:widgetLayout">@layout/pref_widget_switch</item>
+        <item name="android:selectable">true</item>
+    </style>
+
+    <style name="PicaCheckBoxPreference">
+        <item name="android:layout">@layout/pref_item</item>
+        <item name="android:widgetLayout">@layout/pref_widget_checkbox</item>
+        <item name="android:selectable">true</item>
     </style>
     <style name="ActionBarTheme" parent="Theme.AppCompat.Light.DarkActionBar">
         <!-- Customize your theme here. -->
@@ -84,6 +119,20 @@
     <style name="source_spinner" parent="Widget.AppCompat.DropDownItem.Spinner">
         <item name="android:textColor">@color/black_80</item>
         <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="OpenUiSheetAnim">
+        <item name="android:windowEnterAnimation">@anim/sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/sheet_exit</item>
+    </style>
+
+    <style name="OpenUiSheetDialog" parent="Theme.AppCompat.Light.Dialog">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.36</item>
+        <item name="android:windowAnimationStyle">@style/OpenUiSheetAnim</item>
     </style>
 
 </resources>

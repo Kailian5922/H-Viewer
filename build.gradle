@@ -2,8 +2,10 @@
 
 buildscript {
     repositories {
-        mavenCentral()
-        jcenter()
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/jcenter' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        google()
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:3.0.1'
@@ -15,11 +17,15 @@ buildscript {
 }
 
 repositories {
-    mavenCentral()
+    maven { url 'https://maven.aliyun.com/repository/public' }
 }
 allprojects {
     repositories {
-        jcenter()
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/jcenter' }
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        google()
+        maven { url "https://jitpack.io" }
     }
 }
 

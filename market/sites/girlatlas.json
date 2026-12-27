@@ -1,0 +1,279 @@
+{
+ "title": "美女图片集",
+ "indexUrl": "https://girl-atlas.link/?p={page:1}",
+ "galleryUrl": "https://girl-atlas.link/album?id={idCode:}",
+ "searchUrl": "https://girl-atlas.link/?search.title__like={keyword:}&p={page:1}",
+ "loginUrl": "https://girl-atlas.link/login",
+ "flag": "noRating|preloadGallery",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "精华图片集",
+   "url": "https://girl-atlas.link/?p={page:1}"
+  },
+  {
+   "cid": 2,
+   "title": "最新图片集",
+   "url": "https://girl-atlas.link/daily-updates"
+  },
+  {
+   "cid": 3,
+   "title": "热门图片集",
+   "url": "https://girl-atlas.link/popular"
+  },
+  {
+   "cid": 4,
+   "title": "XR",
+   "url": "https://girl-atlas.link/?search.title__like=XR&p={page:1}"
+  },
+  {
+   "cid": 5,
+   "title": "Cosplay",
+   "url": "https://girl-atlas.link/?search.title__like=Cosplay&p={page:1}"
+  },
+  {
+   "cid": 6,
+   "title": "写真集",
+   "url": "https://girl-atlas.link/?search.title__like=Photobook&p={page:1}"
+  },
+  {
+   "cid": 7,
+   "title": "Graphis",
+   "url": "https://girl-atlas.link/?search.title__like=Graphis&p={page:1}"
+  },
+  {
+   "cid": 8,
+   "title": "JVID",
+   "url": "https://girl-atlas.link/?search.title__like=JVID&p={page:1}"
+  },
+  {
+   "cid": 9,
+   "title": "Fantia",
+   "url": "https://girl-atlas.link/?search.title__like=Fantia&p={page:1}"
+  },
+  {
+   "cid": 10,
+   "title": "Patreon",
+   "url": "https://girl-atlas.link/?search.title__like=Patreon&p={page:1}"
+  },
+  {
+   "cid": 11,
+   "title": "BLUECAKE",
+   "url": "https://girl-atlas.link/?search.title__like=BLUECAKE&p={page:1}"
+  },
+  {
+   "cid": 12,
+   "title": "DJAWA",
+   "url": "https://girl-atlas.link/?search.title__like=DJAWA&p={page:1}"
+  },
+  {
+   "cid": 13,
+   "title": "SWEETBOX",
+   "url": "https://girl-atlas.link/?search.title__like=SWEETBOX&p={page:1}"
+  },
+  {
+   "cid": 14,
+   "title": "Bimilstory",
+   "url": "https://girl-atlas.link/?search.title__like=Bimilstory&p={page:1}"
+  },
+  {
+   "cid": 15,
+   "title": "Pure Media",
+   "url": "https://girl-atlas.link/?search.title__like=Pure%20Media&p={page:1}"
+  },
+  {
+   "cid": 16,
+   "title": "LEEHEE EXPRESS",
+   "url": "https://girl-atlas.link/?search.title__like=LEEHEE%20EXPRESS&p={page:1}"
+  },
+  {
+   "cid": 17,
+   "title": "ArtGravia",
+   "url": "https://girl-atlas.link/?search.title__like=ArtGravia&p={page:1}"
+  },
+  {
+   "cid": 18,
+   "title": "Met-Art",
+   "url": "https://girl-atlas.link/?search.title__like=Met-Art&p={page:1}"
+  },
+  {
+   "cid": 19,
+   "title": "FemJoy",
+   "url": "https://girl-atlas.link/?search.title__like=FemJoy&p={page:1}"
+  },
+  {
+   "cid": 20,
+   "title": "SexArt",
+   "url": "https://girl-atlas.link/?search.title__like=SexArt&p={page:1}"
+  },
+  {
+   "cid": 21,
+   "title": "Hegre-Art",
+   "url": "https://girl-atlas.link/?search.title__like=Hegre-Art&p={page:1}"
+  },
+  {
+   "cid": 22,
+   "title": "ROSI写真",
+   "url": "https://girl-atlas.link/?search.title__like=ROSI&p={page:1}"
+  },
+  {
+   "cid": 23,
+   "title": "尤蜜荟",
+   "url": "https://girl-atlas.link/?search.title__like=%E5%B0%A4%E8%9C%9C%E8%8D%9F&p={page:1}"
+  },
+  {
+   "cid": 24,
+   "title": "尤果网",
+   "url": "https://girl-atlas.link/?search.title__like=%E5%B0%A4%E6%9E%9C%E7%BD%91&p={page:1}"
+  },
+  {
+   "cid": 25,
+   "title": "星颜社",
+   "url": "https://girl-atlas.link/?search.title__like=%E6%98%9F%E9%A2%9C%E7%A4%BE&p={page:1}"
+  },
+  {
+   "cid": 26,
+   "title": "AI Enhanced",
+   "url": "https://girl-atlas.link/?search.title__like=AI%20Enhanced&p={page:1}"
+  }
+ ],
+ "indexRule": {
+  "item": {
+   "selector": "div.col-lg-9 div.card, div.col-md-4 > div.card, div.popular-albums-grid > div.card, div.card-list > div.card"
+  },
+  "idCode": {
+   "selector": "h4 > a",
+   "fun": "attr",
+   "param": "href",
+   "regex": "album\\?id=([0-9a-f]+)"
+  },
+  "title": {
+   "selector": "h4 > a",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "img.card-img-top, img.avatar-img",
+   "regex": "(?:src|data-src)=\"([^\"]+)\"",
+   "replacement": "https://girl-atlas.link$1"
+  },
+  "category": {
+   "selector": "span.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "div.field-control a:nth-child(2) span.badge, div.small a:nth-of-type(2) span.badge",
+   "fun": "text"
+  },
+  "datetime": {
+   "selector": "img.card-img-top, img.avatar-img",
+   "regex": "albums/(\\d{4}-\\d{2}-\\d{2})/"
+  },
+  "tags": {
+   "selector": "span.badge",
+   "fun": "text"
+  }
+ },
+ "searchRule": {
+  "item": {
+   "selector": "div.col-lg-9 div.card, div.col-md-4 > div.card, div.popular-albums-grid > div.card, div.card-list > div.card"
+  },
+  "idCode": {
+   "selector": "h4 > a",
+   "fun": "attr",
+   "param": "href",
+   "regex": "album\\?id=([0-9a-f]+)"
+  },
+  "title": {
+   "selector": "h4 > a",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "img.card-img-top, img.avatar-img",
+   "regex": "(?:src|data-src)=\"([^\"]+)\"",
+   "replacement": "https://girl-atlas.link$1"
+  },
+  "category": {
+   "selector": "span.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "div.field-control a:nth-child(2) span.badge, div.small a:nth-of-type(2) span.badge",
+   "fun": "text"
+  },
+  "datetime": {
+   "selector": "img.card-img-top, img.avatar-img",
+   "regex": "albums/(\\d{4}-\\d{2}-\\d{2})/"
+  },
+  "tags": {
+   "selector": "span.badge",
+   "fun": "text"
+  }
+ },
+ "galleryRule": {
+  "title": {
+   "selector": "h1.header-title",
+   "fun": "text"
+  },
+  "category": {
+   "selector": "div.object a[href^=\"/tag\"] span.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "div.object div.field-control a:nth-child(3) span.badge",
+   "fun": "text"
+  },
+  "description": {
+   "selector": "div.object",
+   "fun": "text",
+   "regex": "Photos\\s*(\\d+/\\d+)",
+   "replacement": "可见/共 $1 张"
+  },
+  "datetime": {
+   "selector": "div.object",
+   "fun": "text",
+   "regex": "Create Date\\s*(\\d{4}-\\d{2}-\\d{2})"
+  },
+  "tagRule": {
+   "item": {
+    "selector": "div.object a[href^=\"/tag\"]"
+   },
+   "title": {
+    "selector": "span.badge",
+    "fun": "text"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "href",
+    "regex": "(/tag\\?id=[0-9a-f]+)",
+    "replacement": "https://girl-atlas.link$1&p={page:1}"
+   }
+  },
+  "pictureRule": {
+   "item": {
+    "selector": "div.gallery > a[data-fancybox]"
+   },
+   "thumbnail": {
+    "selector": "img.lazyload",
+    "fun": "attr",
+    "param": "data-src",
+    "regex": "(.*)",
+    "replacement": "https://girl-atlas.link$1"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "data-src",
+    "regex": "(.*)",
+    "replacement": "https://girl-atlas.link$1"
+   },
+   "highRes": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "data-src",
+    "regex": "(.*)",
+    "replacement": "https://girl-atlas.link$1"
+   }
+  }
+ }
+}

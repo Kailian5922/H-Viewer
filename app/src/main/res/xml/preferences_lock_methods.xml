@@ -13,10 +13,11 @@
             android:persistent="false"
             android:title="@string/setting_title_set_pin" />
 
-        <Preference
+        <SwitchPreference
+            android:defaultValue="false"
             android:key="pref_fingerprint_lock"
-            android:title="@string/setting_title_fingerprint_lock"
-            android:summary="@string/setting_summary_fingerprint_lock"/>
+            android:summary="@string/setting_summary_fingerprint_lock"
+            android:title="@string/setting_title_fingerprint_lock" />
 
         <Preference
             android:key="pref_clear_lock_methods"

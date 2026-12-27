@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.support.design.widget.AppBarLayout;
 import android.support.design.widget.CoordinatorLayout;
+import android.support.v7.app.AlertDialog;
 import android.support.v7.widget.GridLayoutManager;
 import android.support.v7.widget.OrientationHelper;
 import android.support.v7.widget.RecyclerView;
@@ -49,6 +50,7 @@ import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Collection;
 import ml.puredark.hviewer.beans.Comment;
+import ml.puredark.hviewer.beans.DownloadTask;
 import ml.puredark.hviewer.beans.LocalCollection;
 import ml.puredark.hviewer.beans.Picture;
 import ml.puredark.hviewer.beans.Rule;
@@ -113,6 +115,12 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
 
     private PullLoadMoreRecyclerView rvIndex;
     private RecyclerView rvComment;
+
+    // 动态 tab：embedVideo 站点有视频时插入「视频」tab（目录与详情之间）
+    private List<View> pagerViews;
+    private List<String> pagerTitles;
+    private PictureVideoAdapter videoTabAdapter;
+    private boolean videoTabAdded = false;
 
     private PictureVideoAdapter pictureVideoAdapter;
     private CommentAdapter commentAdapter;
@@ -253,6 +261,8 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
         //初始化Tab和ViewPager
         List<View> views = new ArrayList<>();
         List<String> titles = new ArrayList<>();
+        pagerViews = views;
+        pagerTitles = titles;
         titles.add("目录");
         View viewIndex = getLayoutInflater().inflate(R.layout.view_collection_index, null);
         views.add(viewIndex);
@@ -315,6 +325,10 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
                 openVideoViewerActivity(position);
         });
 
+        // 初始数据已带视频（如从收藏/历史进入）则直接加视频 tab
+        if (isEmbedVideoSite() && pictureVideoAdapter.getVideoSize() > 0)
+            addVideoTab();
+
         //根据item宽度自动设置spanCount
         GridLayoutManager layoutManager = new WrappedGridLayoutManager(this, 6);
         rvIndex.getRecyclerView().setLayoutManager(layoutManager);
@@ -363,9 +377,82 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
         startActivity(intent);
     }
 
+    private boolean isEmbedVideoSite() {
+        return site != null && site.hasFlag(Site.FLAG_EMBED_VIDEO);
+    }
+
+    // embedVideo 站点且有视频时，在目录与详情之间插入独立「视频」tab；
+    // 无视频不插入（不显示空入口），普通规则不插入（保持原逻辑）。
+    private void addVideoTab() {
+        if (videoTabAdded || pagerViews == null || pictureVideoAdapter == null)
+            return;
+        videoTabAdded = true;
+        View viewVideo = getLayoutInflater().inflate(R.layout.view_collection_index, null);
+        PullLoadMoreRecyclerView rvVideo = (PullLoadMoreRecyclerView) viewVideo.findViewById(R.id.rv_index);
+        // 与目录共用同一视频数据源，加载更多/刷新自动同步，只需 notify
+        videoTabAdapter = new PictureVideoAdapter(this,
+                new ListDataProvider(new ArrayList<Picture>()),
+                pictureVideoAdapter.getVideoDataProvider());
+        videoTabAdapter.setCookie(site.cookie);
+        rvVideo.setAdapter(videoTabAdapter);
+        rvVideo.getRecyclerView().setClipToPadding(false);
+        rvVideo.getRecyclerView().setPadding(
+                DensityUtil.dp2px(this, 8),
+                DensityUtil.dp2px(this, 16),
+                DensityUtil.dp2px(this, 8),
+                DensityUtil.dp2px(this, 16));
+        GridLayoutManager layoutManager = new WrappedGridLayoutManager(this, 6);
+        rvVideo.getRecyclerView().setLayoutManager(layoutManager);
+        videoTabAdapter.setLayoutManager(layoutManager);
+        rvVideo.setPullRefreshEnable(false);
+        rvVideo.setPushRefreshEnable(false);
+        videoTabAdapter.setOnItemClickListener((v, position) -> openVideoViewerByIndex(position));
+
+        int curr = viewPager.getCurrentItem();
+        pagerViews.add(1, viewVideo);
+        pagerTitles.add(1, "视频");
+        viewPager.setAdapter(new ViewPagerAdapter(pagerViews, pagerTitles));
+        tabLayout.setupWithViewPager(viewPager);
+        fixTabIcons();
+        viewPager.setOffscreenPageLimit(3);
+        // 插入点之后的页面下标 +1，保持用户当前所在页不变
+        viewPager.setCurrentItem(curr >= 1 ? curr + 1 : curr, false);
+    }
+
+    // ExTabLayout 按位置取图标，插入视频 tab 后位置错位，按标题重新设置
+    private void fixTabIcons() {
+        for (int i = 0; i < tabLayout.getTabCount(); i++) {
+            android.support.design.widget.TabLayout.Tab tab = tabLayout.getTabAt(i);
+            if (tab == null || tab.getText() == null)
+                continue;
+            String title = tab.getText().toString();
+            if ("目录".equals(title))
+                tab.setIcon(R.drawable.selector_gallery);
+            else if ("视频".equals(title))
+                tab.setIcon(R.drawable.ic_play_arrow_primary_dark);
+            else if ("详情".equals(title))
+                tab.setIcon(R.drawable.selector_description);
+            else if ("评论".equals(title))
+                tab.setIcon(R.drawable.selector_comment);
+        }
+    }
+
     private void openVideoViewerActivity(int position) {
-        HViewerApplication.temp = pictureVideoAdapter.getVideoDataProvider().getItem(position - pictureVideoAdapter.getPictureSize());
+        openVideoViewerByIndex(position - pictureVideoAdapter.getPictureSize());
+    }
+
+    private void openVideoViewerByIndex(int videoIndex) {
+        HViewerApplication.temp = pictureVideoAdapter.getVideoDataProvider().getItem(videoIndex);
         Intent intent = new Intent(this, VideoViewerActivity.class);
+        intent.putExtra("embedVideo", site != null && site.hasFlag(Site.FLAG_EMBED_VIDEO));
+        // embed 播放器（如 cossora）校验 Referer，必须带详情页 URL，否则返回 Unknown Error
+        if (site != null && collection != null) {
+            try {
+                intent.putExtra("embedReferer", site.getGalleryUrl(collection.idCode, startPage, null));
+            } catch (Exception e) {
+                intent.putExtra("embedReferer", site.indexUrl);
+            }
+        }
         startActivity(intent);
     }
 
@@ -628,6 +715,16 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
                 emptyVideo = true;
             }
 
+            // 视频 tab：有视频才出现；已出现则同步刷新列表
+            if (isEmbedVideoSite() && pictureVideoAdapter.getVideoSize() > 0) {
+                if (!videoTabAdded)
+                    addVideoTab();
+                else if (videoTabAdapter != null)
+                    videoTabAdapter.notifyDataSetChanged();
+            } else if (videoTabAdapter != null) {
+                videoTabAdapter.notifyDataSetChanged();
+            }
+
             /************
              * 评论处理
              ************/
@@ -708,14 +805,38 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
 
     @OnClick(R.id.fab_download)
     void download() {
-        if (isIndexComplete) {
-            if (!manager.createDownloadTask(myCollection))
-                showSnackBar("下载任务创建失败，请重新选择下载目录");
-            else
-                showSnackBar("下载任务已添加");
-        } else {
+        if (!isIndexComplete) {
             showSnackBar("请等待目录加载完毕再下载！");
+            return;
         }
+        int picCount = (myCollection.pictures != null) ? myCollection.pictures.size() : 0;
+        int videoCount = (myCollection.videos != null) ? myCollection.videos.size() : 0;
+        if (picCount > 0 && videoCount > 0) {
+            // 照片和视频都有时让用户选下载范围
+            String[] options = {
+                    "照片+视频（" + picCount + "张+" + videoCount + "个视频）",
+                    "只下照片（" + picCount + "张）",
+                    "只下视频（" + videoCount + "个视频）"
+            };
+            int[] modes = {DownloadTask.DOWNLOAD_ALL,
+                    DownloadTask.DOWNLOAD_PICTURES_ONLY,
+                    DownloadTask.DOWNLOAD_VIDEOS_ONLY};
+            new AlertDialog.Builder(this)
+                    .setTitle("下载")
+                    .setItems(options, (dialog, which) -> createDownload(modes[which]))
+                    .show();
+        } else if (videoCount > 0) {
+            createDownload(DownloadTask.DOWNLOAD_VIDEOS_ONLY);
+        } else {
+            createDownload(DownloadTask.DOWNLOAD_ALL);
+        }
+    }
+
+    private void createDownload(int downloadMode) {
+        if (!manager.createDownloadTask(myCollection, downloadMode))
+            showSnackBar("下载任务创建失败，请重新选择下载目录");
+        else
+            showSnackBar("下载任务已添加");
     }
 
     @Override

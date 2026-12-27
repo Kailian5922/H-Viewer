@@ -119,7 +119,7 @@
     <string name="setting_summary_set_pin_none">[ 未设置密码 ]</string>
     <string name="setting_summary_set_pin_has">[ 已设置密码 ]</string>
     <string name="setting_title_fingerprint_lock">指纹解锁</string>
-    <string name="setting_summary_fingerprint_lock">设置数字或图案解锁后自动启用</string>
+    <string name="setting_summary_fingerprint_lock">可单独开启仅指纹解锁，或与图案/数字密码同时使用</string>
     <string name="setting_title_clear_lock_methods">清除所有解锁方式</string>
     <string name="setting_dialog_message_clear_lock_methods">要清除所有解锁方式吗？</string>
     <string name="setting_lock_methods_cleared">已清除所有解锁方式</string>
@@ -150,9 +150,12 @@
     <string name="hvdownload">HV下载</string>
 
     <string name="pin_lock_message">使用指纹或输入数字密码</string>
+    <string name="pin_input_new">请输入4位数字密码</string>
     <string name="pin_lock_wrong">输入了不正确的数字密码</string>
     <string name="pattern_lock_message">使用指纹或使用图案解锁</string>
+    <string name="pl_draw_pattern">请绘制解锁图案</string>
     <string name="pattern_lock_wrong">图案不正确</string>
-    <string name="finger_print_lock_wrong">无匹配</string>
+    <string name="finger_print_lock_wrong">指纹不匹配，请重试</string>
+    <string name="fingerprint_lock_message">请验证指纹以解锁应用</string>
 
 </resources>

@@ -1,5 +1,7 @@
 package ml.puredark.hviewer.ui.adapters;
 
+import android.graphics.Typeface;
+import android.support.v4.content.ContextCompat;
 import android.support.v7.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -16,6 +18,7 @@ import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
 
 public class CategoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     public int selectedCid = 0;
+    public int selectedPosition = -1;
     private ListDataProvider<Category> mProvider;
     private OnItemClickListener mItemClickListener;
 
@@ -38,12 +41,18 @@ public class CategoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         CategoryViewHolder holder = (CategoryViewHolder) viewHolder;
         Category category = mProvider.getItem(position);
         holder.tvTitle.setText(category.title);
-        if (selectedCid == category.cid) {
-            holder.tvTitle.setTextColor(holder.tvTitle.getResources().getColor(R.color.white));
-            holder.container.setBackgroundResource(R.color.colorPrimaryDark);
+        boolean isSelected = (selectedPosition >= 0)
+                ? (position == selectedPosition)
+                : (selectedCid == category.cid);
+        if (isSelected) {
+            // Pica 选中态: 薄荷 primaryContainer 圆角16填充 + 深青加粗 (与 SiteAdapter 一致)
+            holder.container.setBackgroundResource(R.drawable.bg_nav_selected);
+            holder.tvTitle.setTextColor(ContextCompat.getColor(holder.itemView.getContext(), R.color.pica_on_container));
+            holder.tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         } else {
-            holder.tvTitle.setTextColor(holder.tvTitle.getResources().getColor(R.color.black));
-            holder.container.setBackground(null);
+            holder.container.setBackgroundResource(R.drawable.bg_nav_item);
+            holder.tvTitle.setTextColor(ContextCompat.getColor(holder.itemView.getContext(), R.color.pica_on_surface));
+            holder.tvTitle.setTypeface(Typeface.DEFAULT);
         }
     }
 

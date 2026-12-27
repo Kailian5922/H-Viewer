@@ -3,7 +3,7 @@
 
     <PreferenceCategory
         android:key="pref_proxy_settings"
-        android:title="@string/settings_proxy">
+        android:title="代理选项">
 
         <SwitchPreference
             android:defaultValue="false"
@@ -11,28 +11,25 @@
             android:title="@string/settings_proxy_enabled"
             android:summary="@string/settings_proxy_enabled_summary"/>
 
-        <CheckBoxPreference
+        <SwitchPreference
             android:defaultValue="true"
             android:key="pref_proxy_request"
             android:dependency="pref_proxy_enabled"
             android:title="@string/settings_proxy_request"
             android:summary="@string/settings_proxy_request_summary"/>
 
-        <CheckBoxPreference
+        <SwitchPreference
             android:defaultValue="false"
             android:key="pref_proxy_picture"
             android:dependency="pref_proxy_enabled"
             android:title="@string/settings_proxy_picture"
             android:summary="@string/settings_proxy_picture_summary"/>
 
-        <EditTextPreference
-            android:defaultValue=""
+        <Preference
             android:key="pref_proxy_server"
             android:dependency="pref_proxy_enabled"
-            android:selectAllOnFocus="true"
-            android:singleLine="true"
-            android:title="@string/settings_proxy_server" />
-
+            android:title="@string/settings_proxy_server"
+            android:summary="未配置" />
 
     </PreferenceCategory>
 

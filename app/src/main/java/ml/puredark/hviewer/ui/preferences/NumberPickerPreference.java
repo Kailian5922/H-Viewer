@@ -3,23 +3,20 @@ package ml.puredark.hviewer.ui.preferences;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.preference.DialogPreference;
-import android.support.annotation.NonNull;
 import android.util.AttributeSet;
 import android.util.Log;
-import android.view.View;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.FrameLayout;
-import android.widget.NumberPicker;
-import android.widget.FrameLayout.LayoutParams;
 
 import ml.puredark.hviewer.R;
 
+/**
+ * NumberPickerPreference upgraded to open an Airbnb + Family inspired
+ * floating stepper sheet (21ar/open-ui 1777369751 / 1138593296).
+ */
 public class NumberPickerPreference extends DialogPreference {
     private static final String TAG = NumberPickerPreference.class.getSimpleName();
     private int minValue = 0;
     private int maxValue = 10;
-    private String summaryPattern = "number picked: %s";
-    private NumberPicker numPicker;
+    private String summaryPattern = "%s";
     private int numValue;
 
     public NumberPickerPreference(Context context, AttributeSet attrs) {
@@ -38,54 +35,54 @@ public class NumberPickerPreference extends DialogPreference {
         TypedArray a = this.getContext().obtainStyledAttributes(attrs, R.styleable.NumberPickerPreference);
         this.maxValue = a.getInt(R.styleable.NumberPickerPreference_MaxValue, this.maxValue);
         this.minValue = a.getInt(R.styleable.NumberPickerPreference_MinValue, this.minValue);
-        this.summaryPattern = a.getString(R.styleable.NumberPickerPreference_android_summary);
+        String pat = a.getString(R.styleable.NumberPickerPreference_android_summary);
+        if (pat != null) {
+            this.summaryPattern = pat.trim();
+        }
         a.recycle();
     }
 
-    protected View onCreateDialogView() {
-        LayoutParams layoutParams = new LayoutParams(-2, -2);
-        layoutParams.gravity = 17;
-        this.numPicker = new NumberPicker(this.getContext());
-        this.numPicker.setLayoutParams(layoutParams);
-        this.numPicker.setMinValue(this.minValue);
-        this.numPicker.setMaxValue(this.maxValue);
-        FrameLayout dialogView = new FrameLayout(this.getContext());
-        dialogView.addView(this.numPicker);
-        return dialogView;
-    }
-
-    protected void onBindDialogView(@NonNull View view) {
-        super.onBindDialogView(view);
-        this.numPicker.setValue(this.getValue());
-    }
-
-    protected void onDialogClosed(boolean positiveResult) {
-        if(positiveResult) {
-            this.numPicker.getAccessibilityNodeProvider().performAction(2, AccessibilityNodeInfo.ACTION_CLEAR_FOCUS, null);
-            int pickerValue = this.numPicker.getValue();
-            this.updateSummary(pickerValue);
-            this.setValue(pickerValue);
-            Log.d(TAG, "number picked = " + pickerValue);
+    @Override
+    protected void onClick() {
+        String title = getTitle() != null ? getTitle().toString() : "";
+        String unit = summaryPattern.replace("%s", "").trim();
+        int step = (maxValue - minValue) >= 100 ? 50 : 1;
+        int[] presets;
+        if (maxValue == 600 && minValue == 0) {
+            presets = new int[]{100, 300, 500, 600};
+        } else if (maxValue == 10 && minValue == 1) {
+            presets = new int[]{1, 2, 4, 6};
+        } else {
+            presets = null;
         }
-
+        OpenUiSheet.showNumberStepper(getContext(), title, unit,
+                getValue(), minValue, maxValue, step, presets, picked -> {
+                    if (callChangeListener(picked)) {
+                        updateSummary(picked);
+                        setValue(picked);
+                        Log.d(TAG, "number picked = " + picked);
+                    }
+                });
     }
 
+    @Override
     protected Object onGetDefaultValue(TypedArray a, int index) {
-        return Integer.valueOf(a.getInt(index, this.minValue));
+        return a.getInt(index, this.minValue);
     }
 
+    @Override
     protected void onSetInitialValue(boolean restorePersistedValue, Object defaultValue) {
-        if(restorePersistedValue) {
+        if (restorePersistedValue) {
             this.setValue(this.getPersistedInt(this.minValue));
         } else {
-            this.setValue(((Integer)defaultValue).intValue());
-            if(((Integer)defaultValue).intValue() > this.maxValue) {
+            int def = (Integer) defaultValue;
+            this.setValue(def);
+            if (def > this.maxValue) {
                 Log.w(TAG, "default value is bigger than maxValue!");
-            } else if(((Integer)defaultValue).intValue() < this.minValue) {
+            } else if (def < this.minValue) {
                 Log.w(TAG, "default value is smaller than minValue!");
             }
         }
-
         this.updateSummary(this.getValue());
     }
 
@@ -98,11 +95,7 @@ public class NumberPickerPreference extends DialogPreference {
         return this.numValue;
     }
 
-    private String getSummaryPattern() {
-        return this.summaryPattern;
-    }
-
     private void updateSummary(int val) {
-        this.setSummary(String.format(this.getSummaryPattern(), new Object[]{Integer.toString(val)}));
+        this.setSummary(String.format(this.summaryPattern, Integer.toString(val)).trim());
     }
 }

@@ -1,0 +1,216 @@
+{
+ "title": "妹子图2",
+ "indexUrl": "https://www.4khd.com/?query-3-page={page:1}",
+ "galleryUrl": "https://www.4khd.com/content/{idCode:}.html",
+ "searchUrl": "https://www.4khd.com/search/{keyword:}/page/{page:1}",
+ "flag": "noRating|noTag|preloadGallery",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "最新",
+   "url": "https://www.4khd.com/?query-3-page={page:1}"
+  },
+  {
+   "cid": 2,
+   "title": "热门",
+   "url": "https://www.4khd.com/pages/popular?query-3-page={page:1}"
+  },
+  {
+   "cid": 3,
+   "title": "写真集",
+   "url": "https://www.4khd.com/pages/album?query-3-page={page:1}"
+  },
+  {
+   "cid": 4,
+   "title": "Cosplay",
+   "url": "https://www.4khd.com/pages/cosplay?query-3-page={page:1}"
+  },
+  {
+   "cid": 5,
+   "title": "性感",
+   "url": "https://www.4khd.com/search/%E6%80%A7%E6%84%9F/page/{page:1}"
+  },
+  {
+   "cid": 6,
+   "title": "清纯",
+   "url": "https://www.4khd.com/search/%E6%B8%85%E7%BA%AF/page/{page:1}"
+  },
+  {
+   "cid": 7,
+   "title": "浴室",
+   "url": "https://www.4khd.com/search/%E6%B5%B4%E5%AE%A4/page/{page:1}"
+  },
+  {
+   "cid": 8,
+   "title": "比基尼",
+   "url": "https://www.4khd.com/search/%E6%AF%94%E5%9F%BA%E5%B0%BC/page/{page:1}"
+  },
+  {
+   "cid": 9,
+   "title": "泳装",
+   "url": "https://www.4khd.com/search/%E6%B3%B3%E8%A3%85/page/{page:1}"
+  },
+  {
+   "cid": 10,
+   "title": "丝袜",
+   "url": "https://www.4khd.com/search/%E4%B8%9D%E8%A2%9C/page/{page:1}"
+  },
+  {
+   "cid": 11,
+   "title": "内衣",
+   "url": "https://www.4khd.com/search/%E5%86%85%E8%A1%A3/page/{page:1}"
+  },
+  {
+   "cid": 12,
+   "title": "制服",
+   "url": "https://www.4khd.com/search/%E5%88%B6%E6%9C%8D/page/{page:1}"
+  },
+  {
+   "cid": 13,
+   "title": "JK",
+   "url": "https://www.4khd.com/search/JK/page/{page:1}"
+  },
+  {
+   "cid": 14,
+   "title": "睡衣",
+   "url": "https://www.4khd.com/search/%E7%9D%A1%E8%A1%A3/page/{page:1}"
+  },
+  {
+   "cid": 15,
+   "title": "旗袍",
+   "url": "https://www.4khd.com/search/%E6%97%97%E8%A2%8D/page/{page:1}"
+  },
+  {
+   "cid": 16,
+   "title": "汉服",
+   "url": "https://www.4khd.com/search/%E6%B1%89%E6%9C%8D/page/{page:1}"
+  },
+  {
+   "cid": 17,
+   "title": "女仆",
+   "url": "https://www.4khd.com/search/%E5%A5%B3%E4%BB%86/page/{page:1}"
+  },
+  {
+   "cid": 18,
+   "title": "兔女郎",
+   "url": "https://www.4khd.com/search/%E5%85%94%E5%A5%B3%E9%83%8E/page/{page:1}"
+  },
+  {
+   "cid": 19,
+   "title": "车模",
+   "url": "https://www.4khd.com/search/%E8%BD%A6%E6%A8%A1/page/{page:1}"
+  },
+  {
+   "cid": 20,
+   "title": "足球宝贝",
+   "url": "https://www.4khd.com/search/%E8%B6%B3%E7%90%83%E5%AE%9D%E8%B4%9D/page/{page:1}"
+  },
+  {
+   "cid": 21,
+   "title": "秀人网",
+   "url": "https://www.4khd.com/search/%E7%A7%80%E4%BA%BA%E7%BD%91/page/{page:1}"
+  },
+  {
+   "cid": 22,
+   "title": "韩国",
+   "url": "https://www.4khd.com/search/%E9%9F%A9%E5%9B%BD/page/{page:1}"
+  },
+  {
+   "cid": 23,
+   "title": "Pure Media",
+   "url": "https://www.4khd.com/search/puremedia/page/{page:1}"
+  },
+  {
+   "cid": 24,
+   "title": "模特·蠢沫沫",
+   "url": "https://www.4khd.com/search/%E8%A0%A2%E6%B2%AB%E6%B2%AB/page/{page:1}"
+  },
+  {
+   "cid": 25,
+   "title": "模特·喵小吉",
+   "url": "https://www.4khd.com/search/%E5%96%B5%E5%B0%8F%E5%90%89/page/{page:1}"
+  }
+ ],
+ "indexRule": {
+  "item": {
+   "selector": "li.wp-block-post"
+  },
+  "idCode": {
+   "selector": "h2.wp-block-post-title a",
+   "fun": "attr",
+   "param": "href",
+   "regex": "/content/(\\d+/[^/.]+)\\.html"
+  },
+  "title": {
+   "selector": "h2.wp-block-post-title a",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "figure.wp-block-post-featured-image img",
+   "fun": "attr",
+   "param": "src"
+  },
+  "datetime": {
+   "selector": ".wp-block-post-date time",
+   "fun": "attr",
+   "param": "datetime"
+  }
+ },
+ "searchRule": {
+  "item": {
+   "selector": "li.wp-block-post"
+  },
+  "idCode": {
+   "selector": "h2.wp-block-post-title a",
+   "fun": "attr",
+   "param": "href",
+   "regex": "/content/(\\d+/[^/.]+)\\.html"
+  },
+  "title": {
+   "selector": "h2.wp-block-post-title a",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "figure.wp-block-post-featured-image img",
+   "fun": "attr",
+   "param": "src"
+  },
+  "datetime": {
+   "selector": ".wp-block-post-date time",
+   "fun": "attr",
+   "param": "datetime"
+  }
+ },
+ "galleryRule": {
+  "title": {
+   "selector": "h3.wp-block-post-title",
+   "fun": "text"
+  },
+  "description": {
+   "selector": "h3.wp-block-post-title",
+   "fun": "text",
+   "regex": ".*\\[([^\\]]+)\\]$",
+   "replacement": "$1"
+  },
+  "pictureRule": {
+   "item": {
+    "selector": "div.wp-block-post-content p img"
+   },
+   "thumbnail": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   },
+   "highRes": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   }
+  }
+ }
+}

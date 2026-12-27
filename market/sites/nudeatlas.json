@@ -1,0 +1,409 @@
+{
+ "title": "Nude-Atlas",
+ "indexUrl": "https://girl-atlas.net/?p={page:1}",
+ "galleryUrl": "https://girl-atlas.net/album?id={idCode:}",
+ "searchUrl": "https://girl-atlas.net/?search.title__like={keyword:}&p={page:1}",
+ "loginUrl": "https://girl-atlas.net/login",
+ "flag": "noRating|preloadGallery",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "最新",
+   "url": "https://girl-atlas.net/?p={page:1}"
+  },
+  {
+   "cid": 2,
+   "title": "热门",
+   "url": "https://girl-atlas.net/popular?p={page:1}"
+  },
+  {
+   "cid": 3,
+   "title": "每日更新",
+   "url": "https://girl-atlas.net/daily-updates?p={page:1}"
+  },
+  {
+   "cid": 4,
+   "title": "中国",
+   "url": "https://girl-atlas.net/tag?id=671636da32f8a4250cdd31a2&d=list&p={page:1}"
+  },
+  {
+   "cid": 5,
+   "title": "日本",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e321&d=list&p={page:1}"
+  },
+  {
+   "cid": 6,
+   "title": "韩国",
+   "url": "https://girl-atlas.net/tag?id=670f190bcf35d36b91844562&d=list&p={page:1}"
+  },
+  {
+   "cid": 7,
+   "title": "Cosplay",
+   "url": "https://girl-atlas.net/tag?id=672d783f56918392c404b92c&d=list&p={page:1}"
+  },
+  {
+   "cid": 8,
+   "title": "写真集",
+   "url": "https://girl-atlas.net/tag?id=673f93a32228a9d7404c5715&d=list&p={page:1}"
+  },
+  {
+   "cid": 9,
+   "title": "AI Enhanced",
+   "url": "https://girl-atlas.net/tag?id=69fc684da643dbef3b694a3c&d=list&p={page:1}"
+  },
+  {
+   "cid": 10,
+   "title": "XR",
+   "url": "https://girl-atlas.net/tag?id=69748b25cced5860713486e7&d=list&p={page:1}"
+  },
+  {
+   "cid": 11,
+   "title": "秀人网",
+   "url": "https://girl-atlas.net/tag?id=57653d1558e03930fbb7e522&d=list&p={page:1}"
+  },
+  {
+   "cid": 12,
+   "title": "星颜社",
+   "url": "https://girl-atlas.net/tag?id=671636f4784901bc5e74ebf7&d=list&p={page:1}"
+  },
+  {
+   "cid": 13,
+   "title": "尤蜜荟",
+   "url": "https://girl-atlas.net/tag?id=671636ee784901bc5e74ebf2&d=list&p={page:1}"
+  },
+  {
+   "cid": 14,
+   "title": "尤果网",
+   "url": "https://girl-atlas.net/tag?id=57653d1558e03930fbb7e50e&d=list&p={page:1}"
+  },
+  {
+   "cid": 15,
+   "title": "ROSI写真",
+   "url": "https://girl-atlas.net/tag?id=57653d1558e03930fbb7e4e3&d=list&p={page:1}"
+  },
+  {
+   "cid": 16,
+   "title": "IESS异思趣向",
+   "url": "https://girl-atlas.net/tag?id=67eefa8d839520d49fb552e7&d=list&p={page:1}"
+  },
+  {
+   "cid": 17,
+   "title": "Ligui丽柜",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e388&d=list&p={page:1}"
+  },
+  {
+   "cid": 18,
+   "title": "JVID",
+   "url": "https://girl-atlas.net/tag?id=68381c089fa2e2840777e272&d=list&p={page:1}"
+  },
+  {
+   "cid": 19,
+   "title": "Graphis",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e35c&d=list&p={page:1}"
+  },
+  {
+   "cid": 20,
+   "title": "WPB-net",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e3af&d=list&p={page:1}"
+  },
+  {
+   "cid": 21,
+   "title": "Wanibooks",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e345&d=list&p={page:1}"
+  },
+  {
+   "cid": 22,
+   "title": "YS Web",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e344&d=list&p={page:1}"
+  },
+  {
+   "cid": 23,
+   "title": "Sabra.net",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e417&d=list&p={page:1}"
+  },
+  {
+   "cid": 24,
+   "title": "BOMB.tv",
+   "url": "https://girl-atlas.net/tag?id=57653d1558e03930fbb7e4c9&d=list&p={page:1}"
+  },
+  {
+   "cid": 25,
+   "title": "LEEHEE EXPRESS",
+   "url": "https://girl-atlas.net/tag?id=6741c461c622df3d5850016f&d=list&p={page:1}"
+  },
+  {
+   "cid": 26,
+   "title": "ArtGravia",
+   "url": "https://girl-atlas.net/tag?id=674420d6e980d23038fae055&d=list&p={page:1}"
+  },
+  {
+   "cid": 27,
+   "title": "Bimilstory",
+   "url": "https://girl-atlas.net/tag?id=673eeadf2228a9d7404c56b8&d=list&p={page:1}"
+  },
+  {
+   "cid": 28,
+   "title": "Pure Media",
+   "url": "https://girl-atlas.net/tag?id=6725f5266eced3947824a807&d=list&p={page:1}"
+  },
+  {
+   "cid": 29,
+   "title": "DJAWA Photo",
+   "url": "https://girl-atlas.net/tag?id=6748d769c2a3d5cfbaab2d13&d=list&p={page:1}"
+  },
+  {
+   "cid": 30,
+   "title": "BLUECAKE",
+   "url": "https://girl-atlas.net/tag?id=69533e854697712560175048&d=list&p={page:1}"
+  },
+  {
+   "cid": 31,
+   "title": "SWEETBOX",
+   "url": "https://girl-atlas.net/tag?id=6740a91a529f9714b106ff4f&d=list&p={page:1}"
+  },
+  {
+   "cid": 32,
+   "title": "X-Level",
+   "url": "https://girl-atlas.net/tag?id=6a0a9c3b080b902f7850a832&d=list&p={page:1}"
+  },
+  {
+   "cid": 33,
+   "title": "Met-Art",
+   "url": "https://girl-atlas.net/tag?id=57653d1458e03930fbb7e380&d=list&p={page:1}"
+  },
+  {
+   "cid": 34,
+   "title": "FemJoy",
+   "url": "https://girl-atlas.net/tag?id=67247c440d23b488f7162dd1&d=list&p={page:1}"
+  },
+  {
+   "cid": 35,
+   "title": "SexArt",
+   "url": "https://girl-atlas.net/tag?id=67247c4b0d23b488f7162de5&d=list&p={page:1}"
+  },
+  {
+   "cid": 36,
+   "title": "Zishy",
+   "url": "https://girl-atlas.net/tag?id=6724b3e43f0157f38e867118&d=list&p={page:1}"
+  },
+  {
+   "cid": 37,
+   "title": "W-4-B",
+   "url": "https://girl-atlas.net/tag?id=67248fb63197e32d3bd1cdb8&d=list&p={page:1}"
+  },
+  {
+   "cid": 38,
+   "title": "Stunning18",
+   "url": "https://girl-atlas.net/tag?id=67247c480d23b488f7162ddd&d=list&p={page:1}"
+  },
+  {
+   "cid": 39,
+   "title": "Perfect18",
+   "url": "https://girl-atlas.net/tag?id=67ab0b392523b06634838712&d=list&p={page:1}"
+  },
+  {
+   "cid": 40,
+   "title": "Hegre-Art",
+   "url": "https://girl-atlas.net/tag?id=67247c500d23b488f7162df0&d=list&p={page:1}"
+  },
+  {
+   "cid": 41,
+   "title": "DeNudeArt",
+   "url": "https://girl-atlas.net/tag?id=67248525a7118d15b4056443&d=list&p={page:1}"
+  },
+  {
+   "cid": 42,
+   "title": "MetArtX",
+   "url": "https://girl-atlas.net/tag?id=67247c4a0d23b488f7162de2&d=list&p={page:1}"
+  },
+  {
+   "cid": 43,
+   "title": "MPLStudios",
+   "url": "https://girl-atlas.net/tag?id=67248fb43197e32d3bd1cdb5&d=list&p={page:1}"
+  },
+  {
+   "cid": 44,
+   "title": "RylskyArt",
+   "url": "https://girl-atlas.net/tag?id=67248523a7118d15b405643e&d=list&p={page:1}"
+  },
+  {
+   "cid": 45,
+   "title": "EroticBeauty",
+   "url": "https://girl-atlas.net/tag?id=672731e13aeba47e60ecad35&d=list&p={page:1}"
+  },
+  {
+   "cid": 46,
+   "title": "Nude-In-Russia",
+   "url": "https://girl-atlas.net/tag?id=6724be52bbdf7a4d7370e1a8&d=list&p={page:1}"
+  },
+  {
+   "cid": 47,
+   "title": "ShowyBeauty",
+   "url": "https://girl-atlas.net/tag?id=6727d8ff3aeba47e60ecad55&d=list&p={page:1}"
+  },
+  {
+   "cid": 48,
+   "title": "FameGirls",
+   "url": "https://girl-atlas.net/tag?id=6724c245d4f26ac5c525e0ba&d=list&p={page:1}"
+  },
+  {
+   "cid": 49,
+   "title": "Fantia",
+   "url": "https://girl-atlas.net/tag?id=6748d77bc2a3d5cfbaab2d2f&d=list&p={page:1}"
+  },
+  {
+   "cid": 50,
+   "title": "Patreon",
+   "url": "https://girl-atlas.net/tag?id=6725f5296eced3947824a81f&d=list&p={page:1}"
+  }
+ ],
+ "indexRule": {
+  "item": {
+   "selector": "div#div-index div.card, div#div-tag div.card, div.popular-albums-grid div.card, div.card-list div.card"
+  },
+  "idCode": {
+   "selector": "h4 a[href*='album?id=']",
+   "fun": "attr",
+   "param": "href",
+   "regex": "album\\?id=([0-9a-f]+)"
+  },
+  "title": {
+   "selector": "h4 a[href*='album?id=']",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "a[href*='album?id=']",
+   "fun": "html",
+   "regex": "(?:data-)?src=\"(/[^\"]+)\"",
+   "replacement": "https://girl-atlas.net$1"
+  },
+  "category": {
+   "selector": "a[href*='tag?id='] span.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "a[href*='tag?id=']:nth-of-type(2) span.badge",
+   "fun": "text"
+  },
+  "tags": {
+   "selector": "a[href*='tag?id='] span.badge",
+   "fun": "text"
+  },
+  "datetime": {
+   "selector": "span:has(i.fe-calendar)",
+   "fun": "text",
+   "regex": "(\\d{4}-\\d{2}-\\d{2})"
+  }
+ },
+ "searchRule": {
+  "item": {
+   "selector": "div#div-index div.card, div#div-tag div.card, div.popular-albums-grid div.card, div.card-list div.card"
+  },
+  "idCode": {
+   "selector": "h4 a[href*='album?id=']",
+   "fun": "attr",
+   "param": "href",
+   "regex": "album\\?id=([0-9a-f]+)"
+  },
+  "title": {
+   "selector": "h4 a[href*='album?id=']",
+   "fun": "text"
+  },
+  "cover": {
+   "selector": "a[href*='album?id=']",
+   "fun": "html",
+   "regex": "(?:data-)?src=\"(/[^\"]+)\"",
+   "replacement": "https://girl-atlas.net$1"
+  },
+  "category": {
+   "selector": "a[href*='tag?id='] span.badge",
+   "fun": "text"
+  },
+  "uploader": {
+   "selector": "a[href*='tag?id=']:nth-of-type(2) span.badge",
+   "fun": "text"
+  },
+  "tags": {
+   "selector": "a[href*='tag?id='] span.badge",
+   "fun": "text"
+  },
+  "datetime": {
+   "selector": "span:has(i.fe-calendar)",
+   "fun": "text",
+   "regex": "(\\d{4}-\\d{2}-\\d{2})"
+  }
+ },
+ "galleryRule": {
+  "title": {
+   "selector": "h1.header-title",
+   "fun": "text"
+  },
+  "category": {
+   "selector": "div.field-control.mb-n2 a[href*='tag?id='] span.badge",
+   "fun": "text"
+  },
+  "datetime": {
+   "selector": "div.field-group[name='create_time'] div.field-control",
+   "fun": "text",
+   "regex": "(\\d{4}-\\d{2}-\\d{2})"
+  },
+  "description": {
+   "selector": "div.field-group.integer-int div.field-control",
+   "fun": "text",
+   "regex": "^(\\d+)/\\d+$",
+   "replacement": "共$1张"
+  },
+  "tagRule": {
+   "item": {
+    "selector": "div.field-control.mb-n2 a[href*='tag?id=']"
+   },
+   "title": {
+    "selector": "this",
+    "fun": "text"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "href",
+    "regex": "/tag\\?id=([0-9a-f]+)",
+    "replacement": "https://girl-atlas.net/tag?id=$1&d=list&p={page:1}"
+   }
+  },
+  "pictureRule": {
+   "item": {
+    "selector": "div.gallery > a[data-fancybox='Photo']"
+   },
+   "thumbnail": {
+    "selector": "img",
+    "fun": "attr",
+    "param": "data-src",
+    "regex": "^(/.*)$",
+    "replacement": "https://girl-atlas.net$1"
+   },
+   "url": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "data-src",
+    "regex": "^(/.*)$",
+    "replacement": "https://girl-atlas.net$1"
+   },
+   "highRes": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "data-src",
+    "regex": "^(/.*)$",
+    "replacement": "https://girl-atlas.net$1"
+   }
+  },
+  "videoRule": {
+   "item": {
+    "selector": "video.video-modal-player > source"
+   },
+   "content": {
+    "selector": "this",
+    "fun": "attr",
+    "param": "src"
+   }
+  }
+ }
+}

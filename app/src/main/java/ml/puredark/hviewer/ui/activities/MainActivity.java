@@ -3,11 +3,16 @@ package ml.puredark.hviewer.ui.activities;
 import android.Manifest;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.Animatable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,6 +27,7 @@ import android.support.v4.content.ContextCompat;
 import android.support.v4.provider.DocumentFile;
 import android.support.v4.util.Pair;
 import android.support.v4.view.GravityCompat;
+import android.support.v4.view.ViewCompat;
 import android.support.v4.view.ViewPager;
 import android.support.v4.widget.DrawerLayout;
 import android.support.v7.app.ActionBarDrawerToggle;
@@ -35,9 +41,12 @@ import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.Toast;
+
+import eightbitlab.com.blurview.BlurView;
 
 import com.dpizarro.autolabel.library.AutoLabelUI;
 import com.facebook.common.references.CloseableReference;
@@ -64,10 +73,17 @@ import com.umeng.analytics.MobclickAgent;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.select.Elements;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import biz.laenger.android.vpbs.BottomSheetUtils;
 import biz.laenger.android.vpbs.ViewPagerBottomSheetBehavior;
@@ -80,6 +96,7 @@ import me.majiajie.pagerbottomtabstrip.TabItemBuilder;
 import me.majiajie.pagerbottomtabstrip.TabStripBuild;
 import me.majiajie.pagerbottomtabstrip.listener.OnTabItemSelectListener;
 import ml.puredark.hviewer.HViewerApplication;
+import ml.puredark.hviewer.warp.WarpManager;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Category;
 import ml.puredark.hviewer.beans.Site;
@@ -104,13 +121,16 @@ import ml.puredark.hviewer.ui.adapters.SiteAdapter;
 import ml.puredark.hviewer.ui.adapters.SiteTagAdapter;
 import ml.puredark.hviewer.ui.adapters.ViewPagerAdapter;
 import ml.puredark.hviewer.ui.customs.DragMarginDrawerLayout;
+import ml.puredark.hviewer.ui.customs.FrostedScrollingViewBehavior;
 import ml.puredark.hviewer.ui.customs.RetainingDataSourceSupplier;
+import ml.puredark.hviewer.ui.customs.SafeBlurAlgorithm;
 import ml.puredark.hviewer.ui.dataproviders.ExpandableDataProvider;
 import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
 import ml.puredark.hviewer.ui.fragments.CollectionFragment;
 import ml.puredark.hviewer.ui.fragments.MyFragment;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.ui.listeners.AppBarStateChangeListener;
+import ml.puredark.hviewer.ui.preferences.OpenUiSheet;
 import ml.puredark.hviewer.utils.DocumentUtil;
 import ml.puredark.hviewer.utils.RegexValidateUtil;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
@@ -134,6 +154,14 @@ public class MainActivity extends BaseActivity {
 
     @BindView(R.id.content)
     CoordinatorLayout coordinatorLayout;
+    @BindView(R.id.content_scrolling_container)
+    ViewGroup contentScrollingContainer;
+    @BindView(R.id.toolbar_blur_container)
+    View toolbarBlurContainer;
+    @BindView(R.id.toolbar_blur_view)
+    BlurView toolbarBlurView;
+    @BindView(R.id.backdrop_scrim)
+    View backdropScrim;
     @BindView(R.id.drawer_layout)
     DragMarginDrawerLayout drawer;
     @BindView(R.id.app_bar)
@@ -159,11 +187,22 @@ public class MainActivity extends BaseActivity {
     @BindView(R.id.pager_bottom_tab_layout)
     PagerBottomTabLayout pagerBottomTabLayout;
 
+    private ActionBarDrawerToggle drawerToggle;
+    private Menu optionsMenu;
+    private int collapsedBarHeight = 0;
+    private boolean isBlurActive = false;
+    private boolean isLightStatusBar = false;
+    private int currentToolbarIconColor = Color.WHITE;
+    private final ArgbEvaluator colorEvaluator = new ArgbEvaluator();
+
     private SiteAdapter siteAdapter;
     private CategoryAdapter categoryAdapter;
     private SiteTagAdapter siteTagAdapter;
     private SiteTagAdapter favorTagAdapter;
     private SiteTagAdapter historyTagAdapter;
+    private SiteTagAdapter hotTagAdapter;
+    private long hotSearchFetchedAt = 0;
+    private int hotSearchSiteSid = 0;
 
     private RecyclerView.Adapter mWrappedAdapter;
     private RecyclerViewExpandableItemManager mRecyclerViewExpandableItemManager;
@@ -243,10 +282,8 @@ public class MainActivity extends BaseActivity {
         }
 
         backdrop.setOnLongClickListener(v -> {
-            String[] options = new String[]{"自定义", "随机图片"};
-            new AlertDialog.Builder(this)
-                    .setTitle("更改顶部图片")
-                    .setItems(options, (dialogInterface, i) -> {
+            OpenUiSheet.showOptions(this, "更改顶部图片",
+                    new CharSequence[]{"自定义图片", "随机 Bing 壁纸"}, -1, i -> {
                         if (i == 0) {
                             Intent intent = new Intent();
                             if (Build.VERSION.SDK_INT < 19) {
@@ -260,14 +297,14 @@ public class MainActivity extends BaseActivity {
                         } else if (i == 1) {
                             getBingImage();
                         }
-                    })
-                    .setNegativeButton(getString(R.string.cancel), null)
-                    .show();
+                    });
             return true;
         });
 
         downloadManager = new DownloadManager(this);
         downloadManager.setAllPaused();
+
+        initFrostedTopBar();
 
         initHeaderImage();
 
@@ -284,6 +321,132 @@ public class MainActivity extends BaseActivity {
         initBottomSheet();
 
         UpdateManager.checkUpdate(this);
+    }
+
+    public int getCollapsedBarHeight() {
+        if (collapsedBarHeight <= 0) {
+            int tbH = (toolbar != null && toolbar.getHeight() > 0)
+                    ? toolbar.getHeight()
+                    : (int) (50 * getResources().getDisplayMetrics().density);
+            collapsedBarHeight = MDStatusBarCompat.getStatusBarHeight(this) + tbH;
+        }
+        return collapsedBarHeight;
+    }
+
+    private void initFrostedTopBar() {
+        coordinatorLayout.setStatusBarBackground(null);
+        collapsingToolbarLayout.setContentScrim(null);
+        collapsingToolbarLayout.setStatusBarScrim(null);
+        collapsingToolbarLayout.setExpandedTitleColor(Color.WHITE);
+        collapsingToolbarLayout.setCollapsedTitleTextColor(0xFF142420);
+        ViewCompat.setElevation(appBar, 0f);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            appBar.setStateListAnimator(null);
+            appBar.setOutlineProvider(null);
+            getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.pica_bg));
+            if (Build.VERSION.SDK_INT >= 26) {
+                int flags = getWindow().getDecorView().getSystemUiVisibility()
+                        | 0x00000010; // View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                getWindow().getDecorView().setSystemUiVisibility(flags);
+            }
+        }
+
+        syncCollapsedBarHeight(getCollapsedBarHeight());
+
+        try {
+            toolbarBlurView.setupWith(contentScrollingContainer)
+                    .windowBackground(new ColorDrawable(ContextCompat.getColor(this, R.color.pica_bg)))
+                    .blurAlgorithm(new SafeBlurAlgorithm(this))
+                    .blurRadius(18f);
+            toolbarBlurView.setBlurEnabled(false);
+        } catch (Throwable t) {
+            Logger.d("FrostedBar", "BlurView init fallback: " + t.getMessage());
+        }
+        toolbarBlurContainer.setAlpha(0f);
+
+        appBar.addOnOffsetChangedListener((appBarLayout, verticalOffset) -> {
+            int measuredCollapsed = FrostedScrollingViewBehavior.computeCollapsedHeight(appBarLayout);
+            if (measuredCollapsed > 0 && measuredCollapsed != collapsedBarHeight) {
+                syncCollapsedBarHeight(measuredCollapsed);
+            }
+
+            int totalRange = appBarLayout.getTotalScrollRange();
+            float fraction = totalRange > 0
+                    ? Math.min(1f, Math.max(0f, (float) Math.abs(verticalOffset) / (float) totalRange))
+                    : 0f;
+
+            // Smooth crossfade from Bing hero banner to live frosted glass as top bar collapses
+            float glassAlpha = Math.max(0f, Math.min(1f, (fraction - 0.45f) / 0.47f));
+            toolbarBlurContainer.setAlpha(glassAlpha);
+
+            boolean shouldBlur = glassAlpha > 0.02f;
+            if (shouldBlur != isBlurActive) {
+                isBlurActive = shouldBlur;
+                try {
+                    toolbarBlurView.setBlurEnabled(shouldBlur);
+                } catch (Throwable ignored) {
+                }
+            }
+
+            float photoFade = Math.max(0f, Math.min(1f, 1f - (fraction - 0.48f) / 0.44f));
+            backdrop.setAlpha(0.92f * photoFade);
+            if (backdropScrim != null) {
+                backdropScrim.setAlpha(photoFade);
+            }
+
+            int iconColor = (int) colorEvaluator.evaluate(glassAlpha, Color.WHITE, 0xFF142420);
+            if (iconColor != currentToolbarIconColor) {
+                currentToolbarIconColor = iconColor;
+                applyToolbarIconTint(iconColor);
+            }
+
+            boolean wantLightStatus = glassAlpha >= 0.55f;
+            if (wantLightStatus != isLightStatusBar) {
+                isLightStatusBar = wantLightStatus;
+                updateStatusBarIconTone(wantLightStatus);
+            }
+        });
+    }
+
+    private void syncCollapsedBarHeight(int heightPx) {
+        collapsedBarHeight = heightPx;
+        if (toolbarBlurContainer != null) {
+            ViewGroup.LayoutParams lp = toolbarBlurContainer.getLayoutParams();
+            if (lp != null && lp.height != heightPx) {
+                lp.height = heightPx;
+                toolbarBlurContainer.setLayoutParams(lp);
+            }
+        }
+        if (currFragment instanceof CollectionFragment) {
+            ((CollectionFragment) currFragment).setTopBarInset(heightPx);
+        }
+    }
+
+    private void applyToolbarIconTint(int color) {
+        if (drawerToggle != null && drawerToggle.getDrawerArrowDrawable() != null) {
+            drawerToggle.getDrawerArrowDrawable().setColor(color);
+        }
+        if (optionsMenu != null) {
+            for (int i = 0; i < optionsMenu.size(); i++) {
+                Drawable icon = optionsMenu.getItem(i).getIcon();
+                if (icon != null) {
+                    icon.mutate().setColorFilter(color, PorterDuff.Mode.SRC_IN);
+                }
+            }
+        }
+    }
+
+    private void updateStatusBarIconTone(boolean darkIcons) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            View decor = getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (darkIcons) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            } else {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            decor.setSystemUiVisibility(flags);
+        }
     }
 
     private void initHeaderImage() {
@@ -351,9 +514,8 @@ public class MainActivity extends BaseActivity {
                 try {
                     String text = (String) result;
                     JsonObject jsonObject = new JsonParser().parse(text).getAsJsonObject();
-//                    String url = "http://www.bing.com";
-//                    url += jsonObject.get("images").getAsJsonArray().get(0).getAsJsonObject().get("url").getAsString();
-                    String url = jsonObject.get("data").getAsJsonObject().get("original_pic").getAsString();
+                    String url = "https://www.bing.com";
+                    url += jsonObject.get("images").getAsJsonArray().get(0).getAsJsonObject().get("url").getAsString();
                     Uri uri = Uri.parse(url);
                     headerImageUri = uri;
                     //Fresco.getImagePipeline().evictFromMemoryCache(uri);
@@ -375,16 +537,21 @@ public class MainActivity extends BaseActivity {
     }
 
     private void initDrawer() {
+        // 边缘识别区调大到 56dp：最外侧留给安卓手势导航，靠里一点起滑也能叫出抽屉。
+        // ViewDragHelper 只在横向拖过 touch slop 后才拦截，点按/纵向滚动不受影响。
+        drawer.setDrawerLeftEdgeSizeDp(56);
+        drawer.setDrawerRightEdgeSizeDp(56);
         if (isInOneHandMode()) {
-            // 设定侧边栏滑动边距
+            // 单手模式：设定侧边栏滑动边距为半屏
             drawer.setDrawerLeftEdgeSize(0.5f);
             drawer.setDrawerRightEdgeSize(0.5f);
         }
 
-        ActionBarDrawerToggle toggle = new ActionBarDrawerToggle(
+        drawerToggle = new ActionBarDrawerToggle(
                 this, drawer, toolbar, R.string.navigation_drawer_open, R.string.navigation_drawer_close);
-        drawer.addDrawerListener(toggle);
-        toggle.syncState();
+        drawer.addDrawerListener(drawerToggle);
+        drawerToggle.syncState();
+        applyToolbarIconTint(currentToolbarIconColor);
 
         drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
             @Override
@@ -661,11 +828,49 @@ public class MainActivity extends BaseActivity {
         categoryAdapter.setOnItemClickListener((v, position) -> {
             Category category = (Category) categoryAdapter.getDataProvider().getItem(position);
             categoryAdapter.selectedCid = category.cid;
+            categoryAdapter.selectedPosition = position;
             categoryAdapter.notifyDataSetChanged();
-            currFragment.onLoadUrl(category.url);
+            Site currSite = (currFragment != null) ? currFragment.getCurrSite() : null;
+            if (currSite != null) {
+                saveLastCategory(currSite.sid, category);
+            }
+            if (currFragment != null) {
+                currFragment.onLoadUrl(category.url);
+            }
             drawer.closeDrawer(GravityCompat.END);
         });
         rvCategory.setAdapter(categoryAdapter);
+    }
+
+    private void saveLastCategory(int sid, Category category) {
+        if (category == null) return;
+        SharedPreferencesUtil.saveData(this, "last_category_url_" + sid, category.url != null ? category.url : "");
+        SharedPreferencesUtil.saveData(this, "last_category_title_" + sid, category.title != null ? category.title : "");
+        SharedPreferencesUtil.saveData(this, "last_category_cid_" + sid, category.cid);
+    }
+
+    private int findSavedCategoryIndex(Site site) {
+        if (site == null || site.categories == null || site.categories.isEmpty()) return 0;
+        String savedUrl = (String) SharedPreferencesUtil.getData(this, "last_category_url_" + site.sid, "");
+        String savedTitle = (String) SharedPreferencesUtil.getData(this, "last_category_title_" + site.sid, "");
+        int savedCid = (int) SharedPreferencesUtil.getData(this, "last_category_cid_" + site.sid, -1);
+
+        if (!TextUtils.isEmpty(savedUrl)) {
+            for (int i = 0; i < site.categories.size(); i++) {
+                if (savedUrl.equals(site.categories.get(i).url)) return i;
+            }
+        }
+        if (!TextUtils.isEmpty(savedTitle)) {
+            for (int i = 0; i < site.categories.size(); i++) {
+                if (savedTitle.equals(site.categories.get(i).title)) return i;
+            }
+        }
+        if (savedCid > 0) {
+            for (int i = 0; i < site.categories.size(); i++) {
+                if (site.categories.get(i).cid == savedCid) return i;
+            }
+        }
+        return 0;
     }
 
     private void initSearchSuggestions() {
@@ -702,12 +907,10 @@ public class MainActivity extends BaseActivity {
 
             @Override
             public void onStateChanged(AppBarLayout appBarLayout, State state) {
-                int size = toolbar.getMenu().size();
+                MenuItem searchItem = toolbar.getMenu().findItem(R.id.action_search);
                 if (state == State.COLLAPSED) {
-                    if (size > 1)
-                        toolbar.getMenu().getItem(size - 1).setVisible(true);
-                    if (size > 2)
-                        toolbar.getMenu().getItem(size - 2).setVisible(true);
+                    if (searchItem != null)
+                        searchItem.setVisible(true);
                     if (!isAnimating() && searchView.isSearchOpen()) {
                         searchView.animate().alpha(1f).setDuration(300).setListener(new AnimatorListenerAdapter() {
                             @Override
@@ -723,10 +926,8 @@ public class MainActivity extends BaseActivity {
                         showBottomSheet(behavior, true);
                     }
                 } else {
-                    if (size > 1)
-                        toolbar.getMenu().getItem(size - 1).setVisible(false);
-                    if (size > 2)
-                        toolbar.getMenu().getItem(size - 2).setVisible(false);
+                    if (searchItem != null)
+                        searchItem.setVisible(false);
                     if (!isAnimating() && searchView.isSearchOpen()) {
                         searchView.animate().alpha(0f).setDuration(300).setListener(new AnimatorListenerAdapter() {
                             @Override
@@ -748,6 +949,7 @@ public class MainActivity extends BaseActivity {
             @Override
             public void onSearchViewShown() {
                 showBottomSheet(behavior, true);
+                fetchHotSearch(false);
             }
 
             @Override
@@ -798,6 +1000,18 @@ public class MainActivity extends BaseActivity {
         View view3 = getLayoutInflater().inflate(R.layout.view_tag_list, null);
         views.add(view3);
         titles.add("搜索历史");
+        View view4 = getLayoutInflater().inflate(R.layout.view_tag_list, null);
+        views.add(view4);
+        titles.add("热搜");
+        View view5 = getLayoutInflater().inflate(R.layout.view_multi_search_tab, null);
+        views.add(view5);
+        titles.add("全部站点");
+        view5.findViewById(R.id.btn_multi_search).setOnClickListener(v -> {
+            Intent intent = new Intent(MainActivity.this, MultiSearchActivity.class);
+            if (!TextUtils.isEmpty(currQuery))
+                intent.putExtra(MultiSearchActivity.EXTRA_KEYWORD, currQuery.trim());
+            startActivity(intent);
+        });
 
         ViewPagerAdapter viewPagerAdapter = new ViewPagerAdapter(views, titles);
         bottomSheetViewPager.setAdapter(viewPagerAdapter);
@@ -806,14 +1020,24 @@ public class MainActivity extends BaseActivity {
         siteTagAdapter = new SiteTagAdapter(new ListDataProvider(new ArrayList<>()));
         favorTagAdapter = new SiteTagAdapter(new ListDataProvider(favorTagHolder.getTags()));
         historyTagAdapter = new SiteTagAdapter(new ListDataProvider(searchHistoryHolder.getSearchHistoryAsTag()));
+        hotTagAdapter = new SiteTagAdapter(new ListDataProvider(new ArrayList<>()));
+        // 热搜词点一下直接打开，不用先选中再按搜索
+        hotTagAdapter.setOnItemClickListener((v, position) -> {
+            Tag tag = (Tag) hotTagAdapter.getDataProvider().getItem(position);
+            if (tag != null)
+                openTagDirect(tag);
+        });
 
         TagTabViewHolder siteTagTab = new TagTabViewHolder(view1, siteTagAdapter);
         TagTabViewHolder favorTagTab = new TagTabViewHolder(view2, favorTagAdapter);
         TagTabViewHolder historyTagTab = new TagTabViewHolder(view3, historyTagAdapter);
+        TagTabViewHolder hotTagTab = new TagTabViewHolder(view4, hotTagAdapter);
 
         siteTagTab.setButtonText(getString(R.string.search), getString(R.string.favorite), getString(R.string.refresh), getString(R.string.clear));
         favorTagTab.setButtonText(getString(R.string.search), getString(R.string.add), getString(R.string.delete), getString(R.string.clear));
         historyTagTab.setButtonText(getString(R.string.search), getString(R.string.favorite), getString(R.string.delete), getString(R.string.clear));
+        hotTagTab.setButtonText(getString(R.string.search), getString(R.string.favorite), getString(R.string.refresh), "");
+        hotTagTab.btnTag4.setVisibility(View.GONE);
 
         siteTagTab.btnTag1.setOnClickListener(v -> siteTagTab.searchTags());
         siteTagTab.btnTag2.setOnClickListener(v -> siteTagTab.favorTags());
@@ -829,6 +1053,10 @@ public class MainActivity extends BaseActivity {
         historyTagTab.btnTag2.setOnClickListener(v -> historyTagTab.favorTags());
         historyTagTab.btnTag3.setOnClickListener(v -> historyTagTab.deleteTags(siteAdapter.selectedSid, searchHistoryHolder));
         historyTagTab.btnTag4.setOnClickListener(v -> historyTagTab.clearTags(siteAdapter.selectedSid, searchHistoryHolder));
+
+        hotTagTab.btnTag1.setOnClickListener(v -> hotTagTab.searchTags());
+        hotTagTab.btnTag2.setOnClickListener(v -> hotTagTab.favorTags());
+        hotTagTab.btnTag3.setOnClickListener(v -> fetchHotSearch(true));
 
         //底部TAG面板
         final ViewPagerBottomSheetBehavior behavior = ViewPagerBottomSheetBehavior.from(bottomSheet);
@@ -855,10 +1083,26 @@ public class MainActivity extends BaseActivity {
                 .setText("搜索历史")
                 .setTag("history")
                 .build();
+        TabItemBuilder tabItem4 = new TabItemBuilder(this).create()
+                .setDefaultColor(getResources().getColor(R.color.dimgray))
+                .setSelectedColor(getResources().getColor(R.color.colorPrimaryDark))
+                .setDefaultIcon(R.drawable.ic_search_white)
+                .setText("热搜")
+                .setTag("hot")
+                .build();
+        TabItemBuilder tabItem5 = new TabItemBuilder(this).create()
+                .setDefaultColor(getResources().getColor(R.color.dimgray))
+                .setSelectedColor(getResources().getColor(R.color.colorPrimaryDark))
+                .setDefaultIcon(R.drawable.ic_web_white)
+                .setText("全部站点")
+                .setTag("multiSearch")
+                .build();
         TabStripBuild builder = pagerBottomTabLayout.builder();
         Controller controller = builder.addTabItem(tabItem1)
                 .addTabItem(tabItem2)
                 .addTabItem(tabItem3)
+                .addTabItem(tabItem4)
+                .addTabItem(tabItem5)
                 .build();
         controller.addTabItemClickListener(new OnTabItemSelectListener() {
             @Override
@@ -918,6 +1162,97 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    // 热搜：embedVideo 站点打开搜索时实时抓站点 /top-search/ 词墙，失败静默不挡搜索
+    private void fetchHotSearch(boolean force) {
+        if (currFragment == null || hotTagAdapter == null)
+            return;
+        Site site = currFragment.getCurrSite();
+        if (site == null)
+            return;
+        if (!site.hasFlag(Site.FLAG_EMBED_VIDEO)) {
+            if (hotSearchSiteSid != site.sid) {
+                hotSearchSiteSid = site.sid;
+                hotTagAdapter.getDataProvider().clear();
+                hotTagAdapter.notifyDataSetChanged();
+            }
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && hotSearchSiteSid == site.sid
+                && now - hotSearchFetchedAt < 30 * 60 * 1000
+                && hotTagAdapter.getDataProvider().getCount() > 0)
+            return;
+        Uri uri = Uri.parse(site.indexUrl);
+        if (uri.getScheme() == null || uri.getHost() == null)
+            return;
+        String url = uri.getScheme() + "://" + uri.getHost() + "/top-search/";
+        final int sid = site.sid;
+        HViewerHttpClient.get(url, null, new HViewerHttpClient.OnResponseListener() {
+            @Override
+            public void onSuccess(String contentType, Object result) {
+                if (!(result instanceof String))
+                    return;
+                final String html = (String) result;
+                new Thread(() -> {
+                    try {
+                        Document doc = Jsoup.parse(html);
+                        Elements links = doc.select("table a[href]");
+                        Map<String, Tag> tags = new LinkedHashMap<>();
+                        int tid = 1;
+                        for (Element link : links) {
+                            String href = link.attr("href").trim();
+                            String title = link.text().trim();
+                            if (title.isEmpty() || tags.containsKey(href))
+                                continue;
+                            if (!href.contains("/category/") && !href.contains("/tag/"))
+                                continue;
+                            if (!href.endsWith("/"))
+                                href += "/";
+                            tags.put(href, new Tag(tid++, title, href + "page/{page:1}/"));
+                        }
+                        if (tags.isEmpty())
+                            return;
+                        final List<Tag> hotTags = new ArrayList<>(tags.values());
+                        runOnUiThread(() -> {
+                            hotSearchSiteSid = sid;
+                            hotSearchFetchedAt = System.currentTimeMillis();
+                            hotTagAdapter.getDataProvider().setDataSet(hotTags);
+                            hotTagAdapter.notifyDataSetChanged();
+                        });
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+                }).start();
+            }
+
+            @Override
+            public void onFailure(HViewerHttpClient.HttpError error) {
+                // 静默失败，热搜 tab 保持原样，不影响搜索
+            }
+        });
+    }
+
+    // 点词直接打开：同站归档直达，否则走关键词搜索（与 TAG 搜索单选逻辑一致）
+    private void openTagDirect(Tag tag) {
+        if (currFragment == null)
+            return;
+        Site currSite = currFragment.getCurrSite();
+        if (tag.url != null && currSite != null) {
+            String domin1 = RegexValidateUtil.getDominFromUrl(tag.url);
+            String domin2 = RegexValidateUtil.getDominFromUrl(currSite.indexUrl);
+            if (domin1 != null && domin1.equals(domin2))
+                currFragment.onLoadUrl(tag.url);
+            else
+                currFragment.onSearch(tag.title);
+        } else
+            currFragment.onSearch(tag.title);
+        HViewerApplication.searchHistoryHolder.addSearchHistory(tag.title);
+        historyTagAdapter.setDataProvider(new ListDataProvider(HViewerApplication.searchHistoryHolder.getSearchHistoryAsTag()));
+        historyTagAdapter.notifyDataSetChanged();
+        search(tag.title, false);
+        new Handler().postDelayed(() -> searchView.dismissSuggestions(), 200);
+    }
+
     public void setTitle(String title) {
         collapsingToolbarLayout.setTitle(title);
     }
@@ -950,15 +1285,20 @@ public class MainActivity extends BaseActivity {
         if (site.categories != null && site.categories.size() > 0) {
             ListDataProvider<Category> dataProvider = new ListDataProvider<>(site.categories);
             categoryAdapter.setDataProvider(dataProvider);
-            categoryAdapter.notifyDataSetChanged();
             isCategoryEnable = true;
             drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.END);
-            Category category = site.categories.get(0);
+            int savedIdx = findSavedCategoryIndex(site);
+            Category category = site.categories.get(savedIdx);
             categoryAdapter.selectedCid = category.cid;
+            categoryAdapter.selectedPosition = savedIdx;
             categoryAdapter.notifyDataSetChanged();
+            if (rvCategory != null && savedIdx > 0) {
+                rvCategory.scrollToPosition(savedIdx);
+            }
             currFragment.onLoadUrl(category.url);
         } else {
             categoryAdapter.getDataProvider().clear();
+            categoryAdapter.selectedPosition = -1;
             categoryAdapter.notifyDataSetChanged();
             isCategoryEnable = false;
             drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.END);
@@ -973,17 +1313,17 @@ public class MainActivity extends BaseActivity {
 
     }
 
+
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.search, menu);
-        MenuItem item = menu.findItem(R.id.action_search);
-        //一开始隐藏搜索按钮
-        item.setVisible(false);
-        if (menu.size() > 1)
-            menu.getItem(menu.size() - 1).setVisible(false);
-        if (menu.size() > 2)
-            menu.getItem(menu.size() - 2).setVisible(false);
-
+        optionsMenu = menu;
+        MenuItem searchItem = menu.findItem(R.id.action_search);
+        // 一开始隐藏搜索按钮，折叠后显示
+        if (searchItem != null) {
+            searchItem.setVisible(false);
+        }
+        applyToolbarIconTint(currentToolbarIconColor);
         return true;
     }
 
@@ -1009,67 +1349,73 @@ public class MainActivity extends BaseActivity {
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        final Intent intent;
         switch (item.getItemId()) {
             case R.id.action_download:
-                intent = new Intent(MainActivity.this, DownloadActivity.class);
-                break;
-            case R.id.action_history:
-                intent = new Intent(MainActivity.this, HistoryActivity.class);
-                break;
-            case R.id.action_favourite:
-                intent = new Intent(MainActivity.this, FavouriteActivity.class);
-                break;
-            case R.id.action_jump_to_page:
-                View view = getLayoutInflater().inflate(R.layout.view_input_text, null);
-                MaterialEditText inputJumpToPage = (MaterialEditText) view.findViewById(R.id.input_text);
-                inputJumpToPage.setInputType(InputType.TYPE_CLASS_NUMBER);
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle(R.string.jump_to_page)
-                        .setView(view)
-                        .setNegativeButton(R.string.cancel, null)
-                        .setPositiveButton(R.string.ok, (dialog, which) -> {
-                            String pageStr = inputJumpToPage.getText().toString();
-                            int page = 0;
-                            try {
-                                page = Integer.parseInt(pageStr);
-                            } catch (Exception e) {
-                                page = 0;
-                            }
-                            if (currFragment != null)
-                                currFragment.onJumpToPage(page);
-                        }).show();
+                startActivity(new Intent(MainActivity.this, DownloadActivity.class));
                 return true;
             case R.id.action_search:
                 search();
                 return true;
+            case R.id.action_more:
+                showMorePopover();
+                return true;
             default:
                 return super.onOptionsItemSelected(item);
         }
+    }
 
-        new Handler().postDelayed(() -> startActivity(intent), 500);
-        return true;
+    private void showMorePopover() {
+        OpenUiSheet.showPopoverMenu(this, toolbar, new OpenUiSheet.PopoverItem[]{
+                new OpenUiSheet.PopoverItem(
+                        R.drawable.ic_menu_history,
+                        "历史记录",
+                        () -> startActivity(new Intent(MainActivity.this, HistoryActivity.class))),
+                new OpenUiSheet.PopoverItem(
+                        R.drawable.ic_menu_favourite,
+                        "收藏夹",
+                        () -> startActivity(new Intent(MainActivity.this, FavouriteActivity.class))),
+                new OpenUiSheet.PopoverItem(
+                        R.drawable.ic_menu_page_jump,
+                        "跳转到页数",
+                        this::showJumpToPageSheet)
+        });
+    }
+
+    private void showJumpToPageSheet() {
+        OpenUiSheet.showInput(
+                this,
+                getString(R.string.jump_to_page),
+                "输入目标页码后立即跳转",
+                "例如 5",
+                "",
+                false,
+                InputType.TYPE_CLASS_NUMBER,
+                "跳转",
+                pageStr -> {
+                    int page = 0;
+                    try {
+                        page = Integer.parseInt(pageStr.trim());
+                    } catch (Exception ignored) {
+                    }
+                    if (currFragment != null) {
+                        currFragment.onJumpToPage(page);
+                    }
+                });
     }
 
     @OnClick(R.id.fab_search)
     void search() {
-        if (!searchView.isSearchOpen()) {
-            setAnimating(true);
-            searchView.showSearch();
-            new Handler().postDelayed(() -> setAnimating(false), 500);
-            searchView.clearFocus();
-        }
-        appBar.setExpanded(false);
+        // PicaComic 式搜索页：目标 chips 多选 + 排序 + 历史/热搜
+        Intent intent = new Intent(MainActivity.this, MultiSearchActivity.class);
+        if (currFragment != null && currFragment.getCurrSite() != null)
+            intent.putExtra(MultiSearchActivity.EXTRA_SID, currFragment.getCurrSite().sid);
+        startActivity(intent);
     }
 
     public void search(String keyword, boolean doSearch) {
-        search();
-        EditText editText = (EditText) searchView.getChildAt(0).findViewById(R.id.searchTextView);
-        editText.setText(keyword);
-
+        // 标签跳转等旧流程已在主列表原地加载，不再打开搜索页
         if (doSearch && currFragment != null)
             currFragment.onSearch(keyword);
-
     }
 
     @Override
@@ -1162,6 +1508,8 @@ public class MainActivity extends BaseActivity {
     public void onBackPressed() {
         if (drawer.isDrawerOpen(GravityCompat.START)) {
             drawer.closeDrawer(GravityCompat.START);
+        } else if (drawer.isDrawerOpen(GravityCompat.END)) {
+            drawer.closeDrawer(GravityCompat.END);
         } else if (searchView.isSearchOpen()) {
             searchView.closeSearch();
         } else
@@ -1172,12 +1520,14 @@ public class MainActivity extends BaseActivity {
     public void onResume() {
         super.onResume();
         MobclickAgent.onResume(this);
+        WarpManager.markBootOk(this);
     }
 
     @Override
     public void onPause() {
         super.onPause();
         MobclickAgent.onPause(this);
+        WarpManager.markBootOkNow(this);
         mRecyclerViewDragDropManager.cancelDrag();
     }
 

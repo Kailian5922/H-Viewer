@@ -1,6 +1,8 @@
 package ml.puredark.hviewer.ui.adapters;
 
+import android.graphics.Typeface;
 import android.os.Handler;
+import android.support.v4.content.ContextCompat;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -127,12 +129,19 @@ public class SiteAdapter extends AbstractExpandableItemAdapter<SiteAdapter.SiteG
         holder.ivIcon.setImageResource(rID);
         holder.tvTitle.setText(site.title);
         if (selectedSid == site.sid) {
-            holder.container.setBackgroundResource(R.color.black_10);
+            // Pica 选中态: primaryContainer 圆角16填充 + 深青加粗标题/图标
+            holder.container.setBackgroundResource(R.drawable.bg_nav_selected);
+            holder.tvTitle.setTextColor(ContextCompat.getColor(holder.itemView.getContext(), R.color.pica_on_container));
+            holder.tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            holder.ivIcon.setColorFilter(ContextCompat.getColor(holder.itemView.getContext(), R.color.colorPrimaryDark));
             holder.switchListGrid.setVisibility(View.VISIBLE);
             if (holder.switchListGrid.isChecked() != site.isGrid)
                 new Handler().postDelayed(() -> holder.switchListGrid.toggle(), 100);
         } else {
-            holder.container.setBackgroundDrawable(null);
+            holder.container.setBackgroundResource(R.drawable.bg_nav_item);
+            holder.tvTitle.setTextColor(ContextCompat.getColor(holder.itemView.getContext(), R.color.pica_on_surface));
+            holder.tvTitle.setTypeface(Typeface.DEFAULT);
+            holder.ivIcon.setColorFilter(ContextCompat.getColor(holder.itemView.getContext(), R.color.pica_muted));
             holder.switchListGrid.setVisibility(View.GONE);
         }
 

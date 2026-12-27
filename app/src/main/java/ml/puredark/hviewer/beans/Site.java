@@ -39,6 +39,8 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
     public final static String FLAG_COVER_LEFT = "coverLeft";
     public final static String FLAG_COVER_RIGHT = "coverRight";
     public final static String FLAG_COVER_CENTER = "coverCenter";
+    // embedVideo: videoRule.content 是 iframe embed 页面 URL，用 WebView 内嵌播放，不拦截视频流
+    public final static String FLAG_EMBED_VIDEO = "embedVideo";
 
     public int sid, gid;
     public String title = "";
@@ -123,7 +125,14 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
 
     public String getListUrl(String url, int page, String keyword, List<Collection> collections) {
         Object[] array = (collections != null) ? collections.toArray() : null;
-        return RuleParser.parseUrl(url, page, "", keyword, array);
+        String result = RuleParser.parseUrl(url, page, "", keyword, array);
+        // Random-order pages are often full-page cached server-side keyed by URL,
+        // so the same URL returns the identical "random" order every refresh.
+        // Append a timestamp cache-buster to force a real reshuffle.
+        if (result != null && result.contains("orderby=rand")) {
+            result += (result.contains("?") ? "&" : "?") + "_r=" + System.currentTimeMillis();
+        }
+        return result;
     }
 
     public String getGalleryUrl(String idCode, int page, List<Picture> pictures) {

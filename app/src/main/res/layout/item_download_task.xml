@@ -29,15 +29,20 @@
                 android:id="@+id/iv_icon"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/colorPrimary"
-                android:padding="30dp"
-                app:srcCompat="@drawable/ic_gallery_white" />
+                android:background="@color/pica_placeholder"
+                android:scaleType="center"
+                app:srcCompat="@drawable/ic_gallery_placeholder" />
 
             <com.facebook.drawee.view.SimpleDraweeView
                 android:id="@+id/iv_cover"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                fresco:actualImageScaleType="focusCrop"/>
+                fresco:actualImageScaleType="focusCrop"
+                fresco:placeholderImage="@drawable/ic_gallery_placeholder"
+                fresco:placeholderImageScaleType="center"
+                fresco:failureImage="@drawable/ic_broken_placeholder"
+                fresco:failureImageScaleType="center"
+                fresco:fadeDuration="0"/>
 
         </RelativeLayout>
 
@@ -109,7 +114,7 @@
                         android:layout_height="match_parent"
                         android:gravity="bottom|right"
                         android:orientation="vertical"
-                        android:layout_marginBottom="8dp">
+                        android:layout_marginBottom="2dp">
                         <RelativeLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content">
@@ -143,6 +148,19 @@
                             android:layout_width="match_parent"
                             android:layout_height="4dp"
                             android:background="@color/colorPrimary" />
+
+                        <TextView
+                            android:id="@+id/tv_progress_detail"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="right"
+                            android:maxLines="1"
+                            android:textColor="@color/grey"
+                            android:textSize="11sp"
+                            android:visibility="gone"
+                            tools:text="视频 128.5 MB / 约 400.0 MB · 2.3 MB/s"
+                            tools:visibility="visible" />
 
                     </LinearLayout>
 

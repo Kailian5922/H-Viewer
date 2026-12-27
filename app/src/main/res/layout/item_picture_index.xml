@@ -21,15 +21,20 @@
             android:id="@+id/iv_icon"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/thumbColor"
-            android:padding="30dp"
-            app:srcCompat="@drawable/ic_gallery_white" />
+            android:background="@color/pica_placeholder"
+            android:scaleType="center"
+            app:srcCompat="@drawable/ic_gallery_placeholder" />
 
         <com.facebook.drawee.view.SimpleDraweeView
             android:id="@+id/iv_picture"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            fresco:actualImageScaleType="centerCrop"/>
+            fresco:actualImageScaleType="centerCrop"
+            fresco:placeholderImage="@drawable/ic_gallery_placeholder"
+            fresco:placeholderImageScaleType="center"
+            fresco:failureImage="@drawable/ic_broken_placeholder"
+            fresco:failureImageScaleType="center"
+            fresco:fadeDuration="0"/>
     </RelativeLayout>
 
 </android.support.v7.widget.CardView>

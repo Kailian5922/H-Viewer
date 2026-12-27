@@ -1,0 +1,152 @@
+{
+ "title": "Rosi",
+ "indexUrl": "https://misskon.com/tag/rosi%e5%86%99%e7%9c%9f/page/{page:1}/",
+ "galleryUrl": "https://misskon.com/{idCode:}/{page:1}/",
+ "searchUrl": "https://misskon.com/page/{page:1}/?s={keyword:}",
+ "flag": "noRating|preloadGallery|waterfallAsGrid",
+ "categories": [
+  {
+   "cid": 1,
+   "title": "ROSI写真",
+   "url": "https://misskon.com/tag/rosi%e5%86%99%e7%9c%9f/page/{page:1}/"
+  },
+  {
+   "cid": 2,
+   "title": "ROSI口罩系列",
+   "url": "https://misskon.com/tag/rosi%e5%8f%a3%e7%bd%a9%e7%b3%bb%e5%88%97/page/{page:1}/"
+  },
+  {
+   "cid": 3,
+   "title": "LegBaby",
+   "url": "https://misskon.com/tag/legbaby/page/{page:1}/"
+  },
+  {
+   "cid": 4,
+   "title": "NS纳丝摄影",
+   "url": "https://misskon.com/tag/ns%e7%ba%b3%e4%b8%9d%e6%91%84%e5%bd%b1/page/{page:1}/"
+  },
+  {
+   "cid": 5,
+   "title": "IESS异思趣向",
+   "url": "https://misskon.com/tag/iess%e5%bc%82%e6%80%9d%e8%b6%a3%e5%90%91/page/{page:1}/"
+  },
+  {
+   "cid": 6,
+   "title": "MZSOCK爱美足",
+   "url": "https://misskon.com/tag/mzsock%e7%88%b1%e7%be%8e%e8%b6%b3/page/{page:1}/"
+  },
+  {
+   "cid": 7,
+   "title": "袜觅社",
+   "url": "https://misskon.com/tag/%e8%a2%9c%e8%a7%85%e7%a4%be/page/{page:1}/"
+  }
+ ],
+ "indexRule": {
+  "category": {
+   "fun": "text",
+   "selector": ".post-cats a"
+  },
+  "cover": {
+   "fun": "html",
+   "regex": "(https://misskon\\.com/media/[^\\\"'\\s]+\\.(?:webp|jpe?g|png))",
+   "selector": ".post-thumbnail"
+  },
+  "idCode": {
+   "fun": "attr",
+   "param": "href",
+   "regex": "misskon\\.com/([^/]+)/",
+   "selector": "h2.post-box-title a"
+  },
+  "item": {
+   "selector": "article.item-list"
+  },
+  "tags": {
+   "fun": "text",
+   "selector": ".post-cats a"
+  },
+  "title": {
+   "fun": "text",
+   "selector": "h2.post-box-title a"
+  }
+ },
+ "searchRule": {
+  "category": {
+   "fun": "text",
+   "selector": ".post-cats a"
+  },
+  "cover": {
+   "fun": "html",
+   "regex": "(https://misskon\\.com/media/[^\\\"'\\s]+\\.(?:webp|jpe?g|png))",
+   "selector": ".post-thumbnail"
+  },
+  "idCode": {
+   "fun": "attr",
+   "param": "href",
+   "regex": "misskon\\.com/([^/]+)/",
+   "selector": "h2.post-box-title a"
+  },
+  "item": {
+   "selector": "article.item-list"
+  },
+  "tags": {
+   "fun": "text",
+   "selector": ".post-cats a"
+  },
+  "title": {
+   "fun": "text",
+   "selector": "h2.post-box-title a"
+  }
+ },
+ "galleryRule": {
+  "category": {
+   "fun": "text",
+   "selector": ".post-tag a"
+  },
+  "description": {
+   "fun": "text",
+   "regex": "Number of items:\\s*(\\d+) photos",
+   "replacement": "共$1张",
+   "selector": ".box.info .box-inner-block"
+  },
+  "pictureRule": {
+   "highRes": {
+    "fun": "attr",
+    "param": "data-src",
+    "selector": "this"
+   },
+   "item": {
+    "selector": ".entry img.aligncenter"
+   },
+   "thumbnail": {
+    "fun": "attr",
+    "param": "data-src",
+    "selector": "this"
+   },
+   "url": {
+    "fun": "attr",
+    "param": "data-src",
+    "selector": "this"
+   }
+  },
+  "tagRule": {
+   "item": {
+    "selector": ".post-tag a"
+   },
+   "title": {
+    "fun": "text",
+    "selector": "this"
+   },
+   "url": {
+    "fun": "attr",
+    "param": "href",
+    "regex": "(https://misskon\\.com/tag/[^/]+/)",
+    "replacement": "$1page/{page:1}/",
+    "selector": "this"
+   }
+  },
+  "title": {
+   "fun": "text",
+   "selector": "h1.post-title"
+  }
+ }
+}

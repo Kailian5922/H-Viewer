@@ -24,6 +24,7 @@ import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HttpDns;
 import ml.puredark.hviewer.http.MyOkHttpNetworkFetcher;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
+import ml.puredark.hviewer.warp.WarpProxySelector;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 import okhttp3.OkHttpClient;
 
@@ -98,11 +99,17 @@ public class ImagePipelineConfigBuilder {
                 .setDiskTrimmableRegistry(NoOpDiskTrimmableRegistry.getInstance())
                 .build();
 
-        // 自定义使用okhttp进行请求
+        // 自定义使用okhttp进行请求: 提高同域并发与连接复用, 减少经 WARP 代理时的排队与重复握手
+        okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+        dispatcher.setMaxRequests(64);
+        dispatcher.setMaxRequestsPerHost(16);
         OkHttpClient okHttpClient = new OkHttpClient.Builder()
-                .addNetworkInterceptor(new StethoInterceptor())
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
+                .proxySelector(WarpProxySelector.INSTANCE)
+                .dispatcher(dispatcher)
+                .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .retryOnConnectionFailure(true)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
                 .dns(new HttpDns())
                 .build();
 
@@ -113,6 +120,7 @@ public class ImagePipelineConfigBuilder {
                 .setSmallImageDiskCacheConfig(diskSmallCacheConfig)
                 .setMainDiskCacheConfig(diskCacheConfig)
                 .setMemoryTrimmableRegistry(NoOpMemoryTrimmableRegistry.getInstance())
+                .setDownsampleEnabled(true)
                 .setResizeAndRotateEnabledForNetwork(true)
                 .setNetworkFetcher(new MyOkHttpNetworkFetcher(okHttpClient));
 
