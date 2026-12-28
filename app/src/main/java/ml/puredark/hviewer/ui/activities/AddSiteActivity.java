@@ -231,7 +231,7 @@ public class AddSiteActivity extends BaseActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         disarmScanWatchdog();
         super.onDestroy();
     }
