@@ -265,39 +265,6 @@ private fun CollectionDetailScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.4f))
-                            .clickable { callbacks.onFavor() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (controller.favored.value) HViewerIcons.Favorite
-                                          else HViewerIcons.FavoriteBorder,
-                            contentDescription = if (controller.favored.value) "已收藏" else "收藏",
-                            tint = if (controller.favored.value) Color(0xFFFF4D6D) else Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.4f))
-                            .clickable { callbacks.onRefresh() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = HViewerIcons.Refresh,
-                            contentDescription = "刷新",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                 }
                 Column(
                     modifier = Modifier
