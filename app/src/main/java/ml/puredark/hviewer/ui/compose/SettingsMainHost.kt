@@ -8,8 +8,11 @@ import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import coil3.SingletonImageLoader
 import com.facebook.common.util.ByteConstants
 import com.facebook.drawee.backends.pipeline.Fresco
+import java.io.File
+import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import androidx.core.util.Pair
@@ -52,6 +55,46 @@ object SettingsMainHost {
         private val playerValues = activity.resources.getStringArray(R.array.settings_view_video_player_values).toList()
         private var currentHeroPage = if (VlessManager.get(activity).isEnabledPref) 1 else 0
 
+        // Legacy Fresco cache size, measured by walking its dirs off-thread
+        // (Fresco's own getSize() returns -1 until initialized). -1 = unknown.
+        @Volatile private var frescoCacheBytes = -1L
+        @Volatile private var frescoMeasureRunning = false
+
+        private fun coilCacheBytes(): Long = try {
+            SingletonImageLoader.get(activity).diskCache?.size?.coerceAtLeast(0L) ?: 0L
+        } catch (_: Throwable) { 0L }
+
+        private fun cacheUsedLabel(): String {
+            val fresco = frescoCacheBytes.coerceAtLeast(0L)
+            val total = coilCacheBytes() + fresco
+            return String.format("%.2f MB", total.toFloat() / ByteConstants.MB)
+        }
+
+        private fun measureFrescoCacheAsync() {
+            if (frescoMeasureRunning) return
+            frescoMeasureRunning = true
+            Thread {
+                var total = 0L
+                try {
+                    val base = ImagePipelineConfigBuilder.getDiskCacheDir(activity)
+                    for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
+                        val dir = File(base, name)
+                        if (dir.isDirectory) {
+                            dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
+                        }
+                    }
+                } catch (_: Throwable) {}
+                frescoCacheBytes = total
+                frescoMeasureRunning = false
+                activity.runOnUiThread {
+                    val label = cacheUsedLabel()
+                    if (uiState.value.cacheUsedLabel != label) {
+                        uiState.value = uiState.value.copy(cacheUsedLabel = label)
+                    }
+                }
+            }.start()
+        }
+
         fun refresh() {
             val warp = WarpManager.get(activity)
             val vless = VlessManager.get(activity)
@@ -83,12 +126,12 @@ object SettingsMainHost {
             val playerVal = prefs.getString(SettingFragment.KEY_PREF_VIEW_VIDEO_PLAYER, playerValues.firstOrNull() ?: "0")
             val playerIdx = playerValues.indexOf(playerVal).coerceAtLeast(0)
 
-            // Fresco returns -1 when cache size is not yet known; clamp so
-            // the label never shows "-0.00 MB".
-            val cacheBytes = try {
-                Fresco.getImagePipelineFactory().mainFileCache.size.coerceAtLeast(0L)
-            } catch (_: Throwable) { 0L }
-            val cacheUsed = String.format("%.2f MB", cacheBytes.toFloat() / ByteConstants.MB)
+            // Compose UI loads images via Coil, so the disk cache that
+            // actually grows is Coil's; Fresco only holds legacy data.
+            // Count both (previously only Fresco main cache was read and
+            // its -1 "unknown" was clamped to 0, hence always 0.00 MB).
+            if (frescoCacheBytes < 0L) measureFrescoCacheAsync()
+            val cacheUsed = cacheUsedLabel()
 
             val lockSummary = when (LockMethodFragment.getCurrentLockMethod(activity)) {
                 LockMethodFragment.METHOD_PATTERN -> "图案"
@@ -247,11 +290,25 @@ object SettingsMainHost {
                                 }
 
                                 override fun onCleanCache() {
-                                    try {
-                                        Fresco.getImagePipeline().clearDiskCaches()
-                                    } catch (_: Throwable) {}
-                                    Toast.makeText(activity, "缓存清理成功", Toast.LENGTH_SHORT).show()
-                                    refresh()
+                                    // Clear Coil (what the Compose UI actually
+                                    // uses) as well as legacy Fresco, off the
+                                    // main thread; DiskCache.clear() does IO.
+                                    Thread {
+                                        try {
+                                            val loader = SingletonImageLoader.get(activity)
+                                            loader.diskCache?.clear()
+                                            loader.memoryCache?.clear()
+                                        } catch (_: Throwable) {}
+                                        try {
+                                            Fresco.getImagePipeline().clearDiskCaches()
+                                            Fresco.getImagePipeline().clearMemoryCaches()
+                                        } catch (_: Throwable) {}
+                                        frescoCacheBytes = -1L
+                                        activity.runOnUiThread {
+                                            Toast.makeText(activity, "缓存清理成功", Toast.LENGTH_SHORT).show()
+                                            refresh()
+                                        }
+                                    }.start()
                                 }
 
                                 override fun onBackup() {
