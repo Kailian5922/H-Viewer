@@ -14,6 +14,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import ml.puredark.hviewer.R
 import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder
+import ml.puredark.hviewer.helpers.WebViewHelper
 import ml.puredark.hviewer.ui.fragments.SettingFragment
 import ml.puredark.hviewer.utils.SharedPreferencesUtil
 import ml.puredark.hviewer.warp.WarpAwaitInterceptor
@@ -104,25 +105,43 @@ object CoilSetup {
         // Compose AsyncImage never registers per-image headers, so anti-hotlink
         // CDNs get no Referer and 403 (i.pximg.net is the classic case: Pixiv
         // covers/gallery all blank). Fill in the site referer by image host.
+        val host = request.url.host
         if (!hasReferer) {
-            val host = request.url.host
             val referer = when {
                 host == "pximg.net" || host.endsWith(".pximg.net") -> "https://www.pixiv.net/"
+                host == "donmai.us" || host.endsWith(".donmai.us") -> "https://danbooru.donmai.us/"
                 else -> null
             }
             if (referer != null) builder.header("Referer", referer)
         }
         // WebView holds the freshest login session; merge it over any
         // registered (possibly pre-login anonymous) cookie, per name.
+        var cookieHeader = builder.build().header("Cookie")
         try {
-            val web = CookieManager.getInstance().getCookie(request.url.toString())
+            val cm = CookieManager.getInstance()
+            val web = cm.getCookie(request.url.toString())
             if (!web.isNullOrEmpty()) {
-                val merged = HViewerHttpClient.mergeCookies(
-                    builder.build().header("Cookie"), web)
-                builder.header("Cookie", merged)
+                cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, web)
             }
+            // Danbooru's cf_clearance is earned on danbooru.donmai.us but
+            // images are served from cdn.donmai.us; share the session cookies
+            // with the image host as well.
+            if (host == "donmai.us" || host.endsWith(".donmai.us")) {
+                val siteCookies = cm.getCookie("https://danbooru.donmai.us/")
+                if (!siteCookies.isNullOrEmpty()) {
+                    cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, siteCookies)
+                }
+            }
+            if (!cookieHeader.isNullOrEmpty()) builder.header("Cookie", cookieHeader)
         } catch (e: Exception) {
             // WebView 未初始化时忽略
+        }
+        // Same rule as HViewerHttpClient.cookieSyncInterceptor: cf_clearance
+        // is bound to the UA that solved the challenge in the login WebView.
+        // Replaying it with the desktop rule UA gets challenged again (403).
+        if (!cookieHeader.isNullOrEmpty() && cookieHeader.contains("cf_clearance=")) {
+            val webUa = WebViewHelper.browserUserAgent(context)
+            if (!webUa.isNullOrEmpty()) builder.header("User-Agent", webUa)
         }
         chain.proceed(builder.build())
     }
