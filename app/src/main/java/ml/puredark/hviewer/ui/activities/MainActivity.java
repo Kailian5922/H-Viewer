@@ -646,6 +646,10 @@ public class MainActivity extends BaseActivity {
             Rule rule = (isSearchMode && currSite.searchRule != null && currSite.searchRule.item != null)
                     ? currSite.searchRule : currSite.indexRule;
             final List<Collection> parsed = RuleParser.getCollections(new ArrayList<>(), html, rule, url);
+            // Random-order list: server reshuffles only the main block, other
+            // page blocks stay fixed. Shuffle client-side so refresh visibly changes.
+            if (currSite.hasFlag(Site.FLAG_SHUFFLE_INDEX) || Site.isRandomOrderUrl(url))
+                java.util.Collections.shuffle(parsed);
             runOnUiThread(() -> {
                 composeController.getLoading().setValue(false);
                 isLoadingMore = false;

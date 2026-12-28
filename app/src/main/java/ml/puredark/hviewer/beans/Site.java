@@ -139,13 +139,29 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
         return values;
     }
 
+    /**
+     * True when a list URL asks the server for random order (WordPress
+     * orderby=rand, booru order:random, ...). Such pages are usually
+     * full-page cached server-side keyed by URL, so without a cache-buster
+     * every refresh returns the identical "random" order.
+     */
+    public static boolean isRandomOrderUrl(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(java.util.Locale.ROOT);
+        return u.contains("orderby=rand") || u.contains("orderby=random")
+                || u.contains("order=random") || u.contains("order%3arandom")
+                || u.contains("order:random") || u.contains("sort=random")
+                || u.contains("sorting=random");
+    }
+
     public String getListUrl(String url, int page, String keyword, List<Collection> collections) {
         Object[] array = (collections != null) ? collections.toArray() : null;
         String result = RuleParser.parseUrl(url, page, "", keyword, array);
-        // Random-order pages are often full-page cached server-side keyed by URL,
-        // so the same URL returns the identical "random" order every refresh.
         // Append a timestamp cache-buster to force a real reshuffle.
-        if (result != null && hasFlag(FLAG_SHUFFLE_INDEX)) {
+        // shuffleIndex flag covers sites whose whole index is random;
+        // random-order category URLs are detected generically so other
+        // categories of the same site keep their normal order.
+        if (result != null && (hasFlag(FLAG_SHUFFLE_INDEX) || isRandomOrderUrl(result))) {
             result += (result.contains("?") ? "&" : "?") + "_r=" + System.currentTimeMillis();
         }
         return result;

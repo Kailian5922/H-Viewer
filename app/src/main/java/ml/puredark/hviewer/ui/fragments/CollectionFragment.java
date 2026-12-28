@@ -329,7 +329,7 @@ public class CollectionFragment extends MyFragment {
             // Random category: only the main list block reshuffles server-side,
             // other page blocks stay fixed and look unchanged. Shuffle the whole
             // parsed list client-side so every refresh visibly changes.
-            if (site.hasFlag(Site.FLAG_SHUFFLE_INDEX))
+            if (site.hasFlag(Site.FLAG_SHUFFLE_INDEX) || Site.isRandomOrderUrl(url))
                 java.util.Collections.shuffle(newCollections);
             Logger.d("CollectionFragment", "newCollections.size():" + newCollections.size());
 
