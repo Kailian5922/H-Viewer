@@ -2,6 +2,7 @@ package ml.puredark.hviewer.ui.compose
 
 import android.webkit.WebView
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -11,10 +12,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +66,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +88,9 @@ import ml.puredark.hviewer.beans.Site
 import ml.puredark.hviewer.beans.SiteGroup
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.popEnter
+import ml.puredark.hviewer.ui.compose.components.pressScale
+import ml.puredark.hviewer.ui.compose.components.staggerEnter
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 /**
@@ -185,7 +193,7 @@ private fun MainScreen(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
-                        controller.siteGroups.forEach { pair ->
+                        controller.siteGroups.forEachIndexed { groupIdx, pair ->
                             val group = pair.first
                             val sites = pair.second ?: emptyList()
                             val collapsed = collapsedGroups[group.gid] == true
@@ -197,6 +205,7 @@ private fun MainScreen(
                                 )
                                 Row(
                                     modifier = Modifier
+                                        .staggerEnter(groupIdx, replayKey = drawerState.targetValue, active = drawerState.targetValue == DrawerValue.Open)
                                         .fillMaxWidth()
                                         .clickable { collapsedGroups[group.gid] = !collapsed }
                                         .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -222,7 +231,7 @@ private fun MainScreen(
                                     )
                                 }
                             }
-                            if (!collapsed) itemsIndexed(sites, key = { _, s -> "site_${s.sid}" }) { _, site ->
+                            if (!collapsed) itemsIndexed(sites, key = { _, s -> "site_${s.sid}" }) { siteIdx, site ->
                                 val selected = site.sid == controller.currentSiteId.value
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -230,6 +239,7 @@ private fun MainScreen(
                                     else MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
                                         .animateItem()
+                                        .staggerEnter(groupIdx + siteIdx + 1, replayKey = drawerState.targetValue, active = drawerState.targetValue == DrawerValue.Open)
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                         .clip(RoundedCornerShape(14.dp))
@@ -295,14 +305,23 @@ private fun MainScreen(
                             scope.launch { drawerState.open() }
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = controller.currentTitle.value,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        AnimatedContent(
+                            targetState = controller.currentTitle.value,
+                            transitionSpec = {
+                                (slideInVertically(spring(dampingRatio = 0.7f, stiffness = 320f)) { it } + fadeIn(tween(240))) togetherWith
+                                    (slideOutVertically(tween(180)) { -it } + fadeOut(tween(140)))
+                            },
+                            label = "titleSwitch",
                             modifier = Modifier.weight(1f),
-                        )
+                        ) { title ->
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (controller.hasCategories.value) {
                             CircleTopBtn(HViewerIcons.Tag, "分类") {
                                 showCategorySheet = true
@@ -373,7 +392,11 @@ private fun MainScreen(
                             }
                         }
                     }
-                    if (controller.loading.value) {
+                    AnimatedVisibility(
+                        visible = controller.loading.value,
+                        enter = fadeIn(tween(200)) + slideInVertically(spring(dampingRatio = 0.7f, stiffness = 320f)) { -it },
+                        exit = fadeOut(tween(160)),
+                    ) {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -384,6 +407,7 @@ private fun MainScreen(
             },
             floatingActionButton = {
                 FloatingActionButton(
+                    modifier = Modifier.popEnter(),
                     onClick = { callbacks.onOpenMultiSearch() },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -430,6 +454,7 @@ private fun MainScreen(
                         )
                     }
                 } else if (controller.gridColumns.value > 1) {
+                    key(controller.currentSiteId.value, controller.gridColumns.value) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(controller.gridColumns.value),
                         contentPadding = PaddingValues(
@@ -442,13 +467,13 @@ private fun MainScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(controller.collections) { idx, item ->
+                        itemsIndexed(controller.collections, key = { idx, item -> "g_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
                             if (idx >= controller.collections.lastIndex - 3) {
                                 LaunchedEffect(controller.collections.size) {
                                     callbacks.onLoadMore()
                                 }
                             }
-                            EnterAnim(index = idx) {
+                            EnterAnim(index = idx, replayKey = "g_${idx}_${item.idCode}_${item.title}") {
                                 GridCollectionCard(
                                     collection = item,
                                     compact = controller.gridColumns.value >= 3,
@@ -457,7 +482,9 @@ private fun MainScreen(
                             }
                         }
                     }
+                    }
                 } else {
+                    key(controller.currentSiteId.value, controller.gridColumns.value) {
                     LazyColumn(
                         contentPadding = PaddingValues(
                             start = 14.dp,
@@ -468,19 +495,20 @@ private fun MainScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(controller.collections) { idx, item ->
+                        itemsIndexed(controller.collections, key = { idx, item -> "l_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
                             if (idx >= controller.collections.lastIndex - 3) {
                                 LaunchedEffect(controller.collections.size) {
                                     callbacks.onLoadMore()
                                 }
                             }
-                            EnterAnim(index = idx) {
+                            EnterAnim(index = idx, replayKey = "l_${idx}_${item.idCode}_${item.title}") {
                                 ListCollectionCard(
                                     collection = item,
                                     onClick = { callbacks.onCollectionClick(item) },
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
@@ -507,11 +535,12 @@ private fun MainScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    itemsIndexed(controller.categories) { _, cat ->
+                    itemsIndexed(controller.categories) { catIdx, cat ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
+                                .staggerEnter(catIdx, replayKey = "cat_${cat.title}")
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
@@ -537,21 +566,8 @@ private fun MainScreen(
 
 
 @Composable
-private fun EnterAnim(index: Int, content: @Composable () -> Unit) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    AnimatedVisibility(
-        visible = shown,
-        enter = fadeIn(tween(280, delayMillis = (index % 12) * 24)) +
-            slideInVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-                initialOffsetY = { it / 5 },
-            ),
-        exit = fadeOut(tween(120)),
-    ) { content() }
+private fun EnterAnim(index: Int, replayKey: Any = Unit, content: @Composable () -> Unit) {
+    Box(modifier = Modifier.staggerEnter(index, replayKey = replayKey)) { content() }
 }
 
 @Composable
@@ -560,12 +576,14 @@ private fun CircleTopBtn(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.86f)
             .size(40.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -583,10 +601,12 @@ private fun DrawerFooterRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.96f)
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -611,14 +631,16 @@ private fun ListCollectionCard(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = shape,
         color = HViewerTheme.extendedColors.oiSurface,
         modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.93f)
             .fillMaxWidth()
             .clip(shape)
             .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -693,14 +715,16 @@ private fun GridCollectionCard(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = shape,
         color = HViewerTheme.extendedColors.oiSurface,
         modifier = Modifier
+            .pressScale(interaction, pressedScale = 0.93f)
             .fillMaxWidth()
             .clip(shape)
             .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Column {
             Box(

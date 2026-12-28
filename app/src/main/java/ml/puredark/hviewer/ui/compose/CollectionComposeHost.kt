@@ -73,6 +73,8 @@ import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerCard
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+import ml.puredark.hviewer.ui.compose.components.popEnter
+import ml.puredark.hviewer.ui.compose.components.staggerEnter
 
 /**
  * Shared pure native Jetpack Compose UI for CollectionActivity and DownloadTaskActivity.
@@ -549,22 +551,23 @@ private fun CollectionDetailScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (fabExpanded) {
-                MiniActionRow("浏览器打开", HViewerIcons.OpenInBrowser) {
+                MiniActionRow(2, "浏览器打开", HViewerIcons.OpenInBrowser) {
                     fabExpanded = false
                     callbacks.onOpenBrowser()
                 }
-                MiniActionRow("收藏", HViewerIcons.Favorite) {
+                MiniActionRow(1, "收藏", HViewerIcons.Favorite) {
                     fabExpanded = false
                     callbacks.onFavor()
                 }
                 if (showDownloadAction) {
-                    MiniActionRow("下载", HViewerIcons.Download) {
+                    MiniActionRow(0, "下载", HViewerIcons.Download) {
                         fabExpanded = false
                         callbacks.onDownload()
                     }
                 }
             }
             FloatingActionButton(
+                modifier = Modifier.popEnter(),
                 onClick = { fabExpanded = !fabExpanded },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -580,11 +583,12 @@ private fun CollectionDetailScreen(
 
 @Composable
 private fun MiniActionRow(
+    index: Int,
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.staggerEnter(index, replayKey = label), verticalAlignment = Alignment.CenterVertically) {
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = HViewerTheme.extendedColors.oiSurface,

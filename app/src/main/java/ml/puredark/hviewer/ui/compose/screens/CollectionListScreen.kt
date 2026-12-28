@@ -3,6 +3,7 @@ package ml.puredark.hviewer.ui.compose.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.pressScale
+import ml.puredark.hviewer.ui.compose.components.staggerEnter
 import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
 import ml.puredark.hviewer.ui.compose.components.ValuePill
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
@@ -107,8 +111,9 @@ fun CollectionListScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(items) { item ->
+                itemsIndexed(items, key = { idx, item -> "c_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
                     CollectionItemCard(
+                        modifier = Modifier.staggerEnter(idx, replayKey = "c_${idx}_${item.idCode}_${item.title}"),
                         collection = item,
                         onClick = { onItemClick(item) },
                         onLongClick = { onItemLongClick(item) },
@@ -127,13 +132,17 @@ fun CollectionItemCard(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = HViewerTheme.extendedColors.oiSurface,
         modifier = modifier
+            .pressScale(interaction, pressedScale = 0.94f)
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),

@@ -2,6 +2,7 @@ package ml.puredark.hviewer.ui.compose.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +72,7 @@ fun FloatingSheetDialog(
                 shape = RoundedCornerShape(28.dp),
                 color = HViewerTheme.extendedColors.oiSurface,
                 tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.sheetEnter().fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier
@@ -128,14 +129,17 @@ fun SheetFooterButtons(
             .padding(top = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val cancelInteraction = remember { MutableInteractionSource() }
+        val confirmInteraction = remember { MutableInteractionSource() }
         Surface(
             shape = RoundedCornerShape(50),
             color = ext.oiFill,
             modifier = Modifier
+                .pressScale(cancelInteraction, pressedScale = 0.92f)
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(50))
-                .clickable(onClick = onCancel),
+                .clickable(interactionSource = cancelInteraction, indication = null, onClick = onCancel),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -149,10 +153,11 @@ fun SheetFooterButtons(
             shape = RoundedCornerShape(50),
             color = if (destructive) ext.oiDangerText else MaterialTheme.colorScheme.primary,
             modifier = Modifier
+                .pressScale(confirmInteraction, pressedScale = 0.92f)
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(50))
-                .clickable(onClick = onConfirm),
+                .clickable(interactionSource = confirmInteraction, indication = null, onClick = onConfirm),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -182,6 +187,7 @@ fun OptionSheetDialog(
                     shape = RoundedCornerShape(16.dp),
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else ext.oiFill,
                     modifier = Modifier
+                        .staggerEnter(index, replayKey = "opt_${title}_$index")
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .clickable {

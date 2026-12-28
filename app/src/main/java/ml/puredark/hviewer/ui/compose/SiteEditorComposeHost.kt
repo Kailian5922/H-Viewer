@@ -56,6 +56,7 @@ import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
 import ml.puredark.hviewer.ui.compose.components.OptionSheetDialog
 import ml.puredark.hviewer.ui.compose.components.SectionLabel
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+import ml.puredark.hviewer.ui.compose.components.popEnter
 
 /**
  * Pure native Jetpack Compose editor shared by AddSiteActivity and ModifySiteActivity.
@@ -256,6 +257,7 @@ private fun SiteEditorScreen(
         floatingActionButton = {
             if (currentMode == SiteEditorComposeHost.MODE_FORM) {
                 FloatingActionButton(
+                    modifier = Modifier.popEnter(),
                     onClick = {
                         val s = controller.buildSiteOrNull()
                         if (s != null) callbacks.onSubmit(s)

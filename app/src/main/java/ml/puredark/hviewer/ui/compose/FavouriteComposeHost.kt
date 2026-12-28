@@ -49,6 +49,7 @@ import ml.puredark.hviewer.ui.compose.components.OptionSheetDialog
 import ml.puredark.hviewer.ui.compose.components.ValuePill
 import ml.puredark.hviewer.ui.compose.screens.CollectionItemCard
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+import ml.puredark.hviewer.ui.compose.components.popEnter
 
 /**
  * Stateful Compose host for FavouriteActivity supporting expandable groups,
@@ -122,6 +123,7 @@ object FavouriteComposeHost {
                 },
                 floatingActionButton = {
                     FloatingActionButton(
+                        modifier = Modifier.popEnter(),
                         onClick = { showCreateGroup = true },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
