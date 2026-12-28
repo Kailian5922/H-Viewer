@@ -23,6 +23,8 @@ public class LockMethodFragment extends PreferenceFragment {
     public static final String KEY_PREF_FINGERPRINT_LOCK = "pref_fingerprint_lock";
     public static final String KEY_PREF_CLEAR_LOCK_METHODS = "pref_clear_lock_methods";
     public static final String KEY_PREF_CURR_LOCK_METHOD = "pref_curr_lock_method";
+    public static final String KEY_PREF_RELOCK_ON_RETURN = "pref_relock_on_return";
+    public static final String KEY_PREF_SECURE_SCREEN = "pref_secure_screen";
 
     public static final int METHOD_NONE = 0;
     public static final int METHOD_PATTERN = 1;

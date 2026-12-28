@@ -41,6 +41,12 @@ object SettingsSubHost {
                     mutableStateOf(!TextUtils.isEmpty(p))
                 }
                 var fpEnabled by remember { mutableStateOf(LockMethodFragment.isFingerprintEnabled(activity)) }
+                var relockOnReturn by remember {
+                    mutableStateOf(ml.puredark.hviewer.ui.PrivacyGuard.isRelockEnabled(activity))
+                }
+                var secureScreen by remember {
+                    mutableStateOf(ml.puredark.hviewer.ui.PrivacyGuard.isSecureScreenEnabled(activity))
+                }
 
                 fun refresh() {
                     hasPattern = PatternLockUtils.hasPattern(activity)
@@ -95,6 +101,21 @@ object SettingsSubHost {
                             SharedPreferencesUtil.deleteData(activity, LockMethodFragment.KEY_PREF_CURR_LOCK_METHOD)
                             refresh()
                             Toast.makeText(activity, "已清除所有解锁方式", Toast.LENGTH_SHORT).show()
+                        },
+                        relockOnReturn = relockOnReturn,
+                        onToggleRelockOnReturn = { enable ->
+                            SharedPreferencesUtil.saveData(
+                                activity, LockMethodFragment.KEY_PREF_RELOCK_ON_RETURN, enable,
+                            )
+                            relockOnReturn = enable
+                        },
+                        secureScreen = secureScreen,
+                        onToggleSecureScreen = { enable ->
+                            SharedPreferencesUtil.saveData(
+                                activity, LockMethodFragment.KEY_PREF_SECURE_SCREEN, enable,
+                            )
+                            secureScreen = enable
+                            ml.puredark.hviewer.ui.PrivacyGuard.applySecureFlag(activity)
                         },
                     )
                 }

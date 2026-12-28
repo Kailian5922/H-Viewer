@@ -35,6 +35,10 @@ fun LockMethodSettingsScreen(
     onSetPinClick: () -> Unit,
     onToggleFingerprint: (enable: Boolean, clearPasswords: Boolean) -> Boolean,
     onClearAllLocks: () -> Unit,
+    relockOnReturn: Boolean,
+    onToggleRelockOnReturn: (Boolean) -> Unit,
+    secureScreen: Boolean,
+    onToggleSecureScreen: (Boolean) -> Unit,
 ) {
     var showFpModeDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -66,20 +70,20 @@ fun LockMethodSettingsScreen(
             SettingsRow(
                 title = "图案解锁",
                 pillText = if (hasPattern) "已设置" else "未设置",
-                shape = segmentedCardShape(0, 4),
+                shape = segmentedCardShape(0, 3),
                 onClick = onSetPatternClick,
             )
             SettingsRow(
                 title = "数字密码",
                 pillText = if (hasPin) "已设置" else "未设置",
-                shape = segmentedCardShape(1, 4),
+                shape = segmentedCardShape(1, 3),
                 onClick = onSetPinClick,
             )
             SettingsSwitchRow(
                 title = "指纹解锁",
                 summary = fpSummary,
                 checked = fingerprintEnabled,
-                shape = segmentedCardShape(2, 4),
+                shape = segmentedCardShape(2, 3),
                 onCheckedChange = { enable ->
                     if (!enable) {
                         onToggleFingerprint(false, false)
@@ -90,11 +94,26 @@ fun LockMethodSettingsScreen(
                     }
                 },
             )
+            SectionLabel("隐私保护")
+            SettingsSwitchRow(
+                title = "回前台验证",
+                summary = "切到后台再回来时重新验证指纹或密码",
+                checked = relockOnReturn,
+                shape = segmentedCardShape(0, 2),
+                onCheckedChange = onToggleRelockOnReturn,
+            )
+            SettingsSwitchRow(
+                title = "后台卡片模糊",
+                summary = "最近任务卡片不显示内容，并禁止截图录屏",
+                checked = secureScreen,
+                shape = segmentedCardShape(1, 2),
+                onCheckedChange = onToggleSecureScreen,
+            )
             SettingsRow(
                 title = "清除所有解锁方式",
                 destructive = true,
                 showChevron = false,
-                shape = segmentedCardShape(3, 4),
+                shape = segmentedCardShape(0, 1),
                 onClick = { showClearDialog = true },
             )
         }

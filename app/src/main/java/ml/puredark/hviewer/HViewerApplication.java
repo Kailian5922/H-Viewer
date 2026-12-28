@@ -109,6 +109,7 @@ public class HViewerApplication extends SwipeBackApplication {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
 
         mContext = this;
+        ml.puredark.hviewer.ui.PrivacyGuard.install(this);
 
         Fresco.initialize(this, ImagePipelineConfigBuilder.getDefaultImagePipelineConfig(this));
         // Compose 图片（Coil）复用 Fresco 的代理/Cookie/缓存配置

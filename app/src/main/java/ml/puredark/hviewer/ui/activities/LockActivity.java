@@ -22,6 +22,10 @@ import ml.puredark.hviewer.utils.VibratorUtil;
 
 public class LockActivity extends AppCompatActivity {
 
+    /** Shown again after returning from background; success just finishes. */
+    public static final String EXTRA_RELOCK = "extra_relock";
+    private boolean relock = false;
+
     private String correctPin;
     private boolean success = false;
     private boolean isFingerprintOnly = false;
@@ -31,6 +35,7 @@ public class LockActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        relock = getIntent() != null && getIntent().getBooleanExtra(EXTRA_RELOCK, false);
 
         int lockMethod = LockMethodFragment.getCurrentLockMethod(this);
         boolean fpEnabled = LockMethodFragment.isFingerprintEnabled(this);
@@ -53,8 +58,10 @@ public class LockActivity extends AppCompatActivity {
             mode = LockMode.FINGERPRINT;
             initialMessage = "解锁即可继续使用 H-Viewer。";
         } else {
-            Intent intent = new Intent(LockActivity.this, MainActivity.class);
-            startActivity(intent);
+            if (!relock) {
+                Intent intent = new Intent(LockActivity.this, MainActivity.class);
+                startActivity(intent);
+            }
             finish();
             return;
         }
@@ -82,7 +89,7 @@ public class LockActivity extends AppCompatActivity {
                         ? getString(R.string.pattern_lock_message)
                         : getString(R.string.pl_draw_pattern)),
                 this::triggerFingerPrintAuth,
-                this::finish
+                this::onExitClicked
         );
 
         if (isFingerprintOnly || fpEnabled) {
@@ -193,10 +200,28 @@ public class LockActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
+    /** Exit must not reveal content in relock mode; send the task home. */
+    private void onExitClicked() {
+        if (relock) {
+            moveTaskToBack(true);
+        } else {
+            finish();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        onExitClicked();
+    }
+
     private void onSuccessUnlock() {
         cancelPendingBiometric();
         vibrate(20, true);
         success = true;
+        if (relock) {
+            finish();
+            return;
+        }
 
         Intent intent = getIntent();
         Class<?> activityClass;
