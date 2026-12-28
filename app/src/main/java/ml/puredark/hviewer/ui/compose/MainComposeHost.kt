@@ -2,6 +2,15 @@ package ml.puredark.hviewer.ui.compose
 
 import android.webkit.WebView
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,10 +62,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,7 +83,6 @@ import ml.puredark.hviewer.beans.Site
 import ml.puredark.hviewer.beans.SiteGroup
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
-import ml.puredark.hviewer.ui.compose.components.InputSheetDialog
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 /**
@@ -103,6 +113,7 @@ object MainComposeHost {
         val currentTitle = mutableStateOf("H-Viewer")
         val currentSiteId = mutableStateOf(-1)
         val isGrid = mutableStateOf(false)
+        val gridColumns = mutableStateOf(1)
         val loading = mutableStateOf(false)
         val hasCategories = mutableStateOf(false)
         val siteGroups = mutableStateListOf<Pair<SiteGroup, List<Site>>>()
@@ -146,7 +157,7 @@ private fun MainScreen(
     val scope = rememberCoroutineScope()
     var showCategorySheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var showSearchDialog by remember { mutableStateOf(false) }
+    val collapsedGroups = remember { mutableStateMapOf<Int, Boolean>() }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -177,21 +188,48 @@ private fun MainScreen(
                         controller.siteGroups.forEach { pair ->
                             val group = pair.first
                             val sites = pair.second ?: emptyList()
+                            val collapsed = collapsedGroups[group.gid] == true
                             item(key = "sg_${group.gid}") {
-                                Text(
-                                    text = group.title ?: "未分组",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                                val chevron by animateFloatAsState(
+                                    targetValue = if (collapsed) -90f else 0f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    label = "groupChevron",
                                 )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { collapsedGroups[group.gid] = !collapsed }
+                                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = group.title ?: "未分组",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "${sites.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = HViewerIcons.ExpandMore,
+                                        contentDescription = if (collapsed) "展开" else "收起",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp).rotate(chevron),
+                                    )
+                                }
                             }
-                            itemsIndexed(sites, key = { _, s -> "site_${s.sid}" }) { _, site ->
+                            if (!collapsed) itemsIndexed(sites, key = { _, s -> "site_${s.sid}" }) { _, site ->
                                 val selected = site.sid == controller.currentSiteId.value
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = if (selected) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
+                                        .animateItem()
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                         .clip(RoundedCornerShape(14.dp))
@@ -284,7 +322,7 @@ private fun MainScreen(
                                 onDismissRequest = { showOverflowMenu = false },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text(if (controller.isGrid.value) "切换列表视图" else "切换网格视图") },
+                                    text = { Text("布局：${controller.gridColumns.value} 列（点按切换）") },
                                     onClick = {
                                         showOverflowMenu = false
                                         callbacks.onToggleGrid()
@@ -346,13 +384,13 @@ private fun MainScreen(
             },
             floatingActionButton = {
                 FloatingActionButton(
-                    onClick = { showSearchDialog = true },
+                    onClick = { callbacks.onOpenMultiSearch() },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ) {
                     Icon(
                         imageVector = HViewerIcons.Search,
-                        contentDescription = "搜索",
+                        contentDescription = "聚合搜索",
                     )
                 }
             },
@@ -391,9 +429,9 @@ private fun MainScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         )
                     }
-                } else if (controller.isGrid.value) {
+                } else if (controller.gridColumns.value > 1) {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 148.dp),
+                        columns = GridCells.Fixed(controller.gridColumns.value),
                         contentPadding = PaddingValues(
                             start = 10.dp,
                             end = 10.dp,
@@ -410,10 +448,13 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
-                            GridCollectionCard(
-                                collection = item,
-                                onClick = { callbacks.onCollectionClick(item) },
-                            )
+                            EnterAnim(index = idx) {
+                                GridCollectionCard(
+                                    collection = item,
+                                    compact = controller.gridColumns.value >= 3,
+                                    onClick = { callbacks.onCollectionClick(item) },
+                                )
+                            }
                         }
                     }
                 } else {
@@ -433,10 +474,12 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
-                            ListCollectionCard(
-                                collection = item,
-                                onClick = { callbacks.onCollectionClick(item) },
-                            )
+                            EnterAnim(index = idx) {
+                                ListCollectionCard(
+                                    collection = item,
+                                    onClick = { callbacks.onCollectionClick(item) },
+                                )
+                            }
                         }
                     }
                 }
@@ -490,18 +533,25 @@ private fun MainScreen(
         }
     }
 
-    if (showSearchDialog) {
-        InputSheetDialog(
-            title = "搜索当前站点",
-            hint = "输入关键词",
-            initialText = "",
-            confirmText = "搜索",
-            onConfirm = { kw ->
-                if (kw.isNotBlank()) callbacks.onSearch(kw.trim())
-            },
-            onDismiss = { showSearchDialog = false },
-        )
-    }
+}
+
+
+@Composable
+private fun EnterAnim(index: Int, content: @Composable () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    AnimatedVisibility(
+        visible = shown,
+        enter = fadeIn(tween(280, delayMillis = (index % 12) * 24)) +
+            slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                initialOffsetY = { it / 5 },
+            ),
+        exit = fadeOut(tween(120)),
+    ) { content() }
 }
 
 @Composable
@@ -567,6 +617,7 @@ private fun ListCollectionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -638,6 +689,7 @@ private fun ListCollectionCard(
 @Composable
 private fun GridCollectionCard(
     collection: Collection,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -647,6 +699,7 @@ private fun GridCollectionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .clickable(onClick = onClick),
     ) {
         Column {
@@ -667,9 +720,9 @@ private fun GridCollectionCard(
                 text = collection.title ?: "未命名",
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                maxLines = if (compact) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 7.dp),
             )
         }
     }

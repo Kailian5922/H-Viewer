@@ -149,10 +149,13 @@ public class MainActivity extends BaseActivity {
 
             @Override
             public void onToggleGrid() {
-                boolean next = !composeController.isGrid().getValue();
-                composeController.isGrid().setValue(next);
+                int cur = composeController.getGridColumns().getValue();
+                int next = cur >= 3 ? 1 : cur + 1;
+                composeController.getGridColumns().setValue(next);
+                composeController.isGrid().setValue(next > 1);
+                SharedPreferencesUtil.saveData(MainActivity.this, "main_grid_columns", next);
                 if (currSite != null) {
-                    currSite.isGrid = next;
+                    currSite.isGrid = next > 1;
                     siteHolder.updateSite(currSite);
                 }
             }
@@ -285,6 +288,9 @@ public class MainActivity extends BaseActivity {
         composeController.getCurrentSiteId().setValue(site.sid);
         composeController.getCurrentTitle().setValue(site.title != null ? site.title : "H-Viewer");
         composeController.isGrid().setValue(site.isGrid);
+        Object cols = SharedPreferencesUtil.getData(this, "main_grid_columns", site.isGrid ? 2 : 1);
+        int c = cols instanceof Integer ? (Integer) cols : (site.isGrid ? 2 : 1);
+        composeController.getGridColumns().setValue(Math.max(1, Math.min(3, c)));
         composeController.setCategories(site.categories);
 
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
