@@ -306,12 +306,24 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Earliest reliable signal that the window is leaving the
+        // foreground (recents gesture, shade, external activity):
+        // cover with the frosted blur now, while frames are still
+        // being composited, so the recents card captures the blur.
+        // Regaining focus (shade closed, dialog dismissed) uncovers.
+        if (hasFocus) {
+            PrivacyGuard.uncover(this);
+        } else {
+            PrivacyGuard.coverForBackground(this);
+        }
+    }
+
+    @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // Home/recents press: cover with the frosted blur before onPause
-        // so the leaving transition does not show the page. (The recents
-        // card itself is covered by PrivacyGuard disabling the system
-        // snapshot, which is captured before either callback.)
+        // Home/recents press: backstop cover before onPause.
         PrivacyGuard.coverForBackground(this);
     }
 

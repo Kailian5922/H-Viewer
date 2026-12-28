@@ -28,16 +28,15 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil;
  * Privacy switches (both default on, toggled in 应用解锁 settings):
  * - 回前台验证: when the whole app went to background and comes back,
  *   LockActivity is shown again on top of the current page.
- * - 后台卡片模糊: the system captures the recents snapshot before
- *   onPause on gesture-nav OEMs (verified on Honor: a blur overlay added
- *   in onPause never reaches the card, content stayed fully readable),
- *   and Android has no API to hand the system a replacement thumbnail.
- *   So the reliable cover is setRecentsScreenshotEnabled(false): the
- *   card becomes the solid theme surface from the TaskDescription
- *   (dark in dark mode) with the app name, while foreground screenshots
- *   stay allowed (unlike FLAG_SECURE). A frosted blur overlay is still
- *   laid over the window from onUserLeaveHint/onPause so the leaving
- *   transition and the return frame show blur instead of content.
+ * - 后台卡片模糊: a frosted blur overlay (downscaled snapshot of the
+ *   page, stack-blurred, light theme tint) is laid over the window as
+ *   early as possible -- on window-focus loss (recents gesture / shade /
+ *   external activity, well before onPause), onUserLeaveHint and
+ *   onPause as backstops -- and removed on focus regain / resume. The
+ *   recents screenshot stays ENABLED so the card captures that blurred
+ *   frame: disabling it (setRecentsScreenshotEnabled(false)) only
+ *   yields a solid-color card, which is not the wanted effect.
+ *   Foreground screenshots stay allowed (no FLAG_SECURE).
  */
 public final class PrivacyGuard {
 
@@ -72,14 +71,13 @@ public final class PrivacyGuard {
         if (activity == null || activity.getWindow() == null) return;
         // Never FLAG_SECURE: it also blocks foreground screenshots.
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        // The recents snapshot is captured before onPause (Honor gesture
-        // recents), so no overlay we add can reliably get into the card.
-        // Disabling the recents screenshot is the only cover the system
-        // honours at capture time: the card falls back to the solid
-        // TaskDescription color below (theme surface, dark in dark
-        // mode). Foreground screenshots/recording are unaffected.
+        // Keep the recents screenshot ENABLED: the card must capture the
+        // frosted blur overlay (see coverForBackground), not fall back
+        // to a solid-color card. Explicitly re-enable in case an older
+        // build disabled it in this process. Foreground
+        // screenshots/recording are unaffected either way.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.setRecentsScreenshotEnabled(!isSecureScreenEnabled(activity));
+            activity.setRecentsScreenshotEnabled(true);
         }
         // Recents card: without an explicit task description some OEM
         // recents (Honor) fall back to the package name for the title and
@@ -151,11 +149,12 @@ public final class PrivacyGuard {
 
     /**
      * Cover the window with the frosted blur as early as possible.
-     * Called from BaseActivity.onUserLeaveHint (home/recents press,
-     * before onPause) and from onActivityPaused as a backstop, so the
-     * leaving transition itself shows blur. The recents card proper is
-     * covered by setRecentsScreenshotEnabled(false) in applySecureFlag,
-     * because the system snapshot predates both callbacks on Honor.
+     * Called from BaseActivity.onWindowFocusChanged(false) (recents
+     * gesture / notification shade / external activity -- this fires
+     * while the window is still being composited, giving the overlay
+     * real frames before the system snapshot), onUserLeaveHint and
+     * onActivityPaused as backstops. The recents screenshot is left
+     * enabled so the card shows this blur.
      */
     public static void coverForBackground(Activity activity) {
         if (activity == null) return;
@@ -168,6 +167,11 @@ public final class PrivacyGuard {
         if (isSecureScreenEnabled(activity)) {
             showBlurOverlay(activity);
         }
+    }
+
+    /** Remove the blur cover (window focus regained / resumed). */
+    public static void uncover(Activity activity) {
+        if (activity != null) hideBlurOverlay(activity);
     }
 
     /**
@@ -198,8 +202,8 @@ public final class PrivacyGuard {
 
             Bitmap blurred = null;
             try {
-                int smallW = Math.max(1, width / 8);
-                int smallH = Math.max(1, height / 8);
+                int smallW = Math.max(1, width / 10);
+                int smallH = Math.max(1, height / 10);
                 Bitmap snapshot = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888);
                 Canvas canvas = new Canvas(snapshot);
                 canvas.scale((float) smallW / width, (float) smallH / height);
@@ -217,7 +221,7 @@ public final class PrivacyGuard {
                         ViewGroup.LayoutParams.MATCH_PARENT));
                 // Frosted tint over the blur, following the theme surface.
                 View tint = new View(activity);
-                tint.setBackgroundColor(Color.argb(140,
+                tint.setBackgroundColor(Color.argb(72,
                         Color.red(surface), Color.green(surface), Color.blue(surface)));
                 overlay.addView(tint, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -236,7 +240,13 @@ public final class PrivacyGuard {
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
             overlay.layout(0, 0, width, height);
+            // Force a traversal + frame commit ASAP so the blurred
+            // cover is in the composited surface before the system
+            // takes the recents snapshot.
+            decor.requestLayout();
             decor.invalidate();
+            overlay.invalidate();
+            decor.postInvalidateOnAnimation();
         } catch (Throwable ignored) {
             // Never let the privacy cover crash the app.
         }
