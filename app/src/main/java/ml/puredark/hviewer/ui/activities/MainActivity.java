@@ -472,6 +472,8 @@ public class MainActivity extends BaseActivity {
                     HViewerApplication.temp = null;
                     selectSite(s);
                 }
+            } else if (requestCode == RESULT_SETTING) {
+                loadSitesAndSelectInitial();
             } else if (requestCode == RESULT_LOGIN) {
                 if (HViewerApplication.temp instanceof Site) {
                     Site updated = (Site) HViewerApplication.temp;

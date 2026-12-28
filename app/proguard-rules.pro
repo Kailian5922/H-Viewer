@@ -60,7 +60,7 @@
 #-keep interface android.support.v4.** { *; }
 #-keep class android.support.v4.** { *; }
 #-dontwarn android.app.Notification
--keepclassmembernames class androidx.core.util.Pair { *; }
+-keep class androidx.core.util.Pair { *; }
 
 -dontwarn okhttp3.**
 

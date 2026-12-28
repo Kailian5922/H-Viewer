@@ -1378,7 +1378,7 @@ public class SettingFragment extends PreferenceFragment
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (resultCode == RESULT_OK) {
+        if (resultCode == RESULT_OK && data != null && data.getData() != null) {
             if (requestCode == RESULT_CHOOSE_DIRECTORY) {
                 Uri uriTree = data.getData();
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
@@ -1390,9 +1390,11 @@ public class SettingFragment extends PreferenceFragment
                     }
                 }
                 String path = uriTree.toString();
-                String displayPath = Uri.decode(path);
                 SharedPreferencesUtil.saveData(getActivity(), KEY_PREF_DOWNLOAD_PATH, path);
-                getPreferenceManager().findPreference(KEY_PREF_DOWNLOAD_PATH).setSummary(displayPath);
+                if (composeController != null) {
+                    composeController.refresh();
+                }
+                Toast.makeText(getActivity(), "下载目录已更新", Toast.LENGTH_SHORT).show();
             }
         }
     }
