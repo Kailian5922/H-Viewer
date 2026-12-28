@@ -97,7 +97,7 @@ public class DownloadService extends Service {
 
     public boolean downloadHighRes() {
         return (boolean) SharedPreferencesUtil.getData(mContext,
-                SettingFragment.KEY_PREF_DOWNLOAD_HIGH_RES, false);
+                SettingFragment.KEY_PREF_DOWNLOAD_HIGH_RES, true);
     }
 
     // embedVideo 站点的视频是 cossora embed 页，真下载走 EmbedVideoDownloader（解密 m3u8 拼分片）

@@ -53,8 +53,8 @@ android {
         resValue "string", "app_name", "H-Viewer Embed"
         minSdk 24
         targetSdk 36
-        versionCode 93
-        versionName "0.12.5"
+        versionCode 94
+        versionName "0.12.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         multiDexEnabled true
