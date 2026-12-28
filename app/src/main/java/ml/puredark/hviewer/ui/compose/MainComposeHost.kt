@@ -241,7 +241,6 @@ private fun MainScreen(
                                 )
                                 Row(
                                     modifier = Modifier
-                                        .staggerEnter(groupIdx, replayKey = drawerState.targetValue, active = drawerState.targetValue == DrawerValue.Open)
                                         .fillMaxWidth()
                                         .clickable { collapsedGroups[group.gid] = !collapsed }
                                         .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -275,7 +274,6 @@ private fun MainScreen(
                                     else MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
                                         .animateItem()
-                                        .staggerEnter(groupIdx + siteIdx + 1, replayKey = drawerState.targetValue, active = drawerState.targetValue == DrawerValue.Open)
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                         .clip(RoundedCornerShape(14.dp))
@@ -361,11 +359,6 @@ private fun MainScreen(
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
                                         .animateItem()
-                                        .staggerEnter(
-                                            catIdx,
-                                            replayKey = categoryDrawerState.targetValue,
-                                            active = categoryDrawerState.targetValue == DrawerValue.Open,
-                                        )
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
