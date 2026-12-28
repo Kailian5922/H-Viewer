@@ -81,8 +81,10 @@ object SettingsMainHost {
             val playerVal = prefs.getString(SettingFragment.KEY_PREF_VIEW_VIDEO_PLAYER, playerValues.firstOrNull() ?: "0")
             val playerIdx = playerValues.indexOf(playerVal).coerceAtLeast(0)
 
+            // Fresco returns -1 when cache size is not yet known; clamp so
+            // the label never shows "-0.00 MB".
             val cacheBytes = try {
-                Fresco.getImagePipelineFactory().mainFileCache.size
+                Fresco.getImagePipelineFactory().mainFileCache.size.coerceAtLeast(0L)
             } catch (_: Throwable) { 0L }
             val cacheUsed = String.format("%.2f MB", cacheBytes.toFloat() / ByteConstants.MB)
 

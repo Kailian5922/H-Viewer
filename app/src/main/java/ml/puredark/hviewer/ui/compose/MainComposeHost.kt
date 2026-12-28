@@ -5,6 +5,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -21,6 +22,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,6 +73,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.alpha
@@ -83,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.util.Pair
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Category
 import ml.puredark.hviewer.beans.Collection
@@ -169,6 +179,27 @@ private fun MainScreen(
     // Cards animate only the first time they load for this site; scrolling
     // back to already-loaded cards must not replay the entrance.
     val seenCardKeys = remember(controller.currentSiteId.value) { mutableSetOf<String>() }
+    // Shared-element style expand: remember each card's window bounds so a
+    // tap can grow its cover from that exact spot to full screen.
+    val cardBounds = remember { mutableMapOf<String, Rect>() }
+    var expandingItem by remember { mutableStateOf<Collection?>(null) }
+    var expandingRect by remember { mutableStateOf<Rect?>(null) }
+    val openCollection: (Collection, String) -> Unit = { item, key ->
+        val rect = cardBounds[key]
+        if (rect == null || item.cover.isNullOrEmpty() || expandingItem != null) {
+            if (expandingItem == null) callbacks.onCollectionClick(item)
+        } else {
+            expandingItem = item
+            expandingRect = rect
+            scope.launch {
+                delay(380)
+                callbacks.onCollectionClick(item)
+                delay(600)
+                expandingItem = null
+                expandingRect = null
+            }
+        }
+    }
     var showOverflowMenu by remember { mutableStateOf(false) }
     val collapsedGroups = remember { mutableStateMapOf<Int, Boolean>() }
 
@@ -541,11 +572,17 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
-                            EnterAnim(index = idx, replayKey = "${idx}_${item.idCode}_${item.title}", seenKeys = seenCardKeys) {
+                            val cardKey = "${idx}_${item.idCode}_${item.title}"
+                            EnterAnim(
+                                index = idx,
+                                replayKey = cardKey,
+                                seenKeys = seenCardKeys,
+                                onBounds = { cardBounds[cardKey] = it },
+                            ) {
                                 GridCollectionCard(
                                     collection = item,
                                     compact = controller.gridColumns.value >= 3,
-                                    onClick = { callbacks.onCollectionClick(item) },
+                                    onClick = { openCollection(item, cardKey) },
                                 )
                             }
                         }
@@ -569,10 +606,16 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
-                            EnterAnim(index = idx, replayKey = "${idx}_${item.idCode}_${item.title}", seenKeys = seenCardKeys) {
+                            val cardKey = "${idx}_${item.idCode}_${item.title}"
+                            EnterAnim(
+                                index = idx,
+                                replayKey = cardKey,
+                                seenKeys = seenCardKeys,
+                                onBounds = { cardBounds[cardKey] = it },
+                            ) {
                                 ListCollectionCard(
                                     collection = item,
-                                    onClick = { callbacks.onCollectionClick(item) },
+                                    onClick = { openCollection(item, cardKey) },
                                 )
                             }
                         }
@@ -582,7 +625,9 @@ private fun MainScreen(
             }
         }
     }
-
+        expandingItem?.let { item ->
+            expandingRect?.let { rect -> ExpandingCoverOverlay(item, rect) }
+        }
         }
         }
         }
@@ -590,18 +635,63 @@ private fun MainScreen(
 }
 
 
+/**
+ * Open-UI style shared-element transition: the tapped card's cover grows
+ * from its exact window bounds to full screen (corner radius melting to 0,
+ * backdrop fading in) before the detail activity opens.
+ */
+@Composable
+private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
+    val progress = remember(item) { Animatable(0f) }
+    LaunchedEffect(item) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 240f),
+        )
+    }
+    val p = progress.value.coerceIn(0f, 1f)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val fullW = with(density) { maxWidth.toPx() }
+        val fullH = with(density) { maxHeight.toPx() }
+        fun lerp(a: Float, b: Float) = a + (b - a) * p
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f * p)),
+        )
+        AsyncImage(
+            model = item.cover,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .offset { IntOffset(lerp(startRect.left, 0f).toInt(), lerp(startRect.top, 0f).toInt()) }
+                .size(
+                    width = with(density) { lerp(startRect.width, fullW).toDp() },
+                    height = with(density) { lerp(startRect.height, fullH).toDp() },
+                )
+                .clip(RoundedCornerShape((16f * (1f - p)).dp)),
+        )
+    }
+}
+
 @Composable
 private fun EnterAnim(
     index: Int,
     replayKey: Any = Unit,
     seenKeys: MutableSet<String>,
+    onBounds: (Rect) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     // remember{} keeps the first-composition verdict stable while this item
     // stays composed; after lazy disposal + scroll-back, seenKeys already
     // contains the key, so the entrance does not replay.
     val shouldAnimate = remember(replayKey) { seenKeys.add(replayKey.toString()) }
-    Box(modifier = Modifier.staggerEnter(index, replayKey = replayKey, animate = shouldAnimate)) { content() }
+    Box(
+        modifier = Modifier
+            .onGloballyPositioned { onBounds(it.boundsInWindow()) }
+            .staggerEnter(index, replayKey = replayKey, animate = shouldAnimate),
+    ) { content() }
 }
 
 @Composable
