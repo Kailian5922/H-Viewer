@@ -232,6 +232,7 @@ public class CollectionActivity extends BaseActivity {
         HViewerApplication.temp = videoList.get(videoIndex);
         Intent intent = new Intent(this, VideoViewerActivity.class);
         intent.putExtra("embedVideo", isEmbedVideoSite());
+        intent.putExtra("siteFlags", site != null && site.flag != null ? site.flag : "");
         if (site != null && collection != null) {
             try {
                 intent.putExtra("embedReferer", site.getGalleryUrl(collection.idCode, startPage, null));

@@ -24,6 +24,7 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
     public final static String FLAG_SINGLE_PAGE_BIG_PICTURE = "singlePageBigPicture";
     public final static String FLAG_PRELOAD_GALLERY = "preloadGallery";
     public final static String FLAG_ONE_PIC_GALLERY = "onePicGallery";
+    public final static String FLAG_SHUFFLE_INDEX = "shuffleIndex";
     public final static String FLAG_EXTRA_INDEX_INFO = "extraIndexInfo";
     public final static String FLAG_JS_NEEDED_ALL = "jsNeededAll";
     public final static String FLAG_JS_NEEDED_INDEX = "jsNeededIndex";
@@ -102,6 +103,8 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
 
 
     public List<Pair<String, String>> getHeaders() {
+        // Refresh the rule-driven image-host header policy (imageHost:* flags).
+        ml.puredark.hviewer.http.ImageHeaderRegistry.register(this);
         List<Pair<String, String>> headers = new ArrayList<>();
         if (!TextUtils.isEmpty(cookie))
             headers.add(new Pair<>("cookie", cookie));
@@ -122,13 +125,27 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
             return this.flag.contains(flag);
     }
 
+    /** Values of `prefix:value` tokens in the `|` separated flag string. */
+    public List<String> getFlagValues(String prefix) {
+        List<String> values = new ArrayList<>();
+        if (this.flag == null || prefix == null) return values;
+        for (String token : this.flag.split("\\|")) {
+            String t = token.trim();
+            if (t.startsWith(prefix)) {
+                String v = t.substring(prefix.length()).trim();
+                if (!v.isEmpty()) values.add(v);
+            }
+        }
+        return values;
+    }
+
     public String getListUrl(String url, int page, String keyword, List<Collection> collections) {
         Object[] array = (collections != null) ? collections.toArray() : null;
         String result = RuleParser.parseUrl(url, page, "", keyword, array);
         // Random-order pages are often full-page cached server-side keyed by URL,
         // so the same URL returns the identical "random" order every refresh.
         // Append a timestamp cache-buster to force a real reshuffle.
-        if (result != null && result.contains("orderby=rand")) {
+        if (result != null && hasFlag(FLAG_SHUFFLE_INDEX)) {
             result += (result.contains("?") ? "&" : "?") + "_r=" + System.currentTimeMillis();
         }
         return result;

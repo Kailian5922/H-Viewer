@@ -44,6 +44,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
@@ -73,6 +74,7 @@ public class VideoViewerActivity extends BaseActivity {
     // embedVideo 模式：embed 页 URL + 详情页 Referer（cossora 校验 Referer，无则 404 Unknown Error）
     private boolean embedVideo = false;
     private String embedReferer = null;
+    private final List<String> embedAllowedHosts = new ArrayList<>();
     // 已下载到本地的 embed 视频文件（file://），ijk 本地播放
     private String localVideo = null;
 
@@ -109,6 +111,16 @@ public class VideoViewerActivity extends BaseActivity {
             shouldInterceptVideo = false;
             embedVideo = true;
             embedReferer = getIntent().getStringExtra("embedReferer");
+            String siteFlags = getIntent().getStringExtra("siteFlags");
+            if (siteFlags != null) {
+                for (String token : siteFlags.split("\\|")) {
+                    token = token.trim();
+                    if (token.startsWith("embedHost:")) {
+                        String h = token.substring("embedHost:".length()).trim().toLowerCase();
+                        if (!h.isEmpty()) embedAllowedHosts.add(h);
+                    }
+                }
+            }
         }
 
         videoPlayerType = (String) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_VIDEO_PLAYER, VIDEO_IJKPLAYER);
@@ -147,7 +159,7 @@ public class VideoViewerActivity extends BaseActivity {
             // 无 Referer 返回 404 {"error":true,"message":"Unknown Error xD"}。
             // 用详情页 URL 作 base 加载 iframe 壳，浏览器自动带正确 Referer，
             // 且与原站 iframe 上下文一致（window.top!==window.self）。
-            String base = !TextUtils.isEmpty(embedReferer) ? embedReferer : "https://cosplaytele.com/";
+            String base = !TextUtils.isEmpty(embedReferer) ? embedReferer : video.content;
             String src = video.content.replace("&", "&amp;").replace("\"", "&quot;");
             // 全屏 iframe 黑底（播放比例原本正常，不改容器比例）；
             // 初始大按钮界面由注入 embed 文档的 CSS 隐藏 + JS 自动播放跳过。
@@ -430,7 +442,7 @@ public class VideoViewerActivity extends BaseActivity {
             Uri uri = Uri.parse(url);
             String host = uri.getHost();
             String path = uri.getPath();
-            return host != null && (host.equals("cossora.stream") || host.endsWith(".cossora.stream"))
+            return host != null && isAllowedEmbedHostHost(host.toLowerCase())
                     && path != null && path.contains("/embed/");
         } catch (Exception e) {
             return false;
@@ -448,8 +460,8 @@ public class VideoViewerActivity extends BaseActivity {
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
-            conn.setRequestProperty("Referer",
-                    !TextUtils.isEmpty(embedReferer) ? embedReferer : "https://cosplaytele.com/");
+            if (!TextUtils.isEmpty(embedReferer))
+                conn.setRequestProperty("Referer", embedReferer);
             conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             String cookie = CookieManager.getInstance().getCookie(url);
             if (!TextUtils.isEmpty(cookie))
@@ -531,18 +543,30 @@ public class VideoViewerActivity extends BaseActivity {
         try {
             String host = Uri.parse(url).getHost();
             if (host == null) return false;
-            host = host.toLowerCase();
-            return host.equals("cossora.stream") || host.endsWith(".cossora.stream")
-                    || host.equals("cosplaytele.com") || host.endsWith(".cosplaytele.com");
+            return isAllowedEmbedHostHost(host.toLowerCase());
         } catch (Exception e) {
             return false;
         }
     }
 
+    private boolean isAllowedEmbedHostHost(String host) {
+        for (String suffix : embedAllowedHosts) {
+            if (host.equals(suffix) || host.endsWith("." + suffix)) return true;
+        }
+        return false;
+    }
+
     private boolean isVideoUrl(String url) {
-        boolean is = (url.matches("^(?!.*?googleapis.*?embed).*?\\.(?:mp4|webm|m3u8|sdp)(?!\\.).*?"));
-        is |= (url.matches(".*?video/(?:mp4|webm|m3u8|sdp).*?"));
-        return is;
+        try {
+            Uri uri = Uri.parse(url);
+            String path = uri.getPath();
+            if (path == null) return false;
+            String p = path.toLowerCase();
+            return p.matches(".*\\.(?:mp4|webm|m3u8|sdp)$")
+                    || p.matches(".*/video/(?:mp4|webm|m3u8|sdp)(?:/.*)?$");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override

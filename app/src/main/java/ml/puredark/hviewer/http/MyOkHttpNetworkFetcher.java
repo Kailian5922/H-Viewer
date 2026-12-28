@@ -78,11 +78,13 @@ public class MyOkHttpNetworkFetcher extends
             }
         } catch (Exception e) {
         }
-        // Anti-hotlink fallback when caller registered no Referer (pximg 403s without).
+        // Rule-driven anti-hotlink headers for image hosts (flags like
+        // imageHost:cdn.example.com on the site rule).
         String host = uri.getHost();
-        if (host != null && (host.equals("pximg.net") || host.endsWith(".pximg.net"))
-                && (headerStr == null || !headerStr.contains("pixiv.net"))) {
-            builder.addHeader("Referer", "https://www.pixiv.net/");
+        for (Map.Entry<String, String> entry : ImageHeaderRegistry.headersFor(host).entrySet()) {
+            if (headerStr == null || !headerStr.contains(entry.getKey())) {
+                builder.header(entry.getKey(), entry.getValue());
+            }
         }
         final Request request = builder
                 .cacheControl(new CacheControl.Builder().noStore().build())

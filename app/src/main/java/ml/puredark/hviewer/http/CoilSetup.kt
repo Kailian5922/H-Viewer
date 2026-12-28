@@ -102,16 +102,12 @@ object CoilSetup {
         } catch (e: Exception) {
             // 头解析失败不影响加载
         }
-        // Compose AsyncImage never registers per-image headers, so anti-hotlink
-        // CDNs get no Referer and 403 (i.pximg.net is the classic case: Pixiv
-        // covers/gallery all blank). Fill in the site referer by image host.
+        // Rule-driven anti-hotlink headers: a site rule can mark image hosts
+        // with an `imageHost:<suffix>` flag, and its header/cookie fields are
+        // then replayed for those hosts (no per-site code in the app).
         val host = request.url.host
-        if (!hasReferer) {
-            val referer = when {
-                host == "pximg.net" || host.endsWith(".pximg.net") -> "https://www.pixiv.net/"
-                else -> null
-            }
-            if (referer != null) builder.header("Referer", referer)
+        for ((name, value) in ImageHeaderRegistry.headersFor(host)) {
+            if (request.header(name) == null) builder.header(name, value)
         }
         // WebView holds the freshest login session; merge it over any
         // registered (possibly pre-login anonymous) cookie, per name.

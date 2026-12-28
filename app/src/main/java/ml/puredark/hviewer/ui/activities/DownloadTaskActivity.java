@@ -246,6 +246,8 @@ public class DownloadTaskActivity extends BaseActivity {
         HViewerApplication.temp = video;
         Intent intent = new Intent(this, VideoViewerActivity.class);
         intent.putExtra("embedVideo", isEmbedVideoSite());
+        intent.putExtra("siteFlags", task.collection.site != null && task.collection.site.flag != null
+                ? task.collection.site.flag : "");
         if (video != null && !TextUtils.isEmpty(video.vlink) && video.vlink.startsWith("file:")) {
             intent.putExtra("localVideo", video.vlink);
         }

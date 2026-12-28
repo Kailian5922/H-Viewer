@@ -129,6 +129,7 @@ public class SiteHolder {
                         String json = cursor.getString(j);
                         Site site = new Gson().fromJson(json, Site.class);
                         site.sid = id;
+                        ml.puredark.hviewer.http.ImageHeaderRegistry.register(site);
                         sites.add(site);
                     }
                 }
