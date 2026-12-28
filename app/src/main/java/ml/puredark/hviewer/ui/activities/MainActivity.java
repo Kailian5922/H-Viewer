@@ -96,6 +96,10 @@ public class MainActivity extends BaseActivity {
             @Override
             public void onSelectCategory(Category category) {
                 currCategory = category;
+                if (currSite != null && category.title != null) {
+                    SharedPreferencesUtil.saveData(MainActivity.this,
+                            "site_last_category_" + currSite.sid, category.title);
+                }
                 isSearchMode = false;
                 currKeyword = null;
                 currUrl = category.url;
@@ -283,10 +287,23 @@ public class MainActivity extends BaseActivity {
         currKeyword = null;
         isSearchMode = false;
         currUrl = site.indexUrl;
+        // Restore the category last chosen on this site, if it still exists.
+        Object savedCat = SharedPreferencesUtil.getData(this, "site_last_category_" + site.sid, "");
+        if (savedCat instanceof String && !((String) savedCat).isEmpty() && site.categories != null) {
+            for (Category cat : site.categories) {
+                if (savedCat.equals(cat.title) && !TextUtils.isEmpty(cat.url)) {
+                    currCategory = cat;
+                    currUrl = cat.url;
+                    break;
+                }
+            }
+        }
 
         SharedPreferencesUtil.saveData(this, SettingFragment.KEY_LAST_SITE_ID, site.sid);
         composeController.getCurrentSiteId().setValue(site.sid);
-        composeController.getCurrentTitle().setValue(site.title != null ? site.title : "H-Viewer");
+        composeController.getCurrentTitle().setValue(
+                (site.title != null ? site.title : "H-Viewer")
+                        + (currCategory != null ? " · " + currCategory.title : ""));
         composeController.isGrid().setValue(site.isGrid);
         Object cols = SharedPreferencesUtil.getData(this, "main_grid_columns", site.isGrid ? 2 : 1);
         int c = cols instanceof Integer ? (Integer) cols : (site.isGrid ? 2 : 1);
