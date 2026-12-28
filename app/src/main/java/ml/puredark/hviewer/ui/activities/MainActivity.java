@@ -25,6 +25,7 @@ import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Category;
 import ml.puredark.hviewer.beans.Collection;
+import ml.puredark.hviewer.beans.Picture;
 import ml.puredark.hviewer.beans.Rule;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.SiteGroup;
@@ -67,6 +68,7 @@ public class MainActivity extends BaseActivity {
     private boolean isSearchMode = false;
 
     private final List<Collection> collectionList = new ArrayList<>();
+    private final java.util.Set<String> coverRequests = new java.util.HashSet<>();
     private WebView mWebView;
 
     // Back stack of list pages (site / category / tag / search), so the
@@ -110,6 +112,7 @@ public class MainActivity extends BaseActivity {
         NavState st = navStack.poll();
         if (st == null || st.site == null) return false;
         fetchGeneration++; // drop in-flight results for the page we leave
+        coverRequests.clear();
         currSite = st.site;
         currCategory = st.category;
         currUrl = st.url;
@@ -231,6 +234,11 @@ public class MainActivity extends BaseActivity {
                 HViewerApplication.temp = currSite;
                 HViewerApplication.temp2 = collection;
                 startActivity(new Intent(MainActivity.this, CollectionActivity.class));
+            }
+
+            @Override
+            public void onRequestCover(Collection collection) {
+                requestCover(collection);
             }
 
             @Override
@@ -486,11 +494,68 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    /**
+     * Compose list cards only know collection.cover.  Sites such as yande.re
+     * pools have no cover in their index HTML, but do implement the existing
+     * preloadGallery flag: lazily parse the visible item's gallery once and
+     * use its first picture thumbnail as the cover.
+     */
+    private void requestCover(final Collection collection) {
+        if (currSite == null || collection == null || TextUtils.isEmpty(collection.idCode)) return;
+        if (!TextUtils.isEmpty(collection.cover)) return;
+        final Site site = currSite;
+        if (!site.hasFlag(Site.FLAG_PRELOAD_GALLERY) || site.galleryRule == null) return;
+        final String key = site.sid + ":" + collection.idCode;
+        if (!coverRequests.add(key)) return;
+        final int generation = fetchGeneration;
+        final String url = site.getGalleryUrl(collection.idCode, 0, collection.pictures);
+        final boolean post = site.hasFlag(Site.FLAG_POST_GALLERY) || site.hasFlag(Site.FLAG_POST_ALL);
+        HViewerHttpClient.get(url, site.getHeaders(), post, new HViewerHttpClient.OnResponseListener() {
+            @Override
+            public void onSuccess(String contentType, Object result) {
+                if (!(result instanceof String)) {
+                    runOnUiThread(() -> coverRequests.remove(key));
+                    return;
+                }
+                final String html = (String) result;
+                new Thread(() -> {
+                    final Collection parsed = new Collection(0);
+                    try {
+                        RuleParser.getCollectionDetail(parsed, html, site.galleryRule, url);
+                    } catch (Exception e) {
+                        Logger.d("MainActivity", "cover preload failed: " + e);
+                    }
+                    final String loadedCover = parsed.cover;
+                    final List<Picture> loadedPictures = parsed.pictures;
+                    final List<Tag> loadedTags = parsed.tags;
+                    runOnUiThread(() -> {
+                        if (generation != fetchGeneration || currSite == null || currSite.sid != site.sid) return;
+                        coverRequests.remove(key);
+                        if (TextUtils.isEmpty(loadedCover) || !collectionList.contains(collection)) return;
+                        if (TextUtils.isEmpty(collection.cover)) collection.cover = loadedCover;
+                        if ((collection.pictures == null || collection.pictures.isEmpty()) && loadedPictures != null)
+                            collection.pictures = loadedPictures;
+                        if ((collection.tags == null || collection.tags.isEmpty()) && loadedTags != null)
+                            collection.tags = loadedTags;
+                        collection.preloaded = true;
+                        composeController.setCollections(collectionList);
+                    });
+                }).start();
+            }
+
+            @Override
+            public void onFailure(HViewerHttpClient.HttpError error) {
+                runOnUiThread(() -> coverRequests.remove(key));
+            }
+        });
+    }
+
     private void resetAndFetch() {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
         fetchGeneration++;
         isEndReached = false;
         isLoadingMore = false;
+        coverRequests.clear();
         collectionList.clear();
         composeController.setCollections(collectionList);
         parseUrl(currUrl);

@@ -127,6 +127,7 @@ object MainComposeHost {
         fun onSiteGroupDelete(group: SiteGroup)
         fun onSelectCategory(category: Category)
         fun onCollectionClick(collection: Collection)
+        fun onRequestCover(collection: Collection)
         fun onRefresh()
         fun onLoadMore()
         fun onSearch(keyword: String)
@@ -686,6 +687,11 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
+                            if (item.cover.isNullOrEmpty()) {
+                                LaunchedEffect(item.idCode, item.cover) {
+                                    callbacks.onRequestCover(item)
+                                }
+                            }
                             val cardKey = "${idx}_${item.idCode}_${item.title}"
                             EnterAnim(
                                 index = idx,
@@ -718,6 +724,11 @@ private fun MainScreen(
                             if (idx >= controller.collections.lastIndex - 3) {
                                 LaunchedEffect(controller.collections.size) {
                                     callbacks.onLoadMore()
+                                }
+                            }
+                            if (item.cover.isNullOrEmpty()) {
+                                LaunchedEffect(item.idCode, item.cover) {
+                                    callbacks.onRequestCover(item)
                                 }
                             }
                             val cardKey = "${idx}_${item.idCode}_${item.title}"

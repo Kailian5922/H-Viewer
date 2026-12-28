@@ -515,6 +515,14 @@ public class RuleParser {
             }
         }
 
+        // Sites whose index page has no cover selector (e.g. yande.re pools)
+        // can still show a cover once the gallery is parsed: use the first
+        // picture's thumbnail, falling back to its full URL.
+        if (TextUtils.isEmpty(cover) && pictures != null && !pictures.isEmpty()) {
+            Picture first = pictures.get(0);
+            cover = !TextUtils.isEmpty(first.thumbnail) ? first.thumbnail : first.url;
+        }
+
         if (!TextUtils.isEmpty(idCode))
             collection.idCode = idCode;
         if (!TextUtils.isEmpty(title))
