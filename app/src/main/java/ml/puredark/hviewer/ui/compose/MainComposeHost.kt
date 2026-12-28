@@ -81,6 +81,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -108,6 +109,7 @@ import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.components.pressScale
 import ml.puredark.hviewer.ui.compose.components.staggerEnter
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+import ml.puredark.hviewer.utils.SharedPreferencesUtil
 
 /**
  * Pure native Jetpack Compose shell + feed + drawer + category sheet for MainActivity.
@@ -174,6 +176,8 @@ object MainComposeHost {
     }
 }
 
+private const val KEY_DRAWER_COLLAPSED_GROUPS = "drawer_collapsed_groups"
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MainScreen(
@@ -208,7 +212,28 @@ private fun MainScreen(
         }
     }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    val collapsedGroups = remember { mutableStateMapOf<Int, Boolean>() }
+    // Drawer group expand/collapse persists across exits: restore the
+    // collapsed gids saved last time instead of starting fully expanded.
+    val context = LocalContext.current
+    val collapsedGroups = remember {
+        val saved = SharedPreferencesUtil.getData(
+            context, KEY_DRAWER_COLLAPSED_GROUPS, "",
+        ) as String
+        mutableStateMapOf<Int, Boolean>().apply {
+            saved.split(",").forEach { part ->
+                part.trim().toIntOrNull()?.let { put(it, true) }
+            }
+        }
+    }
+    val toggleGroupCollapsed: (Int) -> Unit = { gid ->
+        if (collapsedGroups[gid] == true) collapsedGroups.remove(gid)
+        else collapsedGroups[gid] = true
+        SharedPreferencesUtil.saveData(
+            context,
+            KEY_DRAWER_COLLAPSED_GROUPS,
+            collapsedGroups.keys.joinToString(","),
+        )
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -257,7 +282,7 @@ private fun MainScreen(
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = ripple(color = MaterialTheme.colorScheme.primary),
-                                            ) { collapsedGroups[group.gid] = !collapsed }
+                                            ) { toggleGroupCollapsed(group.gid) }
                                             .padding(horizontal = 20.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
