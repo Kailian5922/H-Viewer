@@ -28,9 +28,15 @@ fun Modifier.staggerEnter(
     index: Int,
     replayKey: Any = Unit,
     active: Boolean = true,
+    animate: Boolean = true,
 ): Modifier {
-    val progress = remember(replayKey) { Animatable(0f) }
-    LaunchedEffect(replayKey, active) {
+    val progress = remember(replayKey) { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(replayKey, active, animate) {
+        if (!animate) {
+            // Already loaded once: show immediately, never replay on scroll-back.
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (!active) {
             progress.snapTo(0f)
             return@LaunchedEffect

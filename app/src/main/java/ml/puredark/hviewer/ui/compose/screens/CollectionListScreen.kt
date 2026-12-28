@@ -60,6 +60,8 @@ fun CollectionListScreen(
     onItemLongClick: (Collection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Entrance plays only on first load; scroll-back must not replay it.
+    val seenCardKeys = remember(title) { mutableSetOf<String>() }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -112,8 +114,10 @@ fun CollectionListScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(items, key = { idx, item -> "c_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
+                    val cardKey = "c_${idx}_${item.idCode}_${item.title}"
+                    val shouldAnimate = remember(cardKey) { seenCardKeys.add(cardKey) }
                     CollectionItemCard(
-                        modifier = Modifier.staggerEnter(idx, replayKey = "c_${idx}_${item.idCode}_${item.title}"),
+                        modifier = Modifier.staggerEnter(idx, replayKey = cardKey, animate = shouldAnimate),
                         collection = item,
                         onClick = { onItemClick(item) },
                         onLongClick = { onItemLongClick(item) },

@@ -51,7 +51,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -59,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -70,6 +70,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -162,8 +164,11 @@ private fun MainScreen(
     callbacks: MainComposeHost.Callbacks,
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val categoryDrawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var showCategorySheet by remember { mutableStateOf(false) }
+    // Cards animate only the first time they load for this site; scrolling
+    // back to already-loaded cards must not replay the entrance.
+    val seenCardKeys = remember(controller.currentSiteId.value) { mutableSetOf<String>() }
     var showOverflowMenu by remember { mutableStateOf(false) }
     val collapsedGroups = remember { mutableStateMapOf<Int, Boolean>() }
 
@@ -289,6 +294,69 @@ private fun MainScreen(
             }
         },
     ) {
+        // Right-edge category drawer: Material3 drawers anchor to Start, so
+        // flip layout direction for this drawer only and restore Ltr inside.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        ModalNavigationDrawer(
+            drawerState = categoryDrawerState,
+            gesturesEnabled = controller.hasCategories.value,
+            drawerContent = {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                ModalDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.width(280.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
+                    ) {
+                        Text(
+                            text = "分类",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            itemsIndexed(controller.categories, key = { _, cat -> "cat_${cat.title}" }) { catIdx, cat ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .animateItem()
+                                        .staggerEnter(
+                                            catIdx,
+                                            replayKey = categoryDrawerState.targetValue,
+                                            active = categoryDrawerState.targetValue == DrawerValue.Open,
+                                        )
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            scope.launch { categoryDrawerState.close() }
+                                            callbacks.onSelectCategory(cat)
+                                        },
+                                ) {
+                                    Text(
+                                        text = cat.title ?: "分类",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+            },
+        ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
@@ -324,7 +392,7 @@ private fun MainScreen(
                         }
                         if (controller.hasCategories.value) {
                             CircleTopBtn(HViewerIcons.Tag, "分类") {
-                                showCategorySheet = true
+                                scope.launch { categoryDrawerState.open() }
                             }
                             Spacer(Modifier.width(6.dp))
                         }
@@ -473,7 +541,7 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
-                            EnterAnim(index = idx, replayKey = "g_${idx}_${item.idCode}_${item.title}") {
+                            EnterAnim(index = idx, replayKey = "${idx}_${item.idCode}_${item.title}", seenKeys = seenCardKeys) {
                                 GridCollectionCard(
                                     collection = item,
                                     compact = controller.gridColumns.value >= 3,
@@ -501,7 +569,7 @@ private fun MainScreen(
                                     callbacks.onLoadMore()
                                 }
                             }
-                            EnterAnim(index = idx, replayKey = "l_${idx}_${item.idCode}_${item.title}") {
+                            EnterAnim(index = idx, replayKey = "${idx}_${item.idCode}_${item.title}", seenKeys = seenCardKeys) {
                                 ListCollectionCard(
                                     collection = item,
                                     onClick = { callbacks.onCollectionClick(item) },
@@ -515,59 +583,25 @@ private fun MainScreen(
         }
     }
 
-    if (showCategorySheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showCategorySheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = "选择分类",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.padding(bottom = 10.dp, start = 4.dp),
-                )
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    itemsIndexed(controller.categories) { catIdx, cat ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .staggerEnter(catIdx, replayKey = "cat_${cat.title}")
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    showCategorySheet = false
-                                    callbacks.onSelectCategory(cat)
-                                },
-                        ) {
-                            Text(
-                                text = cat.title ?: "分类",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-            }
         }
-    }
+        }
+        }
 
 }
 
 
 @Composable
-private fun EnterAnim(index: Int, replayKey: Any = Unit, content: @Composable () -> Unit) {
-    Box(modifier = Modifier.staggerEnter(index, replayKey = replayKey)) { content() }
+private fun EnterAnim(
+    index: Int,
+    replayKey: Any = Unit,
+    seenKeys: MutableSet<String>,
+    content: @Composable () -> Unit,
+) {
+    // remember{} keeps the first-composition verdict stable while this item
+    // stays composed; after lazy disposal + scroll-back, seenKeys already
+    // contains the key, so the entrance does not replay.
+    val shouldAnimate = remember(replayKey) { seenKeys.add(replayKey.toString()) }
+    Box(modifier = Modifier.staggerEnter(index, replayKey = replayKey, animate = shouldAnimate)) { content() }
 }
 
 @Composable
