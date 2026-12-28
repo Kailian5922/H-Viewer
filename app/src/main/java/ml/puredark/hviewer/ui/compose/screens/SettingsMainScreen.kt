@@ -36,7 +36,7 @@ data class SettingsMainUiState(
     val vlessEnabled: Boolean = false,
     val vlessStatus: String = "未开启 · 点按管理节点与订阅",
     val rememberLastSite: Boolean = false,
-    val viewHighRes: Boolean = false,
+    val viewHighRes: Boolean = true,
     val preloadPages: Int = 2,
     val viewDirectionIndex: Int = 0,
     val viewDirectionEntries: List<String> = emptyList(),

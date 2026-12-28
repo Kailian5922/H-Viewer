@@ -90,7 +90,7 @@ public class PictureViewerActivity extends BaseActivity {
         HViewerApplication.temp4 = null;
 
         volumeKeyEnabled = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_VOLUME_FLICK, true);
-        viewHighRes = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_HIGH_RES, false);
+        viewHighRes = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_HIGH_RES, true);
         currPos = getIntent().getIntExtra("position", 0);
 
         viewDirection = (String) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_DIRECTION, DIREACTION_LEFT_TO_RIGHT);
@@ -136,7 +136,7 @@ public class PictureViewerActivity extends BaseActivity {
 
             @Override
             public void onRequestResolvePic(int index) {
-                resolvePictureUrl(index, false);
+                resolvePictureUrl(index, true);
             }
 
             @Override
@@ -182,7 +182,9 @@ public class PictureViewerActivity extends BaseActivity {
         if (site.hasFlag(Site.FLAG_SINGLE_PAGE_BIG_PICTURE)) {
             picture.pic = url;
             resolving.remove(index);
-            composeController.updateResolvedUrl(index, url);
+            String resolved = (forceHighRes && viewHighRes && !TextUtils.isEmpty(picture.highRes))
+                    ? picture.highRes : url;
+            composeController.updateResolvedUrl(index, resolved);
             return;
         }
 

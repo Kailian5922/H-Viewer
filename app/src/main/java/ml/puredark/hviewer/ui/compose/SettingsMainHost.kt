@@ -147,7 +147,7 @@ object SettingsMainHost {
                 vlessEnabled = vless.isEnabledPref,
                 vlessStatus = vlessStatus,
                 rememberLastSite = prefs.getBoolean(SettingFragment.KEY_PRER_VIEW_REMLASTSITE, false),
-                viewHighRes = prefs.getBoolean(SettingFragment.KEY_PREF_VIEW_HIGH_RES, false),
+                viewHighRes = prefs.getBoolean(SettingFragment.KEY_PREF_VIEW_HIGH_RES, true),
                 preloadPages = prefs.getInt(SettingFragment.KEY_PREF_VIEW_PRELOAD_PAGES, 2),
                 viewDirectionIndex = dirIdx,
                 viewDirectionEntries = directionEntries,
