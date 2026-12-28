@@ -200,7 +200,7 @@ public class AddSiteActivity extends BaseActivity {
         integrator.setOrientationLocked(true);
         integrator.setPrompt("请扫描二维码");
         integrator.setBeepEnabled(false);
-        integrator.initiateScan(IntentIntegrator.QR_CODE_TYPES);
+        integrator.initiateScan(java.util.Collections.singletonList(IntentIntegrator.QR_CODE));
         // scanInProgress is cleared in onActivityResult.
     }
 

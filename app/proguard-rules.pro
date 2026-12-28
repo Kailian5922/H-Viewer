@@ -125,3 +125,9 @@
 -dontwarn javax.annotation.**
 -dontwarn kotlin.**
 
+
+# ZXing embedded fallback scanner (AAR ships no consumer rules)
+-keep class com.journeyapps.barcodescanner.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn com.journeyapps.barcodescanner.**
+-dontwarn com.google.zxing.**
