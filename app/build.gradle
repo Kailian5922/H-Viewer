@@ -270,7 +270,7 @@ tasks.configureEach { task ->
                 def fm = compiler.getStandardFileManager(diagnostics, null, java.nio.charset.StandardCharsets.UTF_8)
                 def cp = []
                 cp.addAll(task.classpath.files)
-                cp.addAll(fileTree(dir: "${android.sdkDirectory}/platforms", include: '*/android.jar').files)
+                cp.addAll(fileTree(dir: "${System.getenv('ANDROID_HOME')}/platforms", include: '*/android.jar').files)
                 // kotlin output dirs
                 fileTree(dir: layout.buildDirectory.get().asFile, include: '**/SiteEditorComposeHost.class').each { f ->
                     def root = f
