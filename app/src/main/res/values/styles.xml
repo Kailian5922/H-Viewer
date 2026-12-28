@@ -3,6 +3,10 @@
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight">
         <!-- Customize your theme here. -->
+        <!-- Window bg = Compose background (flips via values-night), so the
+             blanked recents card / startup frame is dark in dark mode
+             instead of white. -->
+        <item name="android:windowBackground">@color/m3e_surface</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
