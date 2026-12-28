@@ -17,7 +17,9 @@ import com.umeng.analytics.MobclickAgent;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 
 import ml.puredark.hviewer.HViewerApplication;
@@ -68,6 +70,77 @@ public class MainActivity extends BaseActivity {
     private final List<Collection> collectionList = new ArrayList<>();
     private WebView mWebView;
 
+    // Back stack of list pages (site / category / tag / search), so the
+    // back gesture returns to the previous page instead of exiting.
+    private static class NavState {
+        Site site;
+        Category category;
+        String url;
+        String keyword;
+        String title;
+        boolean searchMode;
+        int startPage;
+        int currPage;
+        boolean onePage;
+        boolean endReached;
+        List<Collection> collections;
+    }
+
+    private final Deque<NavState> navStack = new ArrayDeque<>();
+    private int fetchGeneration = 0;
+
+    private void pushCurrentNavState() {
+        if (currSite == null || TextUtils.isEmpty(currUrl)) return;
+        NavState st = new NavState();
+        st.site = currSite;
+        st.category = currCategory;
+        st.url = currUrl;
+        st.keyword = currKeyword;
+        st.title = composeController.getCurrentTitle().getValue();
+        st.searchMode = isSearchMode;
+        st.startPage = startPage;
+        st.currPage = currPage;
+        st.onePage = onePage;
+        st.endReached = isEndReached;
+        st.collections = new ArrayList<>(collectionList);
+        navStack.push(st);
+        while (navStack.size() > 30) navStack.removeLast();
+    }
+
+    private boolean restorePreviousNavState() {
+        NavState st = navStack.poll();
+        if (st == null || st.site == null) return false;
+        fetchGeneration++; // drop in-flight results for the page we leave
+        currSite = st.site;
+        currCategory = st.category;
+        currUrl = st.url;
+        currKeyword = st.keyword;
+        isSearchMode = st.searchMode;
+        startPage = st.startPage;
+        currPage = st.currPage;
+        onePage = st.onePage;
+        isEndReached = st.endReached;
+        isLoadingMore = false;
+        composeController.getCurrentSiteId().setValue(currSite.sid);
+        composeController.getCurrentTitle().setValue(
+                st.title != null ? st.title : currSite.title);
+        composeController.setCategories(currSite.categories);
+        composeController.getSelectedCategoryKey().setValue(
+                currCategory != null ? currCategory.title + "\n" + currCategory.url : null);
+        composeController.getLoading().setValue(false);
+        collectionList.clear();
+        if (st.collections != null) collectionList.addAll(st.collections);
+        composeController.setCollections(collectionList);
+        if (collectionList.isEmpty()) resetAndFetch();
+        return true;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (restorePreviousNavState()) return;
+        super.onBackPressed();
+    }
+
     public int getCollapsedBarHeight() {
         return 0;
     }
@@ -85,6 +158,8 @@ public class MainActivity extends BaseActivity {
         composeController.attach(new MainComposeHost.Callbacks() {
             @Override
             public void onSelectSite(Site site) {
+                if (currSite == null || site == null || site.sid != currSite.sid)
+                    pushCurrentNavState();
                 selectSite(site);
             }
 
@@ -95,6 +170,8 @@ public class MainActivity extends BaseActivity {
 
             @Override
             public void onSelectCategory(Category category) {
+                if (currCategory == null || !TextUtils.equals(currUrl, category.url))
+                    pushCurrentNavState();
                 currCategory = category;
                 composeController.getSelectedCategoryKey().setValue(
                         category.title + "\n" + category.url);
@@ -138,6 +215,7 @@ public class MainActivity extends BaseActivity {
                     showSnackBar("当前站点不支持搜索");
                     return;
                 }
+                pushCurrentNavState();
                 isSearchMode = true;
                 currCategory = null;
                 composeController.getSelectedCategoryKey().setValue(null);
@@ -233,6 +311,7 @@ public class MainActivity extends BaseActivity {
         if (obj instanceof Tag && currSite != null) {
             Tag tag = (Tag) obj;
             if (!TextUtils.isEmpty(tag.url)) {
+                pushCurrentNavState();
                 currCategory = null;
                 composeController.getSelectedCategoryKey().setValue(null);
                 isSearchMode = false;
@@ -241,6 +320,7 @@ public class MainActivity extends BaseActivity {
                 composeController.getCurrentTitle().setValue(currSite.title + " · " + tag.title);
                 resetAndFetch();
             } else if (!TextUtils.isEmpty(tag.title) && !TextUtils.isEmpty(currSite.searchUrl)) {
+                pushCurrentNavState();
                 currCategory = null;
                 composeController.getSelectedCategoryKey().setValue(null);
                 isSearchMode = true;
@@ -370,6 +450,7 @@ public class MainActivity extends BaseActivity {
 
     private void resetAndFetch() {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
+        fetchGeneration++;
         isEndReached = false;
         isLoadingMore = false;
         collectionList.clear();
@@ -391,6 +472,7 @@ public class MainActivity extends BaseActivity {
             } catch (UnsupportedEncodingException ignored) {
             }
         }
+        final int generation = fetchGeneration;
         final String targetUrl = currSite.getListUrl(currUrl, page, encodedKeyword, collectionList);
         Logger.d("MainActivity", "fetchCollections: " + targetUrl);
 
@@ -416,6 +498,7 @@ public class MainActivity extends BaseActivity {
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, Object result) {
+                            if (generation != fetchGeneration) return;
                             if (result instanceof String) {
                                 onResultGot((String) result, targetUrl, page);
                             } else {
@@ -425,6 +508,7 @@ public class MainActivity extends BaseActivity {
 
                         @Override
                         public void onFailure(HViewerHttpClient.HttpError error) {
+                            if (generation != fetchGeneration) return;
                             runOnUiThread(() -> {
                                 composeController.getLoading().setValue(false);
                                 isLoadingMore = false;
