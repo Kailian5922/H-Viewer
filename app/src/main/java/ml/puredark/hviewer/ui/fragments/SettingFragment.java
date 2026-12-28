@@ -78,11 +78,6 @@ import static ml.puredark.hviewer.HViewerApplication.mContext;
  */
 public class SettingFragment extends PreferenceFragment
         implements Preference.OnPreferenceChangeListener, DirectoryChooserFragment.OnFragmentInteractionListener {
-    public static final String KEY_PREF_PROXY_DETAIL = "pref_proxy_detail";
-    public static final String KEY_PREF_PROXY_ENABLED = "pref_proxy_enabled";
-    public static final String KEY_PREF_PROXY_REQUEST = "pref_proxy_request";
-    public static final String KEY_PREF_PROXY_PICTURE = "pref_proxy_picture";
-    public static final String KEY_PREF_PROXY_SERVER = "pref_proxy_server";
 
     public static final String KEY_PRER_VIEW_REMLASTSITE = "pref_view_rememberLastSite";
     public static final String KEY_PREF_VIEW_HIGH_RES = "pref_view_high_res";
@@ -198,13 +193,6 @@ public class SettingFragment extends PreferenceFragment
                 },
                 this::DownloadedImport,
                 () -> UpdateManager.checkUpdate(activity),
-                () -> {
-                    FragmentTransaction transaction = getFragmentManager().beginTransaction();
-                    transaction.replace(R.id.setting_content, new ProxyFragment(activity));
-                    transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
-                    transaction.addToBackStack(null);
-                    transaction.commit();
-                },
                 () -> {
                     FragmentTransaction transaction = getFragmentManager().beginTransaction();
                     transaction.replace(R.id.setting_content, new LockMethodFragment(activity));
@@ -1186,9 +1174,7 @@ public class SettingFragment extends PreferenceFragment
 
     @Override
     public boolean onPreferenceChange(Preference preference, Object newValue) {
-        if (preference.getKey().equals(KEY_PREF_PROXY_SERVER)) {
-            preference.setSummary((String) newValue);
-        } else if (preference.getKey().equals(KEY_PREF_VIEW_DIRECTION)) {
+        if (preference.getKey().equals(KEY_PREF_VIEW_DIRECTION)) {
             ListPreference directionPreference = (ListPreference) preference;
             CharSequence[] entries = directionPreference.getEntries();
             int i = directionPreference.findIndexOfValue((String) newValue);
@@ -1358,13 +1344,6 @@ public class SettingFragment extends PreferenceFragment
                     });
         } else if (preference.getKey().equals(WarpManager.KEY_PREF_WARP_STATUS)) {
             showWarpDialog();
-        } else if (preference.getKey().equals(KEY_PREF_PROXY_DETAIL)) {
-            //PROXY代理
-            FragmentTransaction transaction = getFragmentManager().beginTransaction();
-            transaction.replace(R.id.setting_content, new ProxyFragment(activity));
-            transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
-            transaction.addToBackStack(null);
-            transaction.commit();
         } else if (preference.getKey().equals(KEY_PREF_LOCK_METHODS_DETAIL)) {
             //应用解锁方式
             FragmentTransaction transaction = getFragmentManager().beginTransaction();

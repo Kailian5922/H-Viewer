@@ -184,8 +184,7 @@ public final class PreferenceCardHelper {
                 || "pref_lock_methods_detail".equals(key)
                 || "pref_about_version".equals(key)
                 || "pref_pattern_lock".equals(key)
-                || "pref_pin_lock".equals(key)
-                || "pref_proxy_server".equals(key);
+                || "pref_pin_lock".equals(key);
     }
 
     private static class CardAdapter implements WrapperListAdapter {

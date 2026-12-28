@@ -57,7 +57,6 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
     public String flag = "";
     public int index;
     public boolean isGrid = false;
-    public boolean disableHProxy = false;
 
     public Site() {
     }

@@ -398,7 +398,7 @@ public class MainActivity extends BaseActivity {
             mWebView.loadUrl(targetUrl);
         } else {
             boolean post = currSite.hasFlag(Site.FLAG_POST_INDEX) || currSite.hasFlag(Site.FLAG_POST_ALL);
-            HViewerHttpClient.get(targetUrl, currSite.disableHProxy, currSite.getHeaders(), post,
+            HViewerHttpClient.get(targetUrl, currSite.getHeaders(), post,
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, Object result) {

@@ -149,26 +149,26 @@ public class HViewerHttpClient {
     }
 
     public static void get(String url, List<Pair<String, String>> headers, final OnResponseListener callback) {
-        get(url, true, headers, false, null, callback);
+        get(url, headers, false, null, callback);
     }
 
-    public static void get(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, final OnResponseListener callback) {
-        getCall(url, disableHProxy, headers, post, callback);
+    public static void get(String url, List<Pair<String, String>> headers, boolean post, final OnResponseListener callback) {
+        getCall(url, headers, post, callback);
     }
 
     // Same as get(), but returns the OkHttp Call so callers can cancel it
     // (multi-source search: new query / per-site timeout). Null if not started.
-    public static Call getCall(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, final OnResponseListener callback) {
+    public static Call getCall(String url, List<Pair<String, String>> headers, boolean post, final OnResponseListener callback) {
         if (!post)
-            return get(url, disableHProxy, headers, false, null, callback);
+            return get(url, headers, false, null, callback);
         else {
             String jsonParam = Site.getJsonParams(url, 0, "", null);
             String params = (jsonParam != null) ? jsonParam : url.substring(url.indexOf('?'));
-            return postCall(url, disableHProxy, params, (jsonParam != null), headers, callback);
+            return postCall(url, params, (jsonParam != null), headers, callback);
         }
     }
 
-    public static Call get(String url, boolean disableHProxy, List<Pair<String, String>> headers, boolean post, RequestBody body, final OnResponseListener callback) {
+    public static Call get(String url, List<Pair<String, String>> headers, boolean post, RequestBody body, final OnResponseListener callback) {
         if (url == null || !url.startsWith("http")) {
             Logger.d("HViewerHttpClient", "url = " + url);
             callback.onFailure(new HttpError(HttpError.ERROR_WRONG_URL));
@@ -176,7 +176,7 @@ public class HViewerHttpClient {
         }
         if (HViewerApplication.isNetworkAvailable()) {
             try {
-                HRequestBuilder builder = new HRequestBuilder(disableHProxy);
+                HRequestBuilder builder = new HRequestBuilder();
                 if (headers != null) {
                     for (Pair<String, String> header : headers) {
                         builder.addHeader(header.first, header.second);
@@ -215,11 +215,11 @@ public class HViewerHttpClient {
         MultipartBody.Builder builder = new MultipartBody.Builder().setType(STEAM);
     }
 
-    public static void post(String url, boolean disableHProxy, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
-        postCall(url, disableHProxy, params, isPostJson, headers, callback);
+    public static void post(String url, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
+        postCall(url, params, isPostJson, headers, callback);
     }
 
-    public static Call postCall(String url, boolean disableHProxy, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
+    public static Call postCall(String url, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
         RequestBody requestBody;
         if(isPostJson){
             requestBody = RequestBody.create(JSON, params);
@@ -233,7 +233,7 @@ public class HViewerHttpClient {
             }
             requestBody = formBody.build();
         }
-        return get(url, disableHProxy, headers, true, requestBody, callback);
+        return get(url, headers, true, requestBody, callback);
     }
 
     /**

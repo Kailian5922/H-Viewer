@@ -19,7 +19,6 @@ import ml.puredark.hviewer.ui.activities.SetPatternActivity
 import ml.puredark.hviewer.ui.activities.SetPinActivity
 import ml.puredark.hviewer.ui.compose.screens.AboutScreen
 import ml.puredark.hviewer.ui.compose.screens.LockMethodSettingsScreen
-import ml.puredark.hviewer.ui.compose.screens.ProxySettingsScreen
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 import ml.puredark.hviewer.ui.fragments.LockMethodFragment
 import ml.puredark.hviewer.ui.fragments.SettingFragment
@@ -31,46 +30,6 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil
  * Factory creating ComposeViews for the Settings sub-fragments (Proxy, Lock Methods, About).
  */
 object SettingsSubHost {
-
-    @JvmStatic
-    fun createProxyView(activity: Activity): ComposeView {
-        val prefs = activity.getSharedPreferences(SharedPreferencesUtil.FILE_NAME, Context.MODE_PRIVATE)
-        return ComposeView(activity).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent {
-                var enabled by remember { mutableStateOf(prefs.getBoolean(SettingFragment.KEY_PREF_PROXY_ENABLED, false)) }
-                var req by remember { mutableStateOf(prefs.getBoolean(SettingFragment.KEY_PREF_PROXY_REQUEST, true)) }
-                var pic by remember { mutableStateOf(prefs.getBoolean(SettingFragment.KEY_PREF_PROXY_PICTURE, false)) }
-                var server by remember { mutableStateOf(prefs.getString(SettingFragment.KEY_PREF_PROXY_SERVER, "") ?: "") }
-                HViewerTheme {
-                    ProxySettingsScreen(
-                        proxyEnabled = enabled,
-                        proxyRequest = req,
-                        proxyPicture = pic,
-                        proxyServer = server,
-                        onProxyEnabledChange = {
-                            enabled = it
-                            prefs.edit().putBoolean(SettingFragment.KEY_PREF_PROXY_ENABLED, it).apply()
-                        },
-                        onProxyRequestChange = {
-                            req = it
-                            prefs.edit().putBoolean(SettingFragment.KEY_PREF_PROXY_REQUEST, it).apply()
-                        },
-                        onProxyPictureChange = {
-                            pic = it
-                            prefs.edit().putBoolean(SettingFragment.KEY_PREF_PROXY_PICTURE, it).apply()
-                        },
-                        onProxyServerChange = {
-                            server = it
-                            prefs.edit().putString(SettingFragment.KEY_PREF_PROXY_SERVER, it).apply()
-                        },
-                        onBack = { activity.onBackPressed() },
-                    )
-                }
-            }
-        }
-    }
-
     @JvmStatic
     fun createLockMethodsView(activity: Activity): ComposeView {
         return ComposeView(activity).apply {

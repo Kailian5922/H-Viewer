@@ -72,10 +72,6 @@ public class ImageLoader {
         header.addProperty("Cookie", cookie);
         header.addProperty("Referer", referer);
         if (url != null && url.startsWith("http")) {
-            if (HProxy.isEnabled() && HProxy.isAllowPicture()) {
-                HProxy proxy = new HProxy(url);
-                header.addProperty(proxy.getHeaderKey(), proxy.getHeaderValue());
-            }
             MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
         }
         if (imageView instanceof SimpleDraweeView) {
@@ -108,10 +104,6 @@ public class ImageLoader {
         header.addProperty("Cookie", cookie);
         header.addProperty("Referer", referer);
         if (url != null && url.startsWith("http")) {
-            if (HProxy.isEnabled() && HProxy.isAllowPicture()) {
-                HProxy proxy = new HProxy(url);
-                header.addProperty(proxy.getHeaderKey(), proxy.getHeaderValue());
-            }
             MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
         }
         if (imageView instanceof SimpleDraweeView) {
@@ -145,10 +137,6 @@ public class ImageLoader {
         JsonObject header = new JsonObject();
         header.addProperty("Cookie", cookie);
         header.addProperty("Referer", referer);
-        if (HProxy.isEnabled() && HProxy.isAllowPicture()) {
-            HProxy proxy = new HProxy(url);
-            header.addProperty(proxy.getHeaderKey(), proxy.getHeaderValue());
-        }
         MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
         ImageRequestBuilder builder = ImageRequestBuilder.newBuilderWithSource(uri);
@@ -170,10 +158,6 @@ public class ImageLoader {
             JsonObject header = new JsonObject();
             header.addProperty("Cookie", cookie);
             header.addProperty("Referer", referer);
-            if (HProxy.isEnabled() && HProxy.isAllowPicture()) {
-                HProxy proxy = new HProxy(uri.toString());
-                header.addProperty(proxy.getHeaderKey(), proxy.getHeaderValue());
-            }
             MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
         }
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
@@ -207,11 +191,6 @@ public class ImageLoader {
         header.addProperty("Cookie", cookie);
         header.addProperty("Referer", referer);
         if (url != null && url.startsWith("http")) {
-            if (HProxy.isEnabled() && HProxy.isAllowPicture()) {
-                HProxy proxy = new HProxy(url);
-                header.addProperty(proxy.getHeaderKey(), proxy.getHeaderValue());
-                MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
-            }
             MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
         }
         if (imageView instanceof SimpleDraweeView) {

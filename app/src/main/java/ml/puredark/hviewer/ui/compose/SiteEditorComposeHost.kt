@@ -95,7 +95,6 @@ object SiteEditorComposeHost {
         val cookie = mutableStateOf("")
         val header = mutableStateOf("")
         val flag = mutableStateOf("")
-        val disableHProxy = mutableStateOf(false)
         val indexRuleJson = mutableStateOf("")
         val galleryRuleJson = mutableStateOf("")
         val searchRuleJson = mutableStateOf("")
@@ -121,7 +120,6 @@ object SiteEditorComposeHost {
             cookie.value = site.cookie ?: ""
             header.value = site.header ?: ""
             flag.value = site.flag ?: ""
-            disableHProxy.value = site.disableHProxy
             indexRuleJson.value = site.indexRule?.let { gson.toJson(it) } ?: ""
             galleryRuleJson.value = site.galleryRule?.let { gson.toJson(it) } ?: ""
             searchRuleJson.value = site.searchRule?.let { gson.toJson(it) } ?: ""
@@ -165,7 +163,6 @@ object SiteEditorComposeHost {
                 cookie = this@Controller.cookie.value
                 header = this@Controller.header.value
                 flag = this@Controller.flag.value.trim()
-                disableHProxy = this@Controller.disableHProxy.value
                 indexRule = idxRule
                 galleryRule = galRule
                 searchRule = srchRule
@@ -485,23 +482,6 @@ private fun SiteEditorScreen(
                                 maxLines = 3,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "禁用内置代理 (disableHProxy)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Switch(
-                                    checked = controller.disableHProxy.value,
-                                    onCheckedChange = { controller.disableHProxy.value = it },
-                                )
-                            }
                         }
                     }
 

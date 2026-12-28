@@ -359,7 +359,7 @@ public class MultiSearchActivity extends BaseActivity {
             final String url = applySort(site, site.getListUrl(site.searchUrl, parseStartPage(site.searchUrl), encoded, null));
             Logger.d("MultiSearch", site.title + " -> " + url);
             boolean post = site.hasFlag(Site.FLAG_POST_INDEX) || site.hasFlag(Site.FLAG_POST_ALL);
-            Call call = HViewerHttpClient.getCall(url, site.disableHProxy, site.getHeaders(), post,
+            Call call = HViewerHttpClient.getCall(url, site.getHeaders(), post,
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, Object result) {

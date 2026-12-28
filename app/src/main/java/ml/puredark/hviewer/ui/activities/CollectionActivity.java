@@ -307,7 +307,7 @@ public class CollectionActivity extends BaseActivity {
                 if (mWebView != null) mWebView.stopLoading();
             }, 30000);
         } else {
-            HViewerHttpClient.get(url, site.disableHProxy, site.getHeaders(), site.hasFlag(Site.FLAG_POST_GALLERY),
+            HViewerHttpClient.get(url, site.getHeaders(), site.hasFlag(Site.FLAG_POST_GALLERY),
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, final Object result) {

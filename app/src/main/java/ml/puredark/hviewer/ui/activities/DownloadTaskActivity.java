@@ -175,7 +175,7 @@ public class DownloadTaskActivity extends BaseActivity {
         composeController.getLoading().setValue(true);
         final Site site = task.collection.site;
         final String url = galleryUrl();
-        HViewerHttpClient.get(url, site.disableHProxy, site.getHeaders(),
+        HViewerHttpClient.get(url, site.getHeaders(),
                 site.hasFlag(Site.FLAG_POST_GALLERY), new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {

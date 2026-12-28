@@ -186,7 +186,7 @@ public class PictureViewerActivity extends BaseActivity {
             return;
         }
 
-        HViewerHttpClient.get(url, site.disableHProxy, site.getHeaders(), site.hasFlag(Site.FLAG_POST_PICTURE),
+        HViewerHttpClient.get(url, site.getHeaders(), site.hasFlag(Site.FLAG_POST_PICTURE),
                 new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {

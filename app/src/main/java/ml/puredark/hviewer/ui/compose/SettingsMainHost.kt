@@ -97,10 +97,6 @@ object SettingsMainHost {
                 else -> "未设置"
             }
 
-            val proxyEnabled = prefs.getBoolean(SettingFragment.KEY_PREF_PROXY_ENABLED, false)
-            val proxyServer = prefs.getString(SettingFragment.KEY_PREF_PROXY_SERVER, "") ?: ""
-            val proxySummary = if (!proxyEnabled) "未启用" else proxyServer.ifEmpty { "已启用" }
-
             uiState.value = SettingsMainUiState(
                 heroPage = currentHeroPage,
                 warpEnabled = warp.isEnabledPref,
@@ -123,7 +119,6 @@ object SettingsMainHost {
                 cacheSizeMb = prefs.getInt(SettingFragment.KEY_PREF_CACHE_SIZE, 300),
                 cacheUsedLabel = cacheUsed,
                 lockSummary = lockSummary,
-                proxySummary = proxySummary,
                 webDavSummary = webDavPrefs.getString("url", "")?.takeIf { it.isNotEmpty() }
                     ?: "请绑定 WebDAV",
                 webDavUrl = webDavPrefs.getString("url", "") ?: "",
@@ -138,7 +133,6 @@ object SettingsMainHost {
             onChooseDownloadPath: Runnable,
             onImportDownload: Runnable,
             onCheckUpdate: Runnable,
-            onOpenProxy: Runnable,
             onOpenLockMethods: Runnable,
             onOpenAbout: Runnable,
         ): ComposeView {
@@ -259,8 +253,6 @@ object SettingsMainHost {
                                     Toast.makeText(activity, "缓存清理成功", Toast.LENGTH_SHORT).show()
                                     refresh()
                                 }
-
-                                override fun onOpenProxy() = onOpenProxy.run()
 
                                 override fun onBackup() {
                                     val msg = DataBackup().DoBackup()

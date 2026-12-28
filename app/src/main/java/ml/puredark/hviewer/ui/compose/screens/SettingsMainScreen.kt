@@ -55,7 +55,6 @@ data class SettingsMainUiState(
     val webDavUrl: String = "",
     val webDavUser: String = "",
     val restoreStrategyIndex: Int = 0,
-    val proxySummary: String = "未启用",
 )
 
 interface SettingsMainCallbacks {
@@ -74,7 +73,6 @@ interface SettingsMainCallbacks {
     fun onFavouriteImport()
     fun onCacheSizeChange(mb: Int)
     fun onCleanCache()
-    fun onOpenProxy()
     fun onBackup()
     fun onRestore()
     fun onWebDavConfig(url: String, user: String, pass: String)
@@ -243,14 +241,6 @@ fun SettingsMainScreen(
             destructive = true,
             onClick = { showCleanCacheDialog = true },
             shape = segmentedCardShape(1, 2),
-        )
-
-        SectionLabel("代理")
-        SettingsRow(
-            title = "代理设置",
-            pillText = state.proxySummary,
-            onClick = callbacks::onOpenProxy,
-            shape = segmentedCardShape(0, 1),
         )
 
         SectionLabel("备份与恢复 · 远程")

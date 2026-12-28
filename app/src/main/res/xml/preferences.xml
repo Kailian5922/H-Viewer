@@ -135,16 +135,6 @@
     </PreferenceCategory>
 
     <PreferenceCategory
-        android:key="pref_proxy"
-        android:title="@string/settings_proxy">
-
-        <Preference
-            android:key="pref_proxy_detail"
-            android:title="@string/settings_proxy_detail"
-            android:summary="@string/settings_proxy_detail_summary" />
-    </PreferenceCategory>
-
-    <PreferenceCategory
         android:key="pref_backupandrestore"
         android:title="@string/settings_bk_rs">
         <Preference

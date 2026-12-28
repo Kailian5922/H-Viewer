@@ -45,11 +45,8 @@ public class SitePropViewHolder {
     MaterialEditText inputFlag;
     MaterialEditText inputCookie;
     MaterialEditText inputHeader;
-
-    LinearLayout btnDisableHProxy;
     LinearLayout btnWaterfallAsList;
     LinearLayout btnWaterfallAsGrid;
-    AppCompatCheckBox checkBoxDisableHProxy;
     AppCompatCheckBox checkBoxWaterfallAsList;
     AppCompatCheckBox checkBoxWaterfallAsGrid;
 
@@ -250,10 +247,8 @@ public class SitePropViewHolder {
         inputFlag = view.findViewById(R.id.input_flag);
         inputCookie = view.findViewById(R.id.input_cookie);
         inputHeader = view.findViewById(R.id.input_header);
-        btnDisableHProxy = view.findViewById(R.id.btn_disable_hproxy);
         btnWaterfallAsList = view.findViewById(R.id.btn_waterfall_as_list);
         btnWaterfallAsGrid = view.findViewById(R.id.btn_waterfall_as_grid);
-        checkBoxDisableHProxy = view.findViewById(R.id.checkbox_disable_hproxy);
         checkBoxWaterfallAsList = view.findViewById(R.id.checkbox_waterfall_as_list);
         checkBoxWaterfallAsGrid = view.findViewById(R.id.checkbox_waterfall_as_grid);
         btnCategory = view.findViewById(R.id.btn_category);
@@ -441,13 +436,6 @@ public class SitePropViewHolder {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(view.getContext(), android.R.layout.simple_spinner_item, groupTitles);
         adapter.setDropDownViewResource(R.layout.item_source_dropdown);
         inputGroup.setAdapter(adapter);
-        btnDisableHProxy.setOnClickListener(v -> {
-            if (checkBoxDisableHProxy.isChecked()) {
-                checkBoxDisableHProxy.setChecked(false);
-            } else {
-                checkBoxDisableHProxy.setChecked(true);
-            }
-        });
         btnWaterfallAsList.setOnClickListener(v -> {
             if (checkBoxWaterfallAsList.isChecked()) {
                 checkBoxWaterfallAsList.setChecked(false);
@@ -602,7 +590,6 @@ public class SitePropViewHolder {
         inputCookie.setText(site.cookie);
         inputHeader.setText(site.header);
         inputFlag.setText(site.flag);
-        checkBoxDisableHProxy.post(() -> checkBoxDisableHProxy.setChecked(site.disableHProxy));
         checkBoxWaterfallAsList.post(() -> checkBoxWaterfallAsList.setChecked(site.hasFlag(Site.FLAG_WATERFALL_AS_LIST)));
         checkBoxWaterfallAsGrid.post(() -> checkBoxWaterfallAsGrid.setChecked(site.hasFlag(Site.FLAG_WATERFALL_AS_GRID)));
 
@@ -1017,7 +1004,6 @@ public class SitePropViewHolder {
             lastSite.cookie = loadString(inputCookie);
             lastSite.header = loadString(inputHeader);
             lastSite.flag = loadString(inputFlag);
-            lastSite.disableHProxy = checkBoxDisableHProxy.isChecked();
             if (categories.size() > 0)
                 lastSite.categories = categories;
             else
@@ -1033,7 +1019,6 @@ public class SitePropViewHolder {
             newSite.cookie = loadString(inputCookie);
             newSite.header = loadString(inputHeader);
             newSite.flag = loadString(inputFlag);
-            newSite.disableHProxy = checkBoxDisableHProxy.isChecked();
             if (categories.size() > 0)
                 newSite.categories = categories;
 
