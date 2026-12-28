@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.helpers.WebViewHelper;
 import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
 import ml.puredark.hviewer.warp.WarpProxySelector;
 import okhttp3.Call;
@@ -113,9 +114,19 @@ public class HViewerHttpClient {
             String web = webViewCookies(request.url().toString());
             if (!web.isEmpty()) {
                 String merged = mergeCookies(request.header("Cookie"), web);
+                Request.Builder builder = request.newBuilder();
                 if (!merged.equals(request.header("Cookie"))) {
-                    request = request.newBuilder().header("Cookie", merged).build();
+                    builder.header("Cookie", merged);
                 }
+                // cf_clearance is bound to the UA that solved the challenge
+                // in the login WebView (engine-matched mobile UA). Replaying
+                // it under the desktop rule UA invalidates it and Cloudflare
+                // challenges again, so match the WebView UA for those hosts.
+                if (merged.contains("cf_clearance=")) {
+                    String ua = WebViewHelper.browserUserAgent(HViewerApplication.mContext);
+                    if (ua != null) builder.header("User-Agent", ua);
+                }
+                request = builder.build();
             }
             Response response = chain.proceed(request);
             try {

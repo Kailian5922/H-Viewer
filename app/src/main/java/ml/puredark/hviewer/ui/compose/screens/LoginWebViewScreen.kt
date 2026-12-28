@@ -2,7 +2,11 @@ package ml.puredark.hviewer.ui.compose.screens
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -84,9 +88,22 @@ fun LoginWebViewScreen(
                     settings.apply {
                         setSupportZoom(true)
                         builtInZoomControls = true
+                        // Pinch zoom only: without this the legacy +/-
+                        // overlay buttons float over the page corner.
+                        displayZoomControls = false
+                        // Mobile UA pages expect a device-width viewport;
+                        // without it they render zoomed-in desktop layout.
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
                         userAgentString = userAgent
                         defaultTextEncodingName = "UTF-8"
                         javaScriptEnabled = true
+                        // Login / verification flows open popups
+                        // (window.open, target=_blank); with these off the
+                        // click silently does nothing.
+                        javaScriptCanOpenWindowsAutomatically = true
+                        setSupportMultipleWindows(true)
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         // Pixiv etc. are Next.js apps: without DOM storage
                         // localStorage access throws and the page dies with
                         // "client-side exception" right after login.
@@ -94,7 +111,37 @@ fun LoginWebViewScreen(
                         databaseEnabled = true
                     }
                     CookieManager.getInstance().setAcceptCookie(true)
+                    // Turnstile/reCAPTCHA iframes are third-party: their
+                    // cookies must be accepted or the challenge can never
+                    // remember it was solved and loops.
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onCreateWindow(
+                            view: WebView?,
+                            isDialog: Boolean,
+                            isUserGesture: Boolean,
+                            resultMsg: Message?,
+                        ): Boolean {
+                            val transport = resultMsg?.obj as? WebView.WebViewTransport
+                                ?: return false
+                            val host = view ?: return false
+                            // Route popup navigations into the main view
+                            // instead of dropping them.
+                            val popup = WebView(host.context)
+                            popup.webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    v: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    request?.url?.let { host.loadUrl(it.toString()) }
+                                    return true
+                                }
+                            }
+                            transport.webView = popup
+                            resultMsg.sendToTarget()
+                            return true
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             url?.let { onCookieUpdated(CookieManager.getInstance().getCookie(it)) }

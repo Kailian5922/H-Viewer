@@ -113,7 +113,7 @@ public class CollectionFragment extends MyFragment {
             WebSettings mWebSettings = mWebView.getSettings();
             mWebSettings.setJavaScriptEnabled(true);
             mWebSettings.setBlockNetworkImage(true);
-            mWebSettings.setDomStorageEnabled(false);
+            mWebSettings.setDomStorageEnabled(true);
             mWebSettings.setUseWideViewPort(true);
             mWebSettings.setLoadWithOverviewMode(true);
             mWebSettings.setUserAgentString(getResources().getString(R.string.UA));

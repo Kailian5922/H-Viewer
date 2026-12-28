@@ -6,8 +6,8 @@ import android.webkit.WebView;
 import android.widget.Toast;
 
 import ml.puredark.hviewer.HViewerApplication;
-import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Site;
+import ml.puredark.hviewer.helpers.WebViewHelper;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.ComposeHost;
 
@@ -34,7 +34,10 @@ public class LoginActivity extends BaseActivity {
                 this,
                 "登录" + site.title,
                 site.loginUrl,
-                getResources().getString(R.string.UA),
+                // Engine-matched mobile UA, not the desktop rule UA:
+                // a Windows UA on an Android WebView makes Cloudflare
+                // Turnstile loop the challenge (Danbooru "陷入循环？").
+                WebViewHelper.browserUserAgent(this),
                 cookies -> {
                     if (cookies != null && !cookies.trim().isEmpty())
                         site.cookie = HViewerHttpClient.mergeCookies(site.cookie, cookies);
