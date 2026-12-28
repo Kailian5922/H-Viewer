@@ -159,13 +159,7 @@ public class MainActivity extends BaseActivity {
                 if (ml.puredark.hviewer.helpers.AppLog.hasUnuploadedCrash(this)
                         && !isFinishing() && !isDestroyed()) {
                     ml.puredark.hviewer.helpers.AppLog.markCrashPrompted(this);
-                    new android.app.AlertDialog.Builder(this)
-                            .setTitle("上次闪退了")
-                            .setMessage("把详细日志（含闪退记录，已脱敏）发给开发者排查吗？")
-                            .setPositiveButton("发送日志", (d, w) ->
-                                    ml.puredark.hviewer.helpers.AppLog.upload(this, null))
-                            .setNegativeButton("忽略", null)
-                            .show();
+                    ml.puredark.hviewer.helpers.AppLog.showCrashPrompt(this);
                 }
             } catch (Throwable ignored) {}
         }, 1500);

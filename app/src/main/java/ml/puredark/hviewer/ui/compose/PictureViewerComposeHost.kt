@@ -55,7 +55,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -493,7 +492,7 @@ private fun ZoomablePicture(
                     val touchSlop = viewConfiguration.touchSlop
                     do {
                         val event = awaitPointerEvent()
-                        val canceled = event.changes.any { it.changedToUpOrCanceled() }
+                        val canceled = event.changes.none { it.pressed }
                         if (!canceled) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()

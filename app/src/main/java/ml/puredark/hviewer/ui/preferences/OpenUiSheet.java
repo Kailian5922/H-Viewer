@@ -52,6 +52,13 @@ public final class OpenUiSheet {
         void onConfirmed(String text);
     }
 
+    /** Actions of the error-report sheet; any may be null. */
+    public interface ErrorReportCallback {
+        void onUpload();
+        void onIssue();
+        void onNeverShow();
+    }
+
     /** Creates a floating rounded sheet dialog wrapping the given content view. */
     public static Dialog createFloatingDialog(Context ctx, View contentView) {
         Dialog dialog = new Dialog(ctx, R.style.OpenUiSheetDialog);
@@ -407,6 +414,96 @@ public final class OpenUiSheet {
 
         holder[0] = createFloatingDialog(ctx, root);
         holder[0].show();
+    }
+
+    /**
+     * Error-report sheet: assessment card, primary "直接上传日志",
+     * secondary "去 GitHub 提 Issue", and 忽略 / 再也不显示 text actions.
+     */
+    public static void showErrorReport(Context ctx, String title, String message,
+                                       final ErrorReportCallback callback) {
+        final Dialog[] holder = new Dialog[1];
+        float d = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout root = createSheetRoot(ctx, title, holder);
+
+        if (!TextUtils.isEmpty(message)) {
+            TextView msgTv = new TextView(ctx);
+            msgTv.setText(message);
+            msgTv.setTextSize(14);
+            msgTv.setLineSpacing(3 * d, 1f);
+            msgTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+            msgTv.setBackgroundResource(R.drawable.bg_openui_input);
+            msgTv.setPadding((int) (16 * d), (int) (14 * d), (int) (16 * d), (int) (14 * d));
+            LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            msgLp.bottomMargin = (int) (14 * d);
+            root.addView(msgTv, msgLp);
+        }
+
+        root.addView(errorReportButton(ctx, "直接上传日志", true, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (callback != null) callback.onUpload();
+        }));
+        LinearLayout.LayoutParams issueLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (48 * d));
+        issueLp.topMargin = (int) (10 * d);
+        root.addView(errorReportButton(ctx, "去 GitHub 提 Issue", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (callback != null) callback.onIssue();
+        }), issueLp);
+
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = (int) (8 * d);
+        row.setLayoutParams(rowLp);
+        row.addView(errorReportTextAction(ctx, "忽略", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        }), new LinearLayout.LayoutParams(0, (int) (44 * d), 1f));
+        row.addView(errorReportTextAction(ctx, "再也不显示", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (callback != null) callback.onNeverShow();
+        }), new LinearLayout.LayoutParams(0, (int) (44 * d), 1f));
+        root.addView(row);
+
+        holder[0] = createFloatingDialog(ctx, root);
+        holder[0].show();
+    }
+
+    private static TextView errorReportButton(Context ctx, String text, boolean primary,
+                                              View.OnClickListener onClick) {
+        float d = ctx.getResources().getDisplayMetrics().density;
+        TextView btn = new TextView(ctx);
+        btn.setText(text);
+        btn.setTextSize(15);
+        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        btn.setGravity(Gravity.CENTER);
+        btn.setTextColor(primary ? 0xFFFFFFFF
+                : ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        btn.setBackgroundResource(primary
+                ? R.drawable.bg_openui_btn_primary : R.drawable.bg_openui_btn_secondary);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        PreferenceCardHelper.attachPressFeedback(btn);
+        btn.setOnClickListener(onClick);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (48 * d)));
+        return btn;
+    }
+
+    private static TextView errorReportTextAction(Context ctx, String text,
+                                                  View.OnClickListener onClick) {
+        TextView btn = new TextView(ctx);
+        btn.setText(text);
+        btn.setTextSize(14);
+        btn.setGravity(Gravity.CENTER);
+        btn.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        PreferenceCardHelper.attachPressFeedback(btn);
+        btn.setOnClickListener(onClick);
+        return btn;
     }
 
     /** Family-style floating text input sheet. */

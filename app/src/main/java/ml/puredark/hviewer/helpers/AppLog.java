@@ -165,19 +165,78 @@ public final class AppLog {
         }
     }
 
+    // ---- error prompt (failure / crash), with never-show opt-out ----
+
+    public static boolean isErrorPromptMuted(Context ctx) {
+        return ctx.getSharedPreferences("applog", Context.MODE_PRIVATE)
+                .getBoolean("error_prompt_never", false);
+    }
+
+    public static void setErrorPromptMuted(Context ctx, boolean muted) {
+        ctx.getSharedPreferences("applog", Context.MODE_PRIVATE)
+                .edit().putBoolean("error_prompt_never", muted).apply();
+    }
+
     private static void showFailurePrompt(String kind, String detail) {
         Activity a = currentActivity;
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        if (isErrorPromptMuted(a)) return;
         String assessment = assess();
         append("diag", "failure prompt kind=" + kind + " detail=" + detail + " | " + assessment);
+        showErrorPrompt(a, "加载一直失败",
+                assessment + "\n\n把详细日志发给开发者排查吗？日志已脱敏，不含 Cookie 和订阅链接。");
+    }
+
+    /** Crash prompt shown on next launch; respects the never-show opt-out. */
+    public static void showCrashPrompt(Activity a) {
+        if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        if (isErrorPromptMuted(a)) return;
+        showErrorPrompt(a, "上次闪退了",
+                assess() + "\n\n把详细日志（含闪退记录，已脱敏）发给开发者排查吗？");
+    }
+
+    private static void showErrorPrompt(final Activity a, final String title, String message) {
         try {
-            new android.app.AlertDialog.Builder(a)
-                    .setTitle("加载一直失败")
-                    .setMessage(assessment + "\n\n把详细日志发给开发者排查吗？日志已脱敏，不含 Cookie 和订阅链接。")
-                    .setPositiveButton("发送日志", (d, w) -> upload(a, null))
-                    .setNegativeButton("忽略", null)
-                    .show();
+            ml.puredark.hviewer.ui.preferences.OpenUiSheet.showErrorReport(
+                    a, title, message,
+                    new ml.puredark.hviewer.ui.preferences.OpenUiSheet.ErrorReportCallback() {
+                        @Override public void onUpload() {
+                            upload(a, null);
+                        }
+
+                        @Override public void onIssue() {
+                            // Upload first so the issue can carry the log code,
+                            // then jump to the project's new-issue page.
+                            upload(a, (ok, msg) -> openIssuePage(a, title, ok ? msg : null));
+                        }
+
+                        @Override public void onNeverShow() {
+                            setErrorPromptMuted(a, true);
+                            toast(a, "已关闭出错提示，可在设置→诊断里重新打开");
+                        }
+                    });
         } catch (Throwable ignored) {}
+    }
+
+    private static void openIssuePage(Activity a, String title, String uploadMsg) {
+        try {
+            StringBuilder body = new StringBuilder();
+            body.append("## 问题描述\n\n（在这里写发生了什么）\n\n");
+            body.append("## 环境\n\n- 版本：").append(HViewerApplication.getVersionName())
+                    .append(" (").append(BuildConfig.VERSION_CODE).append(")\n");
+            body.append("- 设备：").append(Build.MANUFACTURER).append(" ")
+                    .append(Build.MODEL).append("，Android ")
+                    .append(Build.VERSION.RELEASE).append("\n");
+            body.append("- ").append(assess().replace("\n", "\n- ")).append("\n");
+            if (uploadMsg != null) body.append("- ").append(uploadMsg).append("\n");
+            String url = "https://github.com/Kailian5922/H-Viewer/issues/new?title="
+                    + android.net.Uri.encode("[反馈] " + title)
+                    + "&body=" + android.net.Uri.encode(body.toString());
+            a.startActivity(new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+        } catch (Throwable e) {
+            toast(a, "打不开 GitHub，请检查浏览器");
+        }
     }
 
     /** Quick network/software assessment shown before uploading. */

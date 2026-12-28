@@ -55,6 +55,7 @@ data class SettingsMainUiState(
     val webDavUrl: String = "",
     val webDavUser: String = "",
     val restoreStrategyIndex: Int = 0,
+    val errorPrompt: Boolean = true,
 )
 
 interface SettingsMainCallbacks {
@@ -85,6 +86,7 @@ interface SettingsMainCallbacks {
     fun onOpenPrivacy()
     fun onOpenAbout()
     fun onSendLog()
+    fun onToggleErrorPrompt(enabled: Boolean)
 }
 
 /**
@@ -298,7 +300,14 @@ fun SettingsMainScreen(
             title = "发送日志",
             summary = "详细日志一键上传，含闪退记录，已脱敏",
             onClick = callbacks::onSendLog,
-            shape = segmentedCardShape(0, 1),
+            shape = segmentedCardShape(0, 2),
+        )
+        SettingsSwitchRow(
+            title = "出错时提示发送日志",
+            summary = "加载一直失败或闪退后弹出提示",
+            checked = state.errorPrompt,
+            onCheckedChange = { callbacks.onToggleErrorPrompt(it) },
+            shape = segmentedCardShape(1, 2),
         )
 
         SectionLabel("关于")

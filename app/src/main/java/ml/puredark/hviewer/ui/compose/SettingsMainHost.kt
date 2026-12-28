@@ -167,6 +167,7 @@ object SettingsMainHost {
                 webDavUrl = webDavPrefs.getString("url", "") ?: "",
                 webDavUser = webDavPrefs.getString("user", "") ?: "",
                 restoreStrategyIndex = webDavPrefs.getInt("strategy", 0),
+                errorPrompt = !ml.puredark.hviewer.helpers.AppLog.isErrorPromptMuted(activity),
             )
         }
 
@@ -394,6 +395,12 @@ object SettingsMainHost {
 
                                 override fun onSendLog() {
                                     ml.puredark.hviewer.helpers.AppLog.upload(activity, null)
+                                }
+
+                                override fun onToggleErrorPrompt(enabled: Boolean) {
+                                    ml.puredark.hviewer.helpers.AppLog
+                                        .setErrorPromptMuted(activity, !enabled)
+                                    refresh()
                                 }
                             },
                         )
