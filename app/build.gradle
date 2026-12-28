@@ -20,16 +20,29 @@ android {
             }
         }
         release {
-            def localProps = project.rootProject.file('local.properties')
-            if (localProps.exists()) {
-                Properties properties = new Properties()
-                localProps.withInputStream { properties.load(it) }
-                if (properties.containsKey("storeFile")) {
-                    storeFile file(properties["storeFile"])
-                    storePassword properties["storePassword"]
-                    keyAlias properties["keyAlias"]
-                    keyPassword properties["keyPassword"]
-                    enableV2Signing = false
+            def envStoreFile = System.getenv("RELEASE_KEYSTORE_FILE")
+            if (envStoreFile != null && !envStoreFile.isEmpty() && file(envStoreFile).exists()) {
+                storeFile file(envStoreFile)
+                storePassword System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            } else {
+                def localProps = project.rootProject.file('local.properties')
+                if (localProps.exists()) {
+                    Properties properties = new Properties()
+                    localProps.withInputStream { properties.load(it) }
+                    if (properties.containsKey("storeFile")) {
+                        storeFile file(properties["storeFile"])
+                        storePassword properties["storePassword"]
+                        keyAlias properties["keyAlias"]
+                        keyPassword properties["keyPassword"]
+                        enableV1Signing = false
+                        enableV2Signing = true
+                        enableV3Signing = true
+                    }
                 }
             }
         }
