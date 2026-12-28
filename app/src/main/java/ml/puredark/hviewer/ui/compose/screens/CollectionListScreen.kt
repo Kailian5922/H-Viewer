@@ -2,6 +2,7 @@ package ml.puredark.hviewer.ui.compose.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ripple
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -146,7 +147,7 @@ fun CollectionItemCard(
             .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 interactionSource = interaction,
-                indication = null,
+                indication = ripple(),
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),

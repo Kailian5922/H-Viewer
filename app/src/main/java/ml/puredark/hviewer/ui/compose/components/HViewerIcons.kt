@@ -882,6 +882,34 @@ object HViewerIcons {
         }
     }
 
+    val FavoriteBorder: ImageVector by lazy {
+        simpleVector("FavoriteBorder") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(16.5f, 3f)
+                curveToRelative(-1.74f, 0f, -3.41f, 0.81f, -4.5f, 2.09f)
+                curveTo(10.91f, 3.81f, 9.24f, 3f, 7.5f, 3f)
+                curveTo(4.42f, 3f, 2f, 5.42f, 2f, 8.5f)
+                curveTo(2f, 12.28f, 5.4f, 15.36f, 10.55f, 20.03f)
+                lineTo(12f, 21.35f)
+                lineToRelative(1.45f, -1.32f)
+                curveTo(18.6f, 15.36f, 22f, 12.28f, 22f, 8.5f)
+                curveTo(22f, 5.42f, 19.58f, 3f, 16.5f, 3f)
+                close()
+                moveTo(12f, 18.46f)
+                lineToRelative(-0.32f, -0.29f)
+                curveTo(7.27f, 14.16f, 4f, 11.1f, 4f, 8.5f)
+                curveTo(4f, 6.52f, 5.52f, 5f, 7.5f, 5f)
+                curveToRelative(1.54f, 0f, 2.98f, 0.82f, 3.72f, 2.14f)
+                lineTo(12f, 8.5f)
+                lineToRelative(0.78f, -1.36f)
+                curveTo(13.52f, 5.82f, 14.96f, 5f, 16.5f, 5f)
+                curveTo(18.48f, 5f, 20f, 6.52f, 20f, 8.5f)
+                curveTo(20f, 11.1f, 16.73f, 14.16f, 12.32f, 18.17f)
+                close()
+            }
+        }
+    }
+
     private inline fun simpleVector(
         name: String,
         autoMirror: Boolean = false,

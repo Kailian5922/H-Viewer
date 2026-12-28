@@ -2,6 +2,7 @@ package ml.puredark.hviewer.ui.compose.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ripple
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -139,7 +140,7 @@ fun SheetFooterButtons(
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(50))
-                .clickable(interactionSource = cancelInteraction, indication = null, onClick = onCancel),
+                .clickable(interactionSource = cancelInteraction, indication = ripple(), onClick = onCancel),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -157,7 +158,7 @@ fun SheetFooterButtons(
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(50))
-                .clickable(interactionSource = confirmInteraction, indication = null, onClick = onConfirm),
+                .clickable(interactionSource = confirmInteraction, indication = ripple(), onClick = onConfirm),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(

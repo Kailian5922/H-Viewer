@@ -50,6 +50,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -107,6 +115,7 @@ object CollectionComposeHost {
         val rating = mutableStateOf(0f)
         val description = mutableStateOf("")
         val loading = mutableStateOf(false)
+        val favored = mutableStateOf(false)
         val showVideoTab = mutableStateOf(false)
         val pictures = mutableStateListOf<Picture>()
         val videos = mutableStateListOf<Video>()
@@ -115,6 +124,7 @@ object CollectionComposeHost {
         val headlessWebView = mutableStateOf<WebView?>(null)
 
         fun updateCollection(collection: Collection, siteTitle: String?) {
+            favored.value = collection.cid > 0
             title.value = collection.title ?: ""
             coverUrl.value = collection.cover
             siteName.value = siteTitle ?: ""
@@ -173,11 +183,28 @@ private fun CollectionDetailScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabTitles.size })
     val scope = rememberCoroutineScope()
     var fabExpanded by remember { mutableStateOf(false) }
+    // Hero top bar collapses as content scrolls up, expands back at top.
+    var heroFraction by remember { mutableFloatStateOf(1f) }
+    val heroAnim by animateFloatAsState(
+        targetValue = heroFraction,
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f),
+        label = "heroCollapse",
+    )
+    val heroScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -2f) heroFraction = 0f
+                else if (available.y > 2f) heroFraction = 1f
+                return Offset.Zero
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(MaterialTheme.colorScheme.surface)
+            .nestedScroll(heroScroll),
     ) {
         // Optional headless WebView for JS-rendered sites
         controller.headlessWebView.value?.let { wv ->
@@ -194,7 +221,7 @@ private fun CollectionDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height((76 + 134 * heroAnim).dp)
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 AsyncImage(
@@ -244,6 +271,23 @@ private fun CollectionDetailScreen(
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.4f))
+                            .clickable { callbacks.onFavor() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (controller.favored.value) HViewerIcons.Favorite
+                                          else HViewerIcons.FavoriteBorder,
+                            contentDescription = if (controller.favored.value) "已收藏" else "收藏",
+                            tint = if (controller.favored.value) Color(0xFFFF4D6D) else Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.4f))
                             .clickable { callbacks.onRefresh() },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -257,6 +301,7 @@ private fun CollectionDetailScreen(
                 }
                 Column(
                     modifier = Modifier
+                        .alpha(heroAnim)
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -555,7 +600,9 @@ private fun CollectionDetailScreen(
                     fabExpanded = false
                     callbacks.onOpenBrowser()
                 }
-                MiniActionRow(1, "收藏", HViewerIcons.Favorite) {
+                MiniActionRow(1, if (controller.favored.value) "已收藏" else "收藏",
+                    if (controller.favored.value) HViewerIcons.Favorite else HViewerIcons.FavoriteBorder,
+                    active = controller.favored.value) {
                     fabExpanded = false
                     callbacks.onFavor()
                 }
@@ -586,6 +633,7 @@ private fun MiniActionRow(
     index: Int,
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(modifier = Modifier.staggerEnter(index, replayKey = label), verticalAlignment = Alignment.CenterVertically) {
@@ -607,8 +655,10 @@ private fun MiniActionRow(
         Spacer(Modifier.width(8.dp))
         SmallFloatingActionButton(
             onClick = onClick,
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            containerColor = if (active) Color(0xFFFF4D6D)
+                             else MaterialTheme.colorScheme.primaryContainer,
+            contentColor = if (active) Color.White
+                           else MaterialTheme.colorScheme.onPrimaryContainer,
         ) {
             Icon(
                 imageVector = icon,

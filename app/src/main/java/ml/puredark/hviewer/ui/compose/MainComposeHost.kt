@@ -20,6 +20,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ripple
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -194,7 +196,7 @@ private fun MainScreen(
             expandingItem = item
             expandingRect = rect
             scope.launch {
-                delay(380)
+                delay(430)
                 callbacks.onCollectionClick(item)
                 delay(600)
                 expandingItem = null
@@ -249,7 +251,10 @@ private fun MainScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { collapsedGroups[group.gid] = !collapsed }
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = ripple(color = MaterialTheme.colorScheme.primary),
+                                            ) { collapsedGroups[group.gid] = !collapsed }
                                             .padding(horizontal = 20.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -299,6 +304,8 @@ private fun MainScreen(
                                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                                         .clip(RoundedCornerShape(14.dp))
                                                         .combinedClickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = ripple(color = MaterialTheme.colorScheme.primary),
                                                             onClick = {
                                                                 scope.launch { drawerState.close() }
                                                                 callbacks.onSelectSite(site)
@@ -530,7 +537,9 @@ private fun MainScreen(
                 }
             },
         ) { innerPadding ->
-            Box(
+            PullToRefreshBox(
+                isRefreshing = controller.loading.value,
+                onRefresh = { callbacks.onRefresh() },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -665,12 +674,12 @@ private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val fullW = with(density) { maxWidth.toPx() }
-        val fullH = with(density) { maxHeight.toPx() }
+        val fullH = with(density) { 210.dp.toPx() }
         fun lerp(a: Float, b: Float) = a + (b - a) * p
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f * p)),
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = p)),
         )
         AsyncImage(
             model = item.cover,
@@ -719,7 +728,7 @@ private fun CircleTopBtn(
             .size(40.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -742,7 +751,7 @@ private fun DrawerFooterRow(
         modifier = Modifier
             .pressScale(interaction, pressedScale = 0.96f)
             .fillMaxWidth()
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -776,7 +785,7 @@ private fun ListCollectionCard(
             .fillMaxWidth()
             .clip(shape)
             .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -860,7 +869,7 @@ private fun GridCollectionCard(
             .fillMaxWidth()
             .clip(shape)
             .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onClick),
     ) {
         Column {
             Box(

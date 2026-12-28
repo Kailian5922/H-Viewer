@@ -460,6 +460,7 @@ public class CollectionActivity extends BaseActivity {
         } else {
             showSnackBar("图册已收藏！");
         }
+        if (composeController != null) composeController.getFavored().setValue(true);
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
