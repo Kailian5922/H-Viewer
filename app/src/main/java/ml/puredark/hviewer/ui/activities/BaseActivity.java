@@ -34,6 +34,7 @@ import ml.puredark.hviewer.download.DownloadService;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
 import ml.puredark.hviewer.libraries.swipeback.dispatchactivity.SwipeBackActivity;
+import ml.puredark.hviewer.ui.PrivacyGuard;
 import ml.puredark.hviewer.ui.customs.AnimationOnActivity;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
@@ -302,6 +303,16 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
         }
         if (appBar != null)
             appBar.addOnOffsetChangedListener(this);
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Home/recents press: cover with the frosted blur before onPause
+        // so the leaving transition does not show the page. (The recents
+        // card itself is covered by PrivacyGuard disabling the system
+        // snapshot, which is captured before either callback.)
+        PrivacyGuard.coverForBackground(this);
     }
 
     @Override

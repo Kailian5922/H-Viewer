@@ -28,11 +28,16 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil;
  * Privacy switches (both default on, toggled in 应用解锁 settings):
  * - 回前台验证: when the whole app went to background and comes back,
  *   LockActivity is shown again on top of the current page.
- * - 后台卡片模糊: on pause a blurred snapshot of the current page (plus a
- *   theme-surface tint) is laid over the window, so the recents card
- *   shows a frosted blur instead of the content; removed on resume, so
- *   foreground screenshots and recording stay allowed (FLAG_SECURE or
- *   setRecentsScreenshotEnabled(false) would blank the card instead).
+ * - 后台卡片模糊: the system captures the recents snapshot before
+ *   onPause on gesture-nav OEMs (verified on Honor: a blur overlay added
+ *   in onPause never reaches the card, content stayed fully readable),
+ *   and Android has no API to hand the system a replacement thumbnail.
+ *   So the reliable cover is setRecentsScreenshotEnabled(false): the
+ *   card becomes the solid theme surface from the TaskDescription
+ *   (dark in dark mode) with the app name, while foreground screenshots
+ *   stay allowed (unlike FLAG_SECURE). A frosted blur overlay is still
+ *   laid over the window from onUserLeaveHint/onPause so the leaving
+ *   transition and the return frame show blur instead of content.
  */
 public final class PrivacyGuard {
 
@@ -67,11 +72,14 @@ public final class PrivacyGuard {
         if (activity == null || activity.getWindow() == null) return;
         // Never FLAG_SECURE: it also blocks foreground screenshots.
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        // Recents screenshot stays enabled: the blur overlay added on
-        // pause is what the card captures. Disabling it would blank the
-        // card (solid white/dark) instead of showing the blur.
+        // The recents snapshot is captured before onPause (Honor gesture
+        // recents), so no overlay we add can reliably get into the card.
+        // Disabling the recents screenshot is the only cover the system
+        // honours at capture time: the card falls back to the solid
+        // TaskDescription color below (theme surface, dark in dark
+        // mode). Foreground screenshots/recording are unaffected.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.setRecentsScreenshotEnabled(true);
+            activity.setRecentsScreenshotEnabled(!isSecureScreenEnabled(activity));
         }
         // Recents card: without an explicit task description some OEM
         // recents (Honor) fall back to the package name for the title and
@@ -113,16 +121,7 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityPaused(Activity activity) {
-                // The ML Kit delegate activity is a transparent trampoline
-                // to the Play services scanner; an opaque blur cover on its
-                // window can sit over the scanner UI. Never cover it.
-                if (activity.getClass().getName().contains("GmsBarcodeScanningDelegateActivity")) {
-                    return;
-                }
-                // Cover before the system snapshots the task for recents.
-                if (isSecureScreenEnabled(activity)) {
-                    showBlurOverlay(activity);
-                }
+                coverForBackground(activity);
             }
 
             @Override
@@ -149,6 +148,27 @@ public final class PrivacyGuard {
     }
 
     private static final String BLUR_OVERLAY_TAG = "privacy_blur_overlay";
+
+    /**
+     * Cover the window with the frosted blur as early as possible.
+     * Called from BaseActivity.onUserLeaveHint (home/recents press,
+     * before onPause) and from onActivityPaused as a backstop, so the
+     * leaving transition itself shows blur. The recents card proper is
+     * covered by setRecentsScreenshotEnabled(false) in applySecureFlag,
+     * because the system snapshot predates both callbacks on Honor.
+     */
+    public static void coverForBackground(Activity activity) {
+        if (activity == null) return;
+        // The ML Kit delegate activity is a transparent trampoline to
+        // the Play services scanner; an opaque blur cover on its window
+        // can sit over the scanner UI. Never cover it.
+        if (activity.getClass().getName().contains("GmsBarcodeScanningDelegateActivity")) {
+            return;
+        }
+        if (isSecureScreenEnabled(activity)) {
+            showBlurOverlay(activity);
+        }
+    }
 
     /**
      * Frosted-glass cover for the recents card: snapshot the decor view
@@ -209,6 +229,14 @@ public final class PrivacyGuard {
             ((ViewGroup) decor).addView(overlay, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
+            // Measure/layout synchronously so the very next traversal
+            // during the leaving transition already draws the cover
+            // instead of scheduling it after the window freezes.
+            overlay.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            overlay.layout(0, 0, width, height);
+            decor.invalidate();
         } catch (Throwable ignored) {
             // Never let the privacy cover crash the app.
         }
