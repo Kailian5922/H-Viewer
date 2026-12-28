@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -329,23 +330,35 @@ private fun CollectionDetailScreen(
                 }
             }
 
-            HorizontalPager(
-                state = pagerState,
+            PullToRefreshBox(
+                isRefreshing = controller.loading.value,
+                onRefresh = { callbacks.onRefresh() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
+            ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
             ) { page ->
                 when (tabTitles.getOrNull(page)) {
                     "目录" -> {
                         val picCount = controller.pictures.size
                         val vidCount = controller.videos.size
                         if (picCount == 0 && vidCount == 0 && !controller.loading.value) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "暂无内容",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            LazyColumn(Modifier.fillMaxSize()) {
+                                item {
+                                    Box(
+                                        Modifier.fillParentMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "暂无内容，下拉刷新",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             LazyVerticalGrid(
@@ -497,12 +510,19 @@ private fun CollectionDetailScreen(
 
                     "评论" -> {
                         if (controller.comments.isEmpty()) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "暂无评论",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            LazyColumn(Modifier.fillMaxSize()) {
+                                item {
+                                    Box(
+                                        Modifier.fillParentMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "暂无评论，下拉刷新",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             LazyColumn(
@@ -550,6 +570,7 @@ private fun CollectionDetailScreen(
                         }
                     }
                 }
+            }
             }
         }
 
