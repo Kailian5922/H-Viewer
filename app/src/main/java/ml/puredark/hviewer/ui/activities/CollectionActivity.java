@@ -151,9 +151,15 @@ public class CollectionActivity extends BaseActivity {
 
             @Override
             public void onTagClick(Tag tag) {
+                // MainActivity records this detail in its nav stack so
+                // back from the tag search returns here. temp/temp2 may
+                // have been cleared by the picture viewer, so reset them.
+                HViewerApplication.temp = site;
+                HViewerApplication.temp2 = collection;
                 Intent intent = new Intent(CollectionActivity.this, MainActivity.class);
                 intent.setAction("search");
                 intent.putExtra("tag", tag);
+                intent.putExtra("returnToCollection", true);
                 startActivity(intent);
                 finish();
             }

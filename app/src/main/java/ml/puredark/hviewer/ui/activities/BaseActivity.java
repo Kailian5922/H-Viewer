@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.RequiresApi;
 import com.google.android.material.appbar.AppBarLayout;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
@@ -70,6 +71,20 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // targetSdk 36 enables predictive back by default: the system
+        // gesture no longer calls onBackPressed(), it goes through the
+        // dispatcher and finishes the activity directly (MainActivity's
+        // nav-stack restore and double-back-exit never ran, so a tag
+        // search exited the app). Route dispatcher back events into the
+        // existing onBackPressed() overrides. Compose BackHandlers and
+        // dialogs register later, so they still take precedence (LIFO).
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                BaseActivity.this.onBackPressed();
+            }
+        });
 
         // Status bar follows theme surface (Main/Collection manage their own hero bar)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M

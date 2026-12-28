@@ -85,6 +85,10 @@ public class MainActivity extends BaseActivity {
         boolean onePage;
         boolean endReached;
         List<Collection> collections;
+        // Non-null: this entry is a collection detail page that was
+        // cleared when its tag search jumped back to MainActivity
+        // (singleTask). Back reopens the detail instead of a list.
+        Collection reopenCollection;
     }
 
     private final Deque<NavState> navStack = new ArrayDeque<>();
@@ -108,9 +112,37 @@ public class MainActivity extends BaseActivity {
         while (navStack.size() > 30) navStack.removeLast();
     }
 
+    private void pushCollectionNavState(Site site, Collection collection) {
+        if (site == null || collection == null) return;
+        NavState st = new NavState();
+        st.site = site;
+        st.reopenCollection = collection;
+        navStack.push(st);
+        while (navStack.size() > 30) navStack.removeLast();
+    }
+
     private boolean restorePreviousNavState() {
         NavState st = navStack.poll();
         if (st == null || st.site == null) return false;
+        if (st.reopenCollection != null) {
+            // Tag search came from this detail page. Restore the list
+            // underneath first, then reopen the detail on top of it, so
+            // back from the detail lands on that list (not the search).
+            NavState under = navStack.peek();
+            if (under != null && under.reopenCollection == null && under.site != null) {
+                navStack.poll();
+                applyNavState(under);
+            }
+            HViewerApplication.temp = st.site;
+            HViewerApplication.temp2 = st.reopenCollection;
+            startActivity(new Intent(this, CollectionActivity.class));
+            return true;
+        }
+        applyNavState(st);
+        return true;
+    }
+
+    private void applyNavState(NavState st) {
         fetchGeneration++; // drop in-flight results for the page we leave
         coverRequests.clear();
         currSite = st.site;
@@ -134,7 +166,6 @@ public class MainActivity extends BaseActivity {
         if (st.collections != null) collectionList.addAll(st.collections);
         composeController.setCollections(collectionList);
         if (collectionList.isEmpty()) resetAndFetch();
-        return true;
     }
 
     @Override
@@ -363,12 +394,26 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    // Tag search: back should return to the detail page the tag was
+    // tapped on, then to the list under it. MainActivity is singleTask,
+    // so arriving here cleared that detail activity; record it in the
+    // nav stack (temp/temp2 still hold its site/collection).
+    private void pushTagReturnStates(Intent intent) {
+        pushCurrentNavState();
+        if (intent.getBooleanExtra("returnToCollection", false)
+                && HViewerApplication.temp instanceof Site
+                && HViewerApplication.temp2 instanceof Collection) {
+            pushCollectionNavState((Site) HViewerApplication.temp,
+                    (Collection) HViewerApplication.temp2);
+        }
+    }
+
     private void handleTagIntent(Intent intent) {
         Object obj = intent.getSerializableExtra("tag");
         if (obj instanceof Tag && currSite != null) {
             Tag tag = (Tag) obj;
             if (!TextUtils.isEmpty(tag.url)) {
-                pushCurrentNavState();
+                pushTagReturnStates(intent);
                 currCategory = null;
                 composeController.getSelectedCategoryKey().setValue(null);
                 isSearchMode = false;
@@ -377,7 +422,7 @@ public class MainActivity extends BaseActivity {
                 composeController.getCurrentTitle().setValue(currSite.title + " · " + tag.title);
                 resetAndFetch();
             } else if (!TextUtils.isEmpty(tag.title) && !TextUtils.isEmpty(currSite.searchUrl)) {
-                pushCurrentNavState();
+                pushTagReturnStates(intent);
                 currCategory = null;
                 composeController.getSelectedCategoryKey().setValue(null);
                 isSearchMode = true;

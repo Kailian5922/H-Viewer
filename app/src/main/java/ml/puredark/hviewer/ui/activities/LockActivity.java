@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 
 import java.util.List;
@@ -35,6 +36,15 @@ public class LockActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Predictive back (targetSdk 36) bypasses onBackPressed(); route
+        // the gesture through it so relock still sends the task home
+        // instead of finishing and revealing content.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                LockActivity.this.onBackPressed();
+            }
+        });
         relock = getIntent() != null && getIntent().getBooleanExtra(EXTRA_RELOCK, false);
 
         int lockMethod = LockMethodFragment.getCurrentLockMethod(this);
