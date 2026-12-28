@@ -124,6 +124,7 @@ object MainComposeHost {
         fun onSiteLogin(site: Site)
         fun onSiteEdit(site: Site)
         fun onSiteDelete(site: Site)
+        fun onSiteGroupDelete(group: SiteGroup)
         fun onSelectCategory(category: Category)
         fun onCollectionClick(collection: Collection)
         fun onRefresh()
@@ -222,6 +223,10 @@ private fun MainScreen(
     // trips PrivacyGuard's blur cover and blacks out the page behind.
     var siteActionsTarget by remember { mutableStateOf<Site?>(null) }
     var siteDeleteTarget by remember { mutableStateOf<Site?>(null) }
+    // Long-press a drawer group header to delete the group together
+    // with its sites; carries the site count for the confirm message.
+    var groupDeleteTarget by remember { mutableStateOf<Pair<SiteGroup, Int>?>(null) }
+    var lastGroupLongClickAt by remember { mutableStateOf(0L) }
     // A long press must never also select the site (that reloads its home
     // page and kicks the user out of the current category/scroll).
     var lastSiteLongClickAt by remember { mutableStateOf(0L) }
@@ -293,10 +298,24 @@ private fun MainScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable(
+                                            .combinedClickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = ripple(color = MaterialTheme.colorScheme.primary),
-                                            ) { toggleGroupCollapsed(group.gid) }
+                                                onClick = {
+                                                    if (System.currentTimeMillis() - lastGroupLongClickAt > 800) {
+                                                        toggleGroupCollapsed(group.gid)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    // Keep the drawer open behind the
+                                                    // confirm sheet, same as site
+                                                    // long-press; cancelling returns
+                                                    // to the sidebar unchanged.
+                                                    lastGroupLongClickAt =
+                                                        System.currentTimeMillis()
+                                                    groupDeleteTarget = Pair(group, sites.size)
+                                                },
+                                            )
                                             .padding(horizontal = 20.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -760,6 +779,17 @@ private fun MainScreen(
             },
         )
     }
+    groupDeleteTarget?.let { target ->
+        GroupDeleteConfirmSheet(
+            group = target.first,
+            siteCount = target.second,
+            onDismiss = { groupDeleteTarget = null },
+            onConfirm = {
+                groupDeleteTarget = null
+                callbacks.onSiteGroupDelete(target.first)
+            },
+        )
+    }
     }
 
 }
@@ -934,6 +964,62 @@ private fun SiteDeleteConfirmSheet(
                 ) {
                     Text(
                         text = "确定要删除「${site.title ?: "站点"}」吗？",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp, lineHeight = 20.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
+                SheetFooterButtons(
+                    cancelText = "取消",
+                    confirmText = "删除",
+                    destructive = true,
+                    onCancel = onDismiss,
+                    onConfirm = onConfirm,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupDeleteConfirmSheet(
+    group: SiteGroup,
+    siteCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    SiteSheetScrim(onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = HViewerTheme.extendedColors.oiSurface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.sheetEnter().fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                Text(
+                    text = "删除分类",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = HViewerTheme.extendedColors.oiFill,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (siteCount > 0) {
+                            "确定要删除分类「${group.title ?: "未分组"}」吗？" +
+                                "里面的 $siteCount 个站点也会一起删除，删除后无法恢复。"
+                        } else {
+                            "确定要删除空分类「${group.title ?: "未分组"}」吗？删除后无法恢复。"
+                        },
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp, lineHeight = 20.sp,
                         ),

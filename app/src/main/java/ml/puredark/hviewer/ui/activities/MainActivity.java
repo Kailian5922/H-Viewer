@@ -181,6 +181,32 @@ public class MainActivity extends BaseActivity {
             }
 
             @Override
+            public void onSiteGroupDelete(SiteGroup group) {
+                // Delete the group together with its sites (confirmed in
+                // the sheet). Only reselect a site when the current one
+                // was inside the deleted group; otherwise just refresh
+                // the drawer list so browsing is not interrupted.
+                boolean currentDeleted = false;
+                if (currSite != null) {
+                    for (Pair<SiteGroup, List<Site>> pair : siteHolder.getSites()) {
+                        if (pair.first != null && pair.first.gid == group.gid
+                                && pair.second != null) {
+                            for (Site s : pair.second) {
+                                if (s.sid == currSite.sid) currentDeleted = true;
+                            }
+                        }
+                    }
+                }
+                siteHolder.deleteSiteGroup(group);
+                if (currentDeleted) {
+                    currSite = null;
+                    loadSitesAndSelectInitial();
+                } else {
+                    composeController.setSites(siteHolder.getSites());
+                }
+            }
+
+            @Override
             public void onSelectCategory(Category category) {
                 if (currCategory == null || !TextUtils.equals(currUrl, category.url))
                     pushCurrentNavState();
