@@ -301,16 +301,12 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        // Earliest reliable signal that the window is leaving the
-        // foreground (recents gesture, shade, external activity):
-        // cover with the frosted blur now, while frames are still
-        // being composited, so the recents card captures the blur.
-        // Regaining focus (shade closed, dialog dismissed) uncovers.
-        if (hasFocus) {
-            PrivacyGuard.uncover(this);
-        } else {
-            PrivacyGuard.coverForBackground(this);
-        }
+        // Focus loss alone is not leaving the app: our own dialogs /
+        // popups and the shade steal window focus while the activity
+        // stays resumed. PrivacyGuard tracks that as an overlay state
+        // and only covers on a real leave (onUserLeaveHint/onPause),
+        // so in-app dialogs no longer black out the page behind them.
+        PrivacyGuard.onWindowFocusChanged(this, hasFocus);
     }
 
     @Override

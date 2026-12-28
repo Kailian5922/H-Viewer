@@ -10,6 +10,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -17,6 +19,11 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import androidx.core.content.ContextCompat;
+
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.helpers.FastBlur;
@@ -29,10 +36,15 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil;
  * - 回前台验证: when the whole app went to background and comes back,
  *   LockActivity is shown again on top of the current page.
  * - 后台卡片模糊: a frosted blur overlay (downscaled snapshot of the
- *   page, stack-blurred, light theme tint) is laid over the window as
- *   early as possible -- on window-focus loss (recents gesture / shade /
- *   external activity, well before onPause), onUserLeaveHint and
- *   onPause as backstops -- and removed on focus regain / resume. The
+ *   page, stack-blurred, light theme tint) is laid over the window when
+ *   the app as a whole leaves the foreground (onUserLeaveHint /
+ *   onPause) and removed on focus regain / resume. Window-focus loss
+ *   alone does NOT cover: the app's own dialogs / popups / the shade
+ *   also steal window focus while the activity stays resumed, and
+ *   covering then blacks out the page behind our own dialog. Focus
+ *   loss is tracked as an "overlay" state instead (see
+ *   onWindowFocusChanged) and only escalates to a cover if the
+ *   activity actually pauses. The
  *   recents screenshot stays ENABLED so the card captures that blurred
  *   frame: disabling it (setRecentsScreenshotEnabled(false)) only
  *   yields a solid-color card, which is not the wanted effect.
@@ -44,6 +56,19 @@ public final class PrivacyGuard {
     private static boolean wentBackground = false;
     private static boolean installed = false;
     private static long suppressRelockUntil = 0;
+
+    // Overlay state tracking: an activity that lost window focus but is
+    // still resumed has an in-app overlay on top (our own AlertDialog /
+    // PopupWindow / Compose dialog window) or the system shade -- the
+    // app as a whole is still in the foreground, so no cover. Only a
+    // real pause / user-leave means the app left.
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final long OVERLAY_CONFIRM_MS = 450;
+    private static final Set<Activity> resumedActivities =
+            Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<Activity> overlayActivities =
+            Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Map<Activity, Runnable> pendingCoverChecks = new WeakHashMap<>();
 
     /**
      * The Google code scanner is an external activity: leaving for it and
@@ -111,6 +136,9 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityResumed(Activity activity) {
+                resumedActivities.add(activity);
+                overlayActivities.remove(activity);
+                cancelPendingCoverCheck(activity);
                 hideBlurOverlay(activity);
                 // Re-apply so toggling the switch takes effect on pages
                 // already sitting in the back stack.
@@ -119,6 +147,9 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityPaused(Activity activity) {
+                resumedActivities.remove(activity);
+                overlayActivities.remove(activity);
+                cancelPendingCoverCheck(activity);
                 coverForBackground(activity);
             }
 
@@ -141,6 +172,9 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityDestroyed(Activity activity) {
+                resumedActivities.remove(activity);
+                overlayActivities.remove(activity);
+                cancelPendingCoverCheck(activity);
             }
         });
     }
@@ -148,13 +182,55 @@ public final class PrivacyGuard {
     private static final String BLUR_OVERLAY_TAG = "privacy_blur_overlay";
 
     /**
-     * Cover the window with the frosted blur as early as possible.
-     * Called from BaseActivity.onWindowFocusChanged(false) (recents
-     * gesture / notification shade / external activity -- this fires
-     * while the window is still being composited, giving the overlay
-     * real frames before the system snapshot), onUserLeaveHint and
-     * onActivityPaused as backstops. The recents screenshot is left
-     * enabled so the card shows this blur.
+     * Window-focus tracking (called from BaseActivity). Focus loss
+     * while the activity stays resumed means an in-app overlay window
+     * took focus -- our own AlertDialog / popup / the shade -- so the
+     * app is still foreground as a whole: record the overlay state and
+     * do NOT cover (covering here is what blacked out the page behind
+     * our own dialogs). A delayed check escalates to a cover only if
+     * the activity has actually paused by then; onUserLeaveHint /
+     * onActivityPaused cover immediately on a real leave anyway.
+     * Focus regain clears the overlay state and uncovers.
+     */
+    public static void onWindowFocusChanged(Activity activity, boolean hasFocus) {
+        if (activity == null) return;
+        if (hasFocus) {
+            overlayActivities.remove(activity);
+            cancelPendingCoverCheck(activity);
+            uncover(activity);
+            return;
+        }
+        if (!resumedActivities.contains(activity)) {
+            // Already pausing/paused: the app is leaving, cover now.
+            coverForBackground(activity);
+            return;
+        }
+        overlayActivities.add(activity);
+        cancelPendingCoverCheck(activity);
+        Runnable check = () -> {
+            pendingCoverChecks.remove(activity);
+            if (!resumedActivities.contains(activity)) {
+                overlayActivities.remove(activity);
+                coverForBackground(activity);
+            }
+            // Still resumed after the grace period: in-app overlay or
+            // shade. Stay uncovered; focus regain / pause will resolve.
+        };
+        pendingCoverChecks.put(activity, check);
+        MAIN.postDelayed(check, OVERLAY_CONFIRM_MS);
+    }
+
+    private static void cancelPendingCoverCheck(Activity activity) {
+        Runnable pending = pendingCoverChecks.remove(activity);
+        if (pending != null) MAIN.removeCallbacks(pending);
+    }
+
+    /**
+     * Cover the window with the frosted blur when the app leaves the
+     * foreground. Called from onUserLeaveHint (Home/recents press,
+     * before onPause) and onActivityPaused. The recents screenshot is
+     * left enabled so the card shows this blur where the OEM captures
+     * it.
      */
     public static void coverForBackground(Activity activity) {
         if (activity == null) return;
