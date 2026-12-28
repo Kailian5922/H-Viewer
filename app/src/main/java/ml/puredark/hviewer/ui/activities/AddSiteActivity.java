@@ -7,8 +7,13 @@ import android.util.Log;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
-import com.google.zxing.integration.android.IntentIntegrator;
-import com.google.zxing.integration.android.IntentResult;
+import com.google.android.gms.common.moduleinstall.ModuleInstall;
+import com.google.android.gms.common.moduleinstall.ModuleInstallClient;
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
@@ -67,13 +72,73 @@ public class AddSiteActivity extends BaseActivity {
     }
 
     private void scan() {
-        IntentIntegrator integrator = new IntentIntegrator(AddSiteActivity.this);
-        integrator.setCaptureActivity(MyCaptureActivity.class);
-        integrator.setOrientationLocked(true);
-        integrator.setPrompt("请扫描二维码");
-        integrator.addExtra("SCAN_WIDTH", 480);
-        integrator.addExtra("SCAN_HEIGHT", 480);
-        integrator.initiateScan(IntentIntegrator.QR_CODE_TYPES);
+        // Google Code Scanner (ML Kit via Play services): system UI, no camera permission.
+        GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .enableAutoZoom()
+                .build();
+        GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(this, options);
+        ModuleInstallClient moduleInstallClient = ModuleInstall.getClient(this);
+        moduleInstallClient.areModulesAvailable(scanner)
+                .addOnSuccessListener(response -> {
+                    if (response.areModulesAvailable()) {
+                        startGoogleScan(scanner);
+                    } else {
+                        showSnackBar("正在下载 Google 扫码组件，请稍候再试");
+                        ModuleInstallRequest request = ModuleInstallRequest.newBuilder()
+                                .addApi(scanner)
+                                .build();
+                        moduleInstallClient.installModules(request)
+                                .addOnSuccessListener(r -> startGoogleScan(scanner))
+                                .addOnFailureListener(e ->
+                                        showSnackBar("扫码组件下载失败，请检查 Google Play 服务"));
+                    }
+                })
+                .addOnFailureListener(e -> startGoogleScan(scanner));
+    }
+
+    private void startGoogleScan(GmsBarcodeScanner scanner) {
+        scanner.startScan()
+                .addOnSuccessListener(barcode -> {
+                    String contents = barcode.getRawValue();
+                    if (contents == null || contents.isEmpty()) {
+                        showSnackBar("未识别到二维码内容");
+                        return;
+                    }
+                    Log.d("AddSiteActivity", "scanned: " + contents);
+                    handleScannedContent(contents.trim());
+                })
+                .addOnCanceledListener(() -> {
+                    // user backed out of the Google scanner UI
+                })
+                .addOnFailureListener(e ->
+                        showSnackBar("扫码失败：" + e.getMessage()));
+    }
+
+    private void handleScannedContent(String contents) {
+        if (contents.startsWith("{")) {
+            Site newSite = parseSite(contents);
+            if (newSite == null) return;
+            composeController.fillFromSite(newSite);
+            composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+            return;
+        }
+        HViewerHttpClient.get(contents, null, new HViewerHttpClient.OnResponseListener() {
+            @Override
+            public void onSuccess(String contentType, Object result) {
+                final Site newSite = parseSite((String) result);
+                if (newSite == null) return;
+                runOnUiThread(() -> {
+                    composeController.fillFromSite(newSite);
+                    composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+                });
+            }
+
+            @Override
+            public void onFailure(HViewerHttpClient.HttpError error) {
+                showSnackBar(error.getErrorString());
+            }
+        });
     }
 
     private void submit(Site newSite) {
@@ -113,32 +178,6 @@ public class AddSiteActivity extends BaseActivity {
         HViewerApplication.temp = newSite;
         setResult(RESULT_OK, new Intent());
         finish();
-    }
-
-    @Override
-    public void onActivityResult(int requestCode, int resultCode, Intent intent) {
-        super.onActivityResult(requestCode, resultCode, intent);
-        IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, intent);
-        if (result != null && result.getContents() != null) {
-            String url = result.getContents();
-            Log.d("AddSiteActivity", "url:" + url);
-            HViewerHttpClient.get(url, null, new HViewerHttpClient.OnResponseListener() {
-                @Override
-                public void onSuccess(String contentType, Object result) {
-                    final Site newSite = parseSite((String) result);
-                    if (newSite == null) return;
-                    runOnUiThread(() -> {
-                        composeController.fillFromSite(newSite);
-                        composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
-                    });
-                }
-
-                @Override
-                public void onFailure(HViewerHttpClient.HttpError error) {
-                    showSnackBar(error.getErrorString());
-                }
-            });
-        }
     }
 
     private Site parseSite(String json) {
