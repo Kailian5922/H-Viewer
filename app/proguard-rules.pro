@@ -131,3 +131,11 @@
 -keep class com.google.zxing.** { *; }
 -dontwarn com.journeyapps.barcodescanner.**
 -dontwarn com.google.zxing.**
+
+# Google Code Scanner (ML Kit via Play services): component registrars are
+# discovered dynamically through the manifest, R8 full mode can strip them
+# and startScan then hangs with no UI and no callback.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**

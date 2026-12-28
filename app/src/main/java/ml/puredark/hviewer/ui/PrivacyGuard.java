@@ -39,6 +39,16 @@ public final class PrivacyGuard {
     private static int startedCount = 0;
     private static boolean wentBackground = false;
     private static boolean installed = false;
+    private static long suppressRelockUntil = 0;
+
+    /**
+     * The Google code scanner is an external activity: leaving for it and
+     * coming back counts as background->foreground, which would relock over
+     * the page the scan result lands on. Suppress one relock cycle.
+     */
+    public static void suppressNextRelock() {
+        suppressRelockUntil = System.currentTimeMillis() + 5 * 60 * 1000;
+    }
 
     private PrivacyGuard() {
     }
@@ -103,6 +113,12 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityPaused(Activity activity) {
+                // The ML Kit delegate activity is a transparent trampoline
+                // to the Play services scanner; an opaque blur cover on its
+                // window can sit over the scanner UI. Never cover it.
+                if (activity.getClass().getName().contains("GmsBarcodeScanningDelegateActivity")) {
+                    return;
+                }
                 // Cover before the system snapshots the task for recents.
                 if (isSecureScreenEnabled(activity)) {
                     showBlurOverlay(activity);
@@ -213,6 +229,10 @@ public final class PrivacyGuard {
 
     private static void maybeRelock(Activity activity) {
         if (activity instanceof LockActivity) return;
+        if (System.currentTimeMillis() < suppressRelockUntil) {
+            suppressRelockUntil = 0;
+            return;
+        }
         if (!isRelockEnabled(activity)) return;
         if (!LockActivity.isSetLockMethod(activity)) return;
         Intent intent = new Intent(activity, LockActivity.class);
