@@ -78,6 +78,12 @@ public class MyOkHttpNetworkFetcher extends
             }
         } catch (Exception e) {
         }
+        // Anti-hotlink fallback when caller registered no Referer (pximg 403s without).
+        String host = uri.getHost();
+        if (host != null && (host.equals("pximg.net") || host.endsWith(".pximg.net"))
+                && (headerStr == null || !headerStr.contains("pixiv.net"))) {
+            builder.addHeader("Referer", "https://www.pixiv.net/");
+        }
         final Request request = builder
                 .cacheControl(new CacheControl.Builder().noStore().build())
                 .header("User-Agent", HViewerApplication.mContext.getResources().getString(R.string.UA))

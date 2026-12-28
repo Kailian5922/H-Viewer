@@ -84,6 +84,7 @@ object CoilSetup {
             builder.header("User-Agent", context.resources.getString(R.string.UA))
         }
         var hasCookie = request.header("Cookie") != null
+        var hasReferer = request.header("Referer") != null
         try {
             val headerStr = MyOkHttpNetworkFetcher.headers[Uri.parse(request.url.toString())]
             if (!headerStr.isNullOrEmpty()) {
@@ -93,11 +94,23 @@ object CoilSetup {
                     if (!v.isNullOrEmpty() && request.header(key) == null) {
                         builder.header(key, v)
                         if (key.equals("Cookie", ignoreCase = true)) hasCookie = true
+                        if (key.equals("Referer", ignoreCase = true)) hasReferer = true
                     }
                 }
             }
         } catch (e: Exception) {
             // 头解析失败不影响加载
+        }
+        // Compose AsyncImage never registers per-image headers, so anti-hotlink
+        // CDNs get no Referer and 403 (i.pximg.net is the classic case: Pixiv
+        // covers/gallery all blank). Fill in the site referer by image host.
+        if (!hasReferer) {
+            val host = request.url.host
+            val referer = when {
+                host == "pximg.net" || host.endsWith(".pximg.net") -> "https://www.pixiv.net/"
+                else -> null
+            }
+            if (referer != null) builder.header("Referer", referer)
         }
         if (!hasCookie) {
             try {
