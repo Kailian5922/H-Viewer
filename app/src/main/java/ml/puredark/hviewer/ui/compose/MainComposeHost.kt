@@ -10,8 +10,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -233,72 +235,95 @@ private fun MainScreen(
                             val group = pair.first
                             val sites = pair.second ?: emptyList()
                             val collapsed = collapsedGroups[group.gid] == true
+                            // One item per group: collapse animates the group's
+                            // height (expand/shrinkVertically), so groups below
+                            // follow the shrinking bottom edge in layout instead
+                            // of snapping up over still-fading site rows.
                             item(key = "sg_${group.gid}") {
-                                val chevron by animateFloatAsState(
-                                    targetValue = if (collapsed) -90f else 0f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    label = "groupChevron",
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { collapsedGroups[group.gid] = !collapsed }
-                                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = group.title ?: "未分组",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
+                                Column {
+                                    val chevron by animateFloatAsState(
+                                        targetValue = if (collapsed) -90f else 0f,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        label = "groupChevron",
                                     )
-                                    Text(
-                                        text = "${sites.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = HViewerIcons.ExpandMore,
-                                        contentDescription = if (collapsed) "展开" else "收起",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp).rotate(chevron),
-                                    )
-                                }
-                            }
-                            if (!collapsed) itemsIndexed(sites, key = { _, s -> "site_${s.sid}" }) { siteIdx, site ->
-                                val selected = site.sid == controller.currentSiteId.value
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier
-                                        .animateItem()
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 2.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .combinedClickable(
-                                            onClick = {
-                                                scope.launch { drawerState.close() }
-                                                callbacks.onSelectSite(site)
-                                            },
-                                            onLongClick = {
-                                                scope.launch { drawerState.close() }
-                                                callbacks.onSiteLongClick(site)
-                                            },
-                                        ),
-                                ) {
-                                    Text(
-                                        text = site.title ?: "站点",
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        ),
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { collapsedGroups[group.gid] = !collapsed }
+                                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = group.title ?: "未分组",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "${sites.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = HViewerIcons.ExpandMore,
+                                            contentDescription = if (collapsed) "展开" else "收起",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp).rotate(chevron),
+                                        )
+                                    }
+                                    AnimatedVisibility(
+                                        visible = !collapsed,
+                                        enter = expandVertically(
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        ) + fadeIn(tween(180)),
+                                        exit = shrinkVertically(
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        ) + fadeOut(tween(150)),
+                                    ) {
+                                        Column {
+                                            sites.forEach { site ->
+                                                val selected = site.sid == controller.currentSiteId.value
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                                    else MaterialTheme.colorScheme.surface,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                scope.launch { drawerState.close() }
+                                                                callbacks.onSelectSite(site)
+                                                            },
+                                                            onLongClick = {
+                                                                scope.launch { drawerState.close() }
+                                                                callbacks.onSiteLongClick(site)
+                                                            },
+                                                        ),
+                                                ) {
+                                                    Text(
+                                                        text = site.title ?: "站点",
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        ),
+                                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                        else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
