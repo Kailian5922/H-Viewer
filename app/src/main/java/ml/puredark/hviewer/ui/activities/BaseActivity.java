@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ShortcutManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -225,12 +224,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
         }
     }
 
-    @TargetApi(Build.VERSION_CODES.N_MR1)
-    public static void reportShortcutUsed(Context context, String shortcutId) {
-        if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            context.getSystemService(ShortcutManager.class).reportShortcutUsed(shortcutId);
-        }
-    }
 
     @Override
     public void onBackPressed() {

@@ -16,7 +16,6 @@ public class FavouriteActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        reportShortcutUsed(this, "scfavorites");
 
         Intent intent = getIntent();
         if (intent != null) {

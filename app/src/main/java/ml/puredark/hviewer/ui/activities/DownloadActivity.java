@@ -33,7 +33,6 @@ public class DownloadActivity extends BaseActivity {
         receiver = new MyDownloadReceiver();
         setDownloadReceiver(receiver);
 
-        reportShortcutUsed(this, "scdownload");
 
         Intent intent = getIntent();
         if (intent != null) {
