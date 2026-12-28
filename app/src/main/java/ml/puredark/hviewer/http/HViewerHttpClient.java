@@ -93,6 +93,63 @@ public class HViewerHttpClient {
         return sb.toString();
     }
 
+    /** Hosts whose WebView cookies may hold a Cloudflare clearance. */
+    private static final java.util.Set<String> challengeOrigins =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    private static String registrableDomain(String host) {
+        if (host == null) return "";
+        String[] parts = host.toLowerCase().split("\\.");
+        if (parts.length <= 2) return host.toLowerCase();
+        return parts[parts.length - 2] + "." + parts[parts.length - 1];
+    }
+
+    private static boolean isCloudflareCookie(String name) {
+        return "cf_clearance".equals(name) || name.startsWith("__cf");
+    }
+
+    /** Keep only Cloudflare clearance cookies from a Cookie header. */
+    private static String cloudflareCookiesOnly(String cookies) {
+        if (cookies == null || cookies.isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        for (String part : cookies.split(";")) {
+            String kv = part.trim();
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            String name = kv.substring(0, eq).trim();
+            if (!isCloudflareCookie(name)) continue;
+            if (out.length() > 0) out.append("; ");
+            out.append(kv);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Cloudflare clearance earned on any sibling host (e.g. the site itself)
+     * can be replayed to the image CDN in the same registrable domain. Only
+     * Cloudflare cookies are copied, never session cookies.
+     */
+    public static String cloudflareCookiesForHost(String host) {
+        String domain = registrableDomain(host);
+        if (domain.isEmpty()) return "";
+        String merged = "";
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            java.util.List<String> origins;
+            synchronized (challengeOrigins) {
+                origins = new java.util.ArrayList<>(challengeOrigins);
+            }
+            for (String origin : origins) {
+                android.net.Uri uri = android.net.Uri.parse(origin);
+                if (!domain.equals(registrableDomain(uri.getHost()))) continue;
+                String cookies = cloudflareCookiesOnly(cm.getCookie(origin + "/"));
+                if (!cookies.isEmpty()) merged = mergeCookies(merged, cookies);
+            }
+        } catch (Throwable ignored) {
+        }
+        return merged;
+    }
+
     /** Freshest cookies the login WebView holds for any of these URLs. */
     public static String webViewCookies(String... urls) {
         String merged = "";
@@ -102,6 +159,10 @@ public class HViewerHttpClient {
                 if (url == null || !url.startsWith("http")) continue;
                 String clean = url.replaceAll("\\{[^}]*\\}", "1");
                 merged = mergeCookies(merged, cm.getCookie(clean));
+                android.net.Uri uri = android.net.Uri.parse(clean);
+                if (uri.getScheme() != null && uri.getHost() != null) {
+                    challengeOrigins.add(uri.getScheme() + "://" + uri.getHost());
+                }
             }
         } catch (Throwable ignored) {
         }

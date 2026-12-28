@@ -109,7 +109,6 @@ object CoilSetup {
         if (!hasReferer) {
             val referer = when {
                 host == "pximg.net" || host.endsWith(".pximg.net") -> "https://www.pixiv.net/"
-                host == "donmai.us" || host.endsWith(".donmai.us") -> "https://danbooru.donmai.us/"
                 else -> null
             }
             if (referer != null) builder.header("Referer", referer)
@@ -123,14 +122,11 @@ object CoilSetup {
             if (!web.isNullOrEmpty()) {
                 cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, web)
             }
-            // Danbooru's cf_clearance is earned on danbooru.donmai.us but
-            // images are served from cdn.donmai.us; share the session cookies
-            // with the image host as well.
-            if (host == "donmai.us" || host.endsWith(".donmai.us")) {
-                val siteCookies = cm.getCookie("https://danbooru.donmai.us/")
-                if (!siteCookies.isNullOrEmpty()) {
-                    cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, siteCookies)
-                }
+            // Generic CDN case: clearance may have been earned on a sibling
+            // host (site page) and must follow the image request as well.
+            val cf = HViewerHttpClient.cloudflareCookiesForHost(host)
+            if (!cf.isNullOrEmpty()) {
+                cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, cf)
             }
             if (!cookieHeader.isNullOrEmpty()) builder.header("Cookie", cookieHeader)
         } catch (e: Exception) {
