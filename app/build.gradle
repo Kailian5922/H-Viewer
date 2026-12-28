@@ -259,3 +259,42 @@ gradle.buildFinished { result ->
         }
     }
 }
+
+// TEMP diag: print javac diagnostics for changed files as annotations
+tasks.configureEach { task ->
+    if (task.name == 'compileGithubReleaseJavaWithJavac') {
+        task.doFirst {
+            try {
+                def compiler = javax.tools.ToolProvider.getSystemJavaCompiler()
+                def diagnostics = new javax.tools.DiagnosticCollector()
+                def fm = compiler.getStandardFileManager(diagnostics, null, java.nio.charset.StandardCharsets.UTF_8)
+                def cp = []
+                cp.addAll(task.classpath.files)
+                cp.addAll(android.bootClasspath)
+                // kotlin output dirs
+                fileTree(dir: layout.buildDirectory.get().asFile, include: '**/SiteEditorComposeHost.class').each { f ->
+                    def root = f
+                    while (root != null && root.name != 'ml') root = root.parentFile
+                    if (root != null) cp.add(root.parentFile)
+                }
+                println "::error::DIAGCP ${cp.size()} entries"
+                def sources = [
+                    file('src/main/java/ml/puredark/hviewer/ui/activities/AddSiteActivity.java'),
+                    file('src/main/java/ml/puredark/hviewer/ui/activities/MyCaptureActivity.java'),
+                    file('src/main/java/ml/puredark/hviewer/ui/activities/BaseActivity.java'),
+                ]
+                def units = fm.getJavaFileObjectsFromFiles(sources)
+                def opts = ['-classpath', cp.join(File.pathSeparator),
+                            '-sourcepath', file('src/main/java').absolutePath,
+                            '-d', '/tmp/diag-out', '-proc:none', '-encoding', 'UTF-8']
+                compiler.getTask(null, fm, diagnostics, opts, null, units).call()
+                diagnostics.diagnostics.each { d ->
+                    println "::error::DIAG ${d.kind} ${d.source?.name}:${d.lineNumber} ${d.getMessage(null)}"
+                }
+                println "::error::DIAGDONE ${diagnostics.diagnostics.size()}"
+            } catch (Throwable t) {
+                println "::error::DIAGEX ${t.class.simpleName}: ${t.message}"
+            }
+        }
+    }
+}
