@@ -46,7 +46,11 @@ public final class VlessManager {
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_NODES = "nodes";
     private static final String KEY_SELECTED = "selected";
-    private static final String KEY_SUB_URL = "sub_url";
+    private static final String KEY_SUB_URL = "sub_url"; // legacy single
+    private static final String KEY_SUB_URLS = "sub_urls"; // JSON array
+    /** Node field tagging which subscription (or paste) a node came from. */
+    private static final String NODE_SOURCE = "sub";
+    private static final String SOURCE_PASTE = "paste";
     /** Last chosen proxy mode: "warp" | "vless" (hero switch target). */
     public static final String KEY_MODE = "proxy_mode";
 
@@ -121,6 +125,43 @@ public final class VlessManager {
     public long getLatencyMs() { return latencyMs; }
     public String getSubUrl() { return prefs().getString(KEY_SUB_URL, ""); }
 
+    /** All imported subscription URLs (migrates the legacy single one). */
+    public List<String> getSubUrls() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs().getString(KEY_SUB_URLS, "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                String u = a.optString(i, "").trim();
+                if (!u.isEmpty() && !out.contains(u)) out.add(u);
+            }
+        } catch (Exception ignored) {}
+        if (out.isEmpty()) {
+            String legacy = getSubUrl().trim();
+            if (!legacy.isEmpty()) out.add(legacy);
+        }
+        return out;
+    }
+
+    /** Stable per-subscription tag stored on its nodes (never the URL). */
+    private static String sourceId(String url) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(url.trim().getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder("sub:");
+            for (int i = 0; i < 6; i++) sb.append(String.format("%02x", d[i]));
+            return sb.toString();
+        } catch (Exception e) {
+            return "sub:" + url.trim().hashCode();
+        }
+    }
+
+    private static String nodeIdentity(JSONObject n) {
+        if (n == null) return "";
+        return n.optString("protocol") + "|" + n.optString("server") + "|"
+                + n.optInt("port") + "|" + n.optString("uuid") + "|"
+                + n.optString("name");
+    }
+
     public void addListener(Listener l) { listeners.add(l); }
     public void removeListener(Listener l) { listeners.remove(l); }
 
@@ -174,26 +215,162 @@ public final class VlessManager {
         }
     }
 
-    /** Parse subscription text (clash YAML / base64 / share links). Returns count. */
+    /** Source tag of an existing node; untagged legacy nodes belong to the
+     *  legacy single subscription (or paste when there was none). */
+    private String effectiveSource(JSONObject n) {
+        String s = n == null ? "" : n.optString(NODE_SOURCE, "");
+        if (!s.isEmpty()) return s;
+        String legacy = getSubUrl().trim();
+        return legacy.isEmpty() ? SOURCE_PASTE : sourceId(legacy);
+    }
+
+    public int nodeCountForSub(String url) {
+        String id = sourceId(url);
+        int c = 0;
+        JSONArray all = nodes();
+        for (int i = 0; i < all.length(); i++)
+            if (id.equals(effectiveSource(all.optJSONObject(i)))) c++;
+        return c;
+    }
+
+    /**
+     * Parse subscription text (clash YAML / base64 / share links) and merge
+     * it into the node list: nodes from other subscriptions (or pasted
+     * nodes) are kept, this source's old nodes are replaced, duplicates
+     * across sources are dropped, and the current selection is preserved
+     * when its node survives. Returns the number of nodes this source
+     * contributed.
+     */
     public synchronized int importNodes(String text, String subUrl) {
         JSONArray parsed = parseNodes(text);
         if (parsed.length() == 0) {
             log("import failed parsed=0");
             return 0;
         }
+        String source = subUrl != null ? sourceId(subUrl) : SOURCE_PASTE;
+        String selectedIdentity = nodeIdentity(selectedNode());
+
+        JSONArray merged = new JSONArray();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        JSONArray existing = nodes();
+        for (int i = 0; i < existing.length(); i++) {
+            JSONObject n = existing.optJSONObject(i);
+            if (n == null || source.equals(effectiveSource(n))) continue;
+            if (seen.add(nodeIdentity(n))) merged.put(n);
+        }
+        int contributed = 0;
+        for (int i = 0; i < parsed.length(); i++) {
+            JSONObject n = parsed.optJSONObject(i);
+            if (n == null) continue;
+            try { n.put(NODE_SOURCE, source); } catch (Exception ignored) {}
+            if (seen.add(nodeIdentity(n))) {
+                merged.put(n);
+                contributed++;
+            }
+        }
+        int newSelected = 0;
+        for (int i = 0; i < merged.length(); i++) {
+            if (selectedIdentity.equals(nodeIdentity(merged.optJSONObject(i)))) {
+                newSelected = i;
+                break;
+            }
+        }
         SharedPreferences.Editor e = prefs().edit()
-                .putString(KEY_NODES, parsed.toString())
-                .putInt(KEY_SELECTED, 0)
+                .putString(KEY_NODES, merged.toString())
+                .putInt(KEY_SELECTED, newSelected)
                 .putString("latencies", "[]");
-        if (subUrl != null) e.putString(KEY_SUB_URL, subUrl);
+        if (subUrl != null) {
+            List<String> urls = getSubUrls();
+            if (!urls.contains(subUrl.trim())) urls.add(subUrl.trim());
+            e.putString(KEY_SUB_URLS, new JSONArray(urls).toString());
+            e.putString(KEY_SUB_URL, subUrl.trim());
+        }
         e.apply();
-        log("imported nodes=" + parsed.length()
-                + (subUrl != null ? " source=subscription" : " source=paste"));
-        return parsed.length();
+        log("imported nodes=" + contributed + " total=" + merged.length()
+                + (subUrl != null ? " source=subscription subs=" + getSubUrls().size()
+                                   : " source=paste"));
+        return contributed;
+    }
+
+    /** Remove one subscription and the nodes it contributed. */
+    public synchronized int removeSubscription(String url) {
+        String id = sourceId(url);
+        String selectedIdentity = nodeIdentity(selectedNode());
+        JSONArray kept = new JSONArray();
+        int removed = 0;
+        JSONArray existing = nodes();
+        for (int i = 0; i < existing.length(); i++) {
+            JSONObject n = existing.optJSONObject(i);
+            if (n == null) continue;
+            if (id.equals(effectiveSource(n))) removed++;
+            else kept.put(n);
+        }
+        List<String> urls = getSubUrls();
+        urls.remove(url.trim());
+        int newSelected = 0;
+        for (int i = 0; i < kept.length(); i++) {
+            if (selectedIdentity.equals(nodeIdentity(kept.optJSONObject(i)))) {
+                newSelected = i;
+                break;
+            }
+        }
+        prefs().edit()
+                .putString(KEY_NODES, kept.toString())
+                .putInt(KEY_SELECTED, newSelected)
+                .putString(KEY_SUB_URLS, new JSONArray(urls).toString())
+                .putString(KEY_SUB_URL, urls.isEmpty() ? "" : urls.get(urls.size() - 1))
+                .putString("latencies", "[]")
+                .apply();
+        log("subscription removed nodes=" + removed + " total=" + kept.length()
+                + " subs=" + urls.size());
+        if (isEnabledPref()) {
+            stopInternal();
+            if (kept.length() > 0) start();
+        }
+        return removed;
     }
 
     public void importSubscriptionUrl(final String url, final ResultCallback cb) {
+        importSubscriptionUrls(java.util.Collections.singletonList(url), cb);
+    }
+
+    /** Fetch and merge several subscriptions one by one (each keeps its
+     *  own nodes; failures don't roll back the ones that succeeded). */
+    public void importSubscriptionUrls(final List<String> urls, final ResultCallback cb) {
         new Thread(() -> {
+            int okSubs = 0;
+            int totalNodes = 0;
+            String lastError = null;
+            for (String url : urls) {
+                String err = fetchAndImport(url);
+                if (err == null) {
+                    okSubs++;
+                    totalNodes += nodeCountForSub(url);
+                } else {
+                    lastError = err;
+                }
+            }
+            if (okSubs > 0 && isEnabledPref()) {
+                stopInternal();
+                start();
+            }
+            final String msg;
+            if (urls.size() == 1) {
+                msg = okSubs == 1 ? "已导入 " + totalNodes + " 个节点（共 "
+                        + nodes().length() + "）" : lastError;
+            } else if (okSubs == urls.size()) {
+                msg = "已导入 " + okSubs + " 个订阅，共 " + nodes().length() + " 个节点";
+            } else {
+                msg = "导入 " + okSubs + "/" + urls.size() + " 个订阅，共 "
+                        + nodes().length() + " 个节点"
+                        + (lastError != null ? "；" + lastError : "");
+            }
+            mainHandler.post(() -> cb.onResult(msg));
+        }, "vless-sub").start();
+    }
+
+    /** Returns null on success, otherwise an error message. */
+    private String fetchAndImport(final String url) {
             String msg;
             try {
                 // Plain http subscriptions are allowed (manifest
@@ -237,21 +414,17 @@ public final class VlessManager {
                     msg = "订阅拉取失败：HTTP " + code;
                 } else {
                     int count = importNodes(body, url);
-                    msg = count > 0 ? "已导入 " + count + " 个节点"
+                    // count==0 can still mean success when every node was
+                    // already provided by another subscription.
+                    msg = (count > 0 || getSubUrls().contains(url.trim())) ? null
                             : "订阅里没解析到节点（" + sniffFormat(body) + "）";
-                    if (count > 0 && isEnabledPref()) {
-                        stopInternal();
-                        start();
-                    }
                 }
             } catch (Exception e) {
                 log("subscription fetch failed: " + e.getClass().getSimpleName()
                         + ": " + e.getMessage());
                 msg = "订阅拉取失败：" + e.getMessage();
             }
-            final String m = msg;
-            mainHandler.post(() -> cb.onResult(m));
-        }, "vless-sub").start();
+            return msg;
     }
 
     private static String sniffFormat(String body) {

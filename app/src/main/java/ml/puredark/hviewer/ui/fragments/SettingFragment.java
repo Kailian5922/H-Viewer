@@ -808,12 +808,24 @@ public class SettingFragment extends PreferenceFragment
             showVlessNodePicker();
         });
 
-        TextView importRow = makeSheetRow("导入订阅", "粘贴订阅链接或 vless:// 节点");
+        int subCount = vless.getSubUrls().size();
+        TextView importRow = makeSheetRow("导入订阅", subCount == 0
+                ? "粘贴订阅链接或 vless:// 节点"
+                : "已导入 " + subCount + " 个订阅，可继续添加（节点合并）");
         root.addView((View) importRow.getTag());
         ((View) importRow.getTag()).setOnClickListener(v -> {
             sheet.dismiss();
             showVlessImport();
         });
+
+        if (subCount > 0) {
+            TextView subsRow = makeSheetRow("订阅管理", "更新或删除单个订阅");
+            root.addView((View) subsRow.getTag());
+            ((View) subsRow.getTag()).setOnClickListener(v -> {
+                sheet.dismiss();
+                showVlessSubs();
+            });
+        }
 
         TextView logRow = makeSheetRow("查看连接日志", null);
         root.addView((View) logRow.getTag());
@@ -828,23 +840,82 @@ public class SettingFragment extends PreferenceFragment
     private void showVlessImport() {
         final VlessManager vless = VlessManager.get(activity);
         OpenUiSheet.showInput(activity, "导入 VLESS 订阅",
-                "粘贴订阅链接（http 开头）或 vless:// / trojan:// 节点，可多行",
-                "https://…/sub", vless.getSubUrl(), true, "导入",
+                "粘贴订阅链接（http 开头，可多行、多个订阅）或 vless:// / trojan:// 节点，新订阅的节点会和已有节点合并",
+                "https://…/sub", "", true, "导入",
                 text -> {
                     String t = text == null ? "" : text.trim();
-                    if (t.startsWith("http://") || t.startsWith("https://")) {
-                        activity.showSnackBar("正在拉取订阅…");
-                        vless.importSubscriptionUrl(t, m -> {
+                    List<String> urls = new ArrayList<>();
+                    for (String line : t.split("\\s+")) {
+                        String s = line.trim();
+                        if ((s.startsWith("http://") || s.startsWith("https://"))
+                                && !urls.contains(s)) urls.add(s);
+                    }
+                    if (!urls.isEmpty()) {
+                        activity.showSnackBar(urls.size() > 1
+                                ? "正在拉取 " + urls.size() + " 个订阅…" : "正在拉取订阅…");
+                        vless.importSubscriptionUrls(urls, m -> {
                             activity.showSnackBar(m);
                             refreshWarpPrefs();
                         });
                     } else {
                         int count = vless.importNodes(t, null);
                         activity.showSnackBar(count > 0
-                                ? "已导入 " + count + " 个节点" : "没解析到节点");
+                                ? "已导入 " + count + " 个节点（共 "
+                                        + vless.nodes().length() + "）" : "没解析到节点");
                         refreshWarpPrefs();
                     }
                 });
+    }
+
+    /** List imported subscriptions; update all, or update/delete one. */
+    private void showVlessSubs() {
+        final VlessManager vless = VlessManager.get(activity);
+        final List<String> urls = vless.getSubUrls();
+        if (urls.isEmpty()) {
+            activity.showSnackBar("还没导入订阅");
+            return;
+        }
+        CharSequence[] entries = new CharSequence[urls.size() + 1];
+        entries[0] = "更新全部订阅（" + urls.size() + " 个）";
+        for (int i = 0; i < urls.size(); i++) {
+            String host;
+            try {
+                host = new java.net.URL(urls.get(i)).getHost();
+            } catch (Exception e) {
+                host = "订阅";
+            }
+            entries[i + 1] = host + " · " + vless.nodeCountForSub(urls.get(i)) + " 个节点";
+        }
+        OpenUiSheet.showOptions(activity, "订阅管理", entries, -1, index -> {
+            if (index == 0) {
+                activity.showSnackBar("正在更新全部订阅…");
+                vless.importSubscriptionUrls(urls, m -> {
+                    activity.showSnackBar(m);
+                    refreshWarpPrefs();
+                });
+            } else {
+                final String url = urls.get(index - 1);
+                OpenUiSheet.showOptions(activity, entries[index].toString(),
+                        new CharSequence[]{"更新这个订阅", "删除这个订阅"}, -1, which -> {
+                            if (which == 0) {
+                                activity.showSnackBar("正在更新订阅…");
+                                vless.importSubscriptionUrl(url, m -> {
+                                    activity.showSnackBar(m);
+                                    refreshWarpPrefs();
+                                });
+                            } else {
+                                OpenUiSheet.showConfirm(activity, "删除订阅",
+                                        "这个订阅的节点会一起删掉，其他订阅不受影响。",
+                                        "删除", true, () -> {
+                                            int removed = vless.removeSubscription(url);
+                                            activity.showSnackBar("已删除订阅（"
+                                                    + removed + " 个节点）");
+                                            refreshWarpPrefs();
+                                        });
+                            }
+                        });
+            }
+        });
     }
 
     private android.widget.TextView makeSheetRow(String title, String subtitle) {

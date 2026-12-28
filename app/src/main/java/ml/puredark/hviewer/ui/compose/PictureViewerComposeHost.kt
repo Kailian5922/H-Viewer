@@ -8,7 +8,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,12 +53,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.isCanceled
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Picture
 import ml.puredark.hviewer.ui.activities.BaseActivity
@@ -87,6 +95,24 @@ object PictureViewerComposeHost {
         val reverseLayout = mutableStateOf(false)
         val highResEnabled = mutableStateOf(false)
         val infoLines = mutableStateOf<String?>(null)
+
+        /** (target logical index, sequence) page jump request, e.g. volume keys. */
+        val pageRequest = mutableStateOf<Pair<Int, Int>?>(null)
+        var lastRequestedPage: Int? = null
+        private var pageRequestSeq = 0
+
+        /**
+         * Relative page turn. Rapid presses accumulate from the last
+         * requested page instead of the still-animating current page.
+         */
+        fun requestRelativePage(delta: Int) {
+            val total = pictures.size
+            if (total == 0) return
+            val base = lastRequestedPage ?: currentIndex.intValue
+            val target = (base + delta).coerceIn(0, total - 1)
+            lastRequestedPage = target
+            pageRequest.value = target to ++pageRequestSeq
+        }
 
         fun setPictures(list: List<Picture>) {
             pictures.clear()
@@ -156,6 +182,27 @@ private fun PictureViewerScreen(
             controller.currentIndex.intValue = idx
             callbacks.onPageChanged(idx)
             callbacks.onRequestResolvePic(idx)
+        }
+    }
+
+    // Volume-key page turns (and any other programmatic jump).
+    val pageRequest = controller.pageRequest.value
+    LaunchedEffect(pageRequest) {
+        if (pageRequest != null && total > 0) {
+            val target = pageRequest.first.coerceIn(0, total - 1)
+            if (isVertical) {
+                listState.animateScrollToItem(target)
+            } else {
+                pagerState.animateScrollToPage(
+                    if (reverse) (total - 1 - target) else target,
+                )
+            }
+        }
+    }
+    // Once scrolling settles, volume keys count from the visible page again.
+    LaunchedEffect(pagerState.isScrollInProgress, listState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress && !listState.isScrollInProgress) {
+            controller.lastRequestedPage = null
         }
     }
 
@@ -403,16 +450,52 @@ private fun ZoomablePicture(
     Box(
         modifier = modifier
             .pointerInput(imageUrl) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 4f)
-                    if (newScale > 1f) {
-                        offsetX += pan.x
-                        offsetY += pan.y
-                    } else {
-                        offsetX = 0f
-                        offsetY = 0f
-                    }
-                    scale = newScale
+                // Pinch zoom always; single-finger pan only while zoomed.
+                // At 1x a single-finger drag is left unconsumed so the
+                // pager / vertical list can turn the page (the old
+                // detectTransformGestures swallowed every drag).
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var zoom = 1f
+                    var pan = Offset.Zero
+                    var pastTouchSlop = false
+                    val touchSlop = viewConfiguration.touchSlop
+                    do {
+                        val event = awaitPointerEvent()
+                        val canceled = event.changes.any { it.isCanceled }
+                        if (!canceled) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            if (!pastTouchSlop) {
+                                zoom *= zoomChange
+                                pan += panChange
+                                val centroidSize =
+                                    event.calculateCentroidSize(useCurrent = false)
+                                if (abs(1f - zoom) * centroidSize > touchSlop ||
+                                    pan.getDistance() > touchSlop
+                                ) {
+                                    pastTouchSlop = true
+                                }
+                            }
+                            if (pastTouchSlop) {
+                                val multiTouch = event.changes.count { it.pressed } > 1
+                                if (multiTouch || scale > 1f) {
+                                    val newScale = (scale * zoomChange).coerceIn(1f, 4f)
+                                    if (newScale > 1f) {
+                                        offsetX += panChange.x
+                                        offsetY += panChange.y
+                                    } else {
+                                        offsetX = 0f
+                                        offsetY = 0f
+                                    }
+                                    scale = newScale
+                                    event.changes.forEach {
+                                        if (it.positionChanged()) it.consume()
+                                    }
+                                }
+                            }
+                        }
+                    } while (!canceled && event.changes.any { it.pressed })
                 }
             },
         contentAlignment = Alignment.Center,

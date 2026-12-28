@@ -304,10 +304,12 @@ public class PictureViewerActivity extends BaseActivity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (volumeKeyEnabled) {
+        if (volumeKeyEnabled && composeController != null) {
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                composeController.requestRelativePage(-1);
                 return true;
             } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                composeController.requestRelativePage(1);
                 return true;
             }
         }
