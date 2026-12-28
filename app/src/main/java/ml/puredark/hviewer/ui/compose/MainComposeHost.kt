@@ -140,6 +140,9 @@ object MainComposeHost {
         val gridColumns = mutableStateOf(1)
         val loading = mutableStateOf(false)
         val hasCategories = mutableStateOf(false)
+        // "title\nurl" of the category currently being browsed, so the
+        // category drawer can highlight it (including a restored one).
+        val selectedCategoryKey = mutableStateOf<String?>(null)
         val siteGroups = mutableStateListOf<Pair<SiteGroup, List<Site>>>()
         val categories = mutableStateListOf<Category>()
         val collections = mutableStateListOf<Collection>()
@@ -386,24 +389,49 @@ private fun MainScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             itemsIndexed(controller.categories, key = { idx, cat -> "cat_${idx}_${cat.title}" }) { catIdx, cat ->
+                                val selected = controller.selectedCategoryKey.value ==
+                                    "${cat.title}\n${cat.url}"
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
                                     modifier = Modifier
                                         .animateItem()
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = ripple(color = MaterialTheme.colorScheme.primary),
+                                        ) {
                                             scope.launch { categoryDrawerState.close() }
                                             callbacks.onSelectCategory(cat)
                                         },
                                 ) {
-                                    Text(
-                                        text = cat.title ?: "分类",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                    Row(
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                    )
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
+                                        Text(
+                                            text = cat.title ?: "分类",
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold
+                                                else FontWeight.Normal,
+                                            ),
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }

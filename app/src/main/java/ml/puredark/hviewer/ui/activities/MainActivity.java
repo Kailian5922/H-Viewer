@@ -96,6 +96,8 @@ public class MainActivity extends BaseActivity {
             @Override
             public void onSelectCategory(Category category) {
                 currCategory = category;
+                composeController.getSelectedCategoryKey().setValue(
+                        category.title + "\n" + category.url);
                 if (currSite != null && category.title != null) {
                     SharedPreferencesUtil.saveData(MainActivity.this,
                             "site_last_category_" + currSite.sid, category.title);
@@ -137,6 +139,8 @@ public class MainActivity extends BaseActivity {
                     return;
                 }
                 isSearchMode = true;
+                currCategory = null;
+                composeController.getSelectedCategoryKey().setValue(null);
                 currKeyword = keyword;
                 currUrl = currSite.searchUrl;
                 HViewerApplication.searchHistoryHolder.addSearchHistory(keyword);
@@ -229,12 +233,16 @@ public class MainActivity extends BaseActivity {
         if (obj instanceof Tag && currSite != null) {
             Tag tag = (Tag) obj;
             if (!TextUtils.isEmpty(tag.url)) {
+                currCategory = null;
+                composeController.getSelectedCategoryKey().setValue(null);
                 isSearchMode = false;
                 currKeyword = null;
                 currUrl = tag.url;
                 composeController.getCurrentTitle().setValue(currSite.title + " · " + tag.title);
                 resetAndFetch();
             } else if (!TextUtils.isEmpty(tag.title) && !TextUtils.isEmpty(currSite.searchUrl)) {
+                currCategory = null;
+                composeController.getSelectedCategoryKey().setValue(null);
                 isSearchMode = true;
                 currKeyword = tag.title;
                 currUrl = currSite.searchUrl;
@@ -313,6 +321,8 @@ public class MainActivity extends BaseActivity {
         int c = cols instanceof Integer ? (Integer) cols : (site.isGrid ? 2 : 1);
         composeController.getGridColumns().setValue(Math.max(1, Math.min(3, c)));
         composeController.setCategories(site.categories);
+        composeController.getSelectedCategoryKey().setValue(
+                currCategory != null ? currCategory.title + "\n" + currCategory.url : null);
 
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
             if (mWebView == null) {
