@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.ui.compose
 
 import android.webkit.WebView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -105,6 +106,8 @@ import ml.puredark.hviewer.beans.Site
 import ml.puredark.hviewer.beans.SiteGroup
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
+import ml.puredark.hviewer.ui.compose.components.sheetEnter
 import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.components.pressScale
 import ml.puredark.hviewer.ui.compose.components.staggerEnter
@@ -118,7 +121,9 @@ object MainComposeHost {
 
     interface Callbacks {
         fun onSelectSite(site: Site)
-        fun onSiteLongClick(site: Site)
+        fun onSiteLogin(site: Site)
+        fun onSiteEdit(site: Site)
+        fun onSiteDelete(site: Site)
         fun onSelectCategory(category: Category)
         fun onCollectionClick(collection: Collection)
         fun onRefresh()
@@ -212,6 +217,11 @@ private fun MainScreen(
         }
     }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    // Long-press site actions, rendered as an in-window sheet (not a
+    // Dialog): a separate dialog window steals window focus, which
+    // trips PrivacyGuard's blur cover and blacks out the page behind.
+    var siteActionsTarget by remember { mutableStateOf<Site?>(null) }
+    var siteDeleteTarget by remember { mutableStateOf<Site?>(null) }
     // Drawer group expand/collapse persists across exits: restore the
     // collapsed gids saved last time instead of starting fully expanded.
     val context = LocalContext.current
@@ -340,7 +350,7 @@ private fun MainScreen(
                                                             },
                                                             onLongClick = {
                                                                 scope.launch { drawerState.close() }
-                                                                callbacks.onSiteLongClick(site)
+                                                                siteActionsTarget = site
                                                             },
                                                         ),
                                                 ) {
@@ -702,12 +712,226 @@ private fun MainScreen(
         expandingItem?.let { item ->
             expandingRect?.let { rect -> ExpandingCoverOverlay(item, rect) }
         }
+        siteActionsTarget?.let { site ->
+            SiteActionsSheet(
+                site = site,
+                onDismiss = { siteActionsTarget = null },
+                onLogin = {
+                    siteActionsTarget = null
+                    callbacks.onSiteLogin(site)
+                },
+                onEdit = {
+                    siteActionsTarget = null
+                    callbacks.onSiteEdit(site)
+                },
+                onDelete = {
+                    siteActionsTarget = null
+                    siteDeleteTarget = site
+                },
+            )
+        }
+        siteDeleteTarget?.let { site ->
+            SiteDeleteConfirmSheet(
+                site = site,
+                onDismiss = { siteDeleteTarget = null },
+                onConfirm = {
+                    siteDeleteTarget = null
+                    callbacks.onSiteDelete(site)
+                },
+            )
+        }
         }
         }
         }
 
 }
 
+
+
+/**
+ * Modern in-window bottom sheet for long-press site actions, replacing
+ * the old square white AlertDialog. Rendered inside the activity window
+ * over a translucent scrim, so the page stays visible behind it and
+ * window focus never leaves (no PrivacyGuard blur cover).
+ */
+@Composable
+private fun SiteSheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    BackHandler(onBack = onDismiss)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        // Swallow taps on the sheet itself so they don't dismiss.
+        Box(
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun SiteActionsSheet(
+    site: Site,
+    onDismiss: () -> Unit,
+    onLogin: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val ext = HViewerTheme.extendedColors
+    SiteSheetScrim(onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = ext.oiSurface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.sheetEnter().fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = site.title ?: "站点",
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(ext.oiFill)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = HViewerIcons.Close,
+                            contentDescription = "关闭",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SiteActionRow(HViewerIcons.Fingerprint, "登录", onLogin)
+                    SiteActionRow(HViewerIcons.Code, "编辑站点", onEdit)
+                    SiteActionRow(
+                        HViewerIcons.DeleteOutline, "删除站点", onDelete,
+                        danger = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SiteActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+) {
+    val ext = HViewerTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (danger) ext.oiDangerBg else ext.oiFill,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (danger) ext.oiDangerText else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (danger) ext.oiDangerText else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SiteDeleteConfirmSheet(
+    site: Site,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    SiteSheetScrim(onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = HViewerTheme.extendedColors.oiSurface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.sheetEnter().fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                Text(
+                    text = "删除站点",
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = HViewerTheme.extendedColors.oiFill,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "确定要删除「${site.title ?: "站点"}」吗？",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp, lineHeight = 20.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
+                SheetFooterButtons(
+                    cancelText = "取消",
+                    confirmText = "删除",
+                    destructive = true,
+                    onCancel = onDismiss,
+                    onConfirm = onConfirm,
+                )
+            }
+        }
+    }
+}
 
 /**
  * Open-UI style shared-element transition: the tapped card's cover grows

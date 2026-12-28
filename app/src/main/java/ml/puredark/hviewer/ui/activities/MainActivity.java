@@ -10,7 +10,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.core.util.Pair;
 
 import com.umeng.analytics.MobclickAgent;
@@ -164,8 +163,21 @@ public class MainActivity extends BaseActivity {
             }
 
             @Override
-            public void onSiteLongClick(Site site) {
-                showSiteActions(site);
+            public void onSiteLogin(Site site) {
+                HViewerApplication.temp = site;
+                startActivityForResult(new Intent(MainActivity.this, LoginActivity.class), RESULT_LOGIN);
+            }
+
+            @Override
+            public void onSiteEdit(Site site) {
+                HViewerApplication.temp = site;
+                startActivityForResult(new Intent(MainActivity.this, ModifySiteActivity.class), RESULT_MODIFY_SITE);
+            }
+
+            @Override
+            public void onSiteDelete(Site site) {
+                siteHolder.deleteSite(site);
+                loadSitesAndSelectInitial();
             }
 
             @Override
@@ -554,32 +566,6 @@ public class MainActivity extends BaseActivity {
         }).start();
     }
 
-    private void showSiteActions(final Site site) {
-        if (site == null) return;
-        String[] options = {"登录", "编辑站点", "删除站点"};
-        new AlertDialog.Builder(this)
-                .setTitle(site.title)
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
-                        HViewerApplication.temp = site;
-                        startActivityForResult(new Intent(MainActivity.this, LoginActivity.class), RESULT_LOGIN);
-                    } else if (which == 1) {
-                        HViewerApplication.temp = site;
-                        startActivityForResult(new Intent(MainActivity.this, ModifySiteActivity.class), RESULT_MODIFY_SITE);
-                    } else if (which == 2) {
-                        new AlertDialog.Builder(MainActivity.this)
-                                .setTitle("删除站点")
-                                .setMessage("确定要删除「" + site.title + "」吗？")
-                                .setPositiveButton("删除", (d, w) -> {
-                                    siteHolder.deleteSite(site);
-                                    loadSitesAndSelectInitial();
-                                })
-                                .setNegativeButton("取消", null)
-                                .show();
-                    }
-                })
-                .show();
-    }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
