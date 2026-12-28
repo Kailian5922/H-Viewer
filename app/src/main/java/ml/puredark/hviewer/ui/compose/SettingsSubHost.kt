@@ -96,7 +96,6 @@ object SettingsSubHost {
                             refresh()
                             Toast.makeText(activity, "已清除所有解锁方式", Toast.LENGTH_SHORT).show()
                         },
-                        onBack = { activity.onBackPressed() },
                     )
                 }
             }
@@ -150,23 +149,9 @@ object SettingsSubHost {
                             pressCount++
                             Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                         },
-                        onGithubClick = { openUrl("https://github.com/PureDark/H-Viewer", "github_url") },
-                        onChangelogClick = { openUrl("https://github.com/PureDark/H-Viewer/releases", "changelog_url") },
-                        onQqGroupClick = {
-                            val intent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("mqqopensdkapi://bizAgent/qm/qr?url=http%3A%2F%2Fqm.qq.com%2Fcgi-bin%2Fqm%2Fqr%3Ffrom%3Dapp%26p%3Dandroid%26k%3DxphJHB9LFttGePEHhca0-RiSvdmBINdC"),
-                            )
-                            try {
-                                activity.startActivity(intent)
-                            } catch (e: Exception) {
-                                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("qq_group", "590668841"))
-                                Toast.makeText(activity, "群号已复制到剪贴板", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onDonateClick = { openUrl("https://qr.alipay.com/a6x076685fa21yei9s5zbd5", "donate_url") },
-                        onBack = { activity.onBackPressed() },
+                        onGithubClick = { openUrl("https://github.com/Kailian5922/H-Viewer", "github_url") },
+                        onChangelogClick = { openUrl("https://github.com/Kailian5922/H-Viewer/releases", "changelog_url") },
+                        onOriginalClick = { openUrl("https://github.com/PureDark/H-Viewer", "original_url") },
                     )
                 }
             }

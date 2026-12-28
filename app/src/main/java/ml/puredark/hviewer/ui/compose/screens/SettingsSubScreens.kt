@@ -27,7 +27,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import ml.puredark.hviewer.R
 import ml.puredark.hviewer.ui.compose.components.HViewerCard
-import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
 import ml.puredark.hviewer.ui.compose.components.InputSheetDialog
 import ml.puredark.hviewer.ui.compose.components.SectionLabel
 import ml.puredark.hviewer.ui.compose.components.SettingsRow
@@ -46,13 +45,12 @@ fun AboutScreen(
     onAuthorClick: () -> Unit,
     onGithubClick: () -> Unit,
     onChangelogClick: () -> Unit,
-    onQqGroupClick: () -> Unit,
-    onDonateClick: () -> Unit,
-    onBack: () -> Unit,
+    onOriginalClick: () -> Unit,
 ) {
+    // No top bar here: SettingActivity already provides one (back + 设置),
+    // adding another produced the duplicate back button.
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = { HViewerTopBar(title = "关于", onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -86,7 +84,7 @@ fun AboutScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "开源图站浏览器 · Embed 定制版",
+                            text = "开源图站浏览器 · Kailian5922 维护版",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -101,39 +99,33 @@ fun AboutScreen(
             SectionLabel("关于 H-Viewer")
             SettingsRow(
                 title = "作者",
-                summary = "PureDark / Embed Fork",
-                shape = segmentedCardShape(0, 6),
+                summary = "Kailian5922",
+                shape = segmentedCardShape(0, 5),
                 onClick = onAuthorClick,
             )
             SettingsRow(
                 title = "GitHub",
-                summary = "https://github.com/PureDark/H-Viewer",
-                shape = segmentedCardShape(1, 6),
+                summary = "https://github.com/Kailian5922/H-Viewer",
+                shape = segmentedCardShape(1, 5),
                 onClick = onGithubClick,
             )
             SettingsRow(
                 title = "更新日志",
                 summary = "查看历史版本更新记录",
-                shape = segmentedCardShape(2, 6),
+                shape = segmentedCardShape(2, 5),
                 onClick = onChangelogClick,
             )
             SettingsRow(
                 title = "当前版本",
                 pillText = versionName,
                 showChevron = false,
-                shape = segmentedCardShape(3, 6),
+                shape = segmentedCardShape(3, 5),
             )
             SettingsRow(
-                title = "QQ 交流群",
-                summary = "590668841",
-                shape = segmentedCardShape(4, 6),
-                onClick = onQqGroupClick,
-            )
-            SettingsRow(
-                title = "赞赏支持",
-                summary = "支持开源项目持续维护",
-                shape = segmentedCardShape(5, 6),
-                onClick = onDonateClick,
+                title = "原项目",
+                summary = "PureDark/H-Viewer",
+                shape = segmentedCardShape(4, 5),
+                onClick = onOriginalClick,
             )
         }
     }

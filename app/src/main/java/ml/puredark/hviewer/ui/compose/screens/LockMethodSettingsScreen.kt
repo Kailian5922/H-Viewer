@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ml.puredark.hviewer.ui.compose.components.ConfirmSheetDialog
-import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
 import ml.puredark.hviewer.ui.compose.components.OptionSheetDialog
 import ml.puredark.hviewer.ui.compose.components.SectionLabel
 import ml.puredark.hviewer.ui.compose.components.SettingsRow
@@ -36,7 +35,6 @@ fun LockMethodSettingsScreen(
     onSetPinClick: () -> Unit,
     onToggleFingerprint: (enable: Boolean, clearPasswords: Boolean) -> Boolean,
     onClearAllLocks: () -> Unit,
-    onBack: () -> Unit,
 ) {
     var showFpModeDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -48,9 +46,9 @@ fun LockMethodSettingsScreen(
         else -> "已开启 · 仅指纹解锁"
     }
 
+    // No top bar here: SettingActivity already provides one (back + 设置).
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = { HViewerTopBar(title = "应用解锁", onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
