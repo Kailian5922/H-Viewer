@@ -111,6 +111,8 @@ public class HViewerApplication extends SwipeBackApplication {
         mContext = this;
 
         Fresco.initialize(this, ImagePipelineConfigBuilder.getDefaultImagePipelineConfig(this));
+        // Compose 图片（Coil）复用 Fresco 的代理/Cookie/缓存配置
+        ml.puredark.hviewer.http.CoilSetup.INSTANCE.init(this);
 
         Stetho.initializeWithDefaults(this);
 
