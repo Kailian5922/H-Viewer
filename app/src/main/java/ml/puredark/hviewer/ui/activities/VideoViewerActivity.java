@@ -176,7 +176,7 @@ public class VideoViewerActivity extends BaseActivity {
         settings.setUseWideViewPort(true);
         // embed 播放器用现代移动 Chrome UA（旧 Chrome50 UA 易被播放器/风控识别）
         settings.setUserAgentString(embedVideo
-                ? "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                ? "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                 : getResources().getString(R.string.UA));
         settings.setDefaultTextEncodingName("UTF-8");
         settings.setJavaScriptEnabled(true);
@@ -447,7 +447,7 @@ public class VideoViewerActivity extends BaseActivity {
             conn.setReadTimeout(15000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
             conn.setRequestProperty("Referer",
                     !TextUtils.isEmpty(embedReferer) ? embedReferer : "https://cosplaytele.com/");
             conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");

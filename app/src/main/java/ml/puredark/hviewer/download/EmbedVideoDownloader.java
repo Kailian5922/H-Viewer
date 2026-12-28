@@ -53,7 +53,7 @@ public class EmbedVideoDownloader {
     }
 
     private static final String UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
-            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private static final Pattern P_VIDEO_URL =
             Pattern.compile("videoURL\\s*=\\s*'([^']+)'");
