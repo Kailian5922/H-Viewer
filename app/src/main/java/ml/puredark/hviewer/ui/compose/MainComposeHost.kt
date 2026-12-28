@@ -222,6 +222,9 @@ private fun MainScreen(
     // trips PrivacyGuard's blur cover and blacks out the page behind.
     var siteActionsTarget by remember { mutableStateOf<Site?>(null) }
     var siteDeleteTarget by remember { mutableStateOf<Site?>(null) }
+    // A long press must never also select the site (that reloads its home
+    // page and kicks the user out of the current category/scroll).
+    var lastSiteLongClickAt by remember { mutableStateOf(0L) }
     // Drawer group expand/collapse persists across exits: restore the
     // collapsed gids saved last time instead of starting fully expanded.
     val context = LocalContext.current
@@ -245,6 +248,7 @@ private fun MainScreen(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -345,11 +349,18 @@ private fun MainScreen(
                                                             interactionSource = remember { MutableInteractionSource() },
                                                             indication = ripple(color = MaterialTheme.colorScheme.primary),
                                                             onClick = {
-                                                                scope.launch { drawerState.close() }
-                                                                callbacks.onSelectSite(site)
+                                                                if (System.currentTimeMillis() - lastSiteLongClickAt > 800) {
+                                                                    scope.launch { drawerState.close() }
+                                                                    callbacks.onSelectSite(site)
+                                                                }
                                                             },
                                                             onLongClick = {
-                                                                scope.launch { drawerState.close() }
+                                                                // Keep the drawer open: the sheet
+                                                                // renders above it, dismissing
+                                                                // returns to the sidebar instead
+                                                                // of kicking back to the home page.
+                                                                lastSiteLongClickAt =
+                                                                    System.currentTimeMillis()
                                                                 siteActionsTarget = site
                                                             },
                                                         ),
@@ -712,37 +723,44 @@ private fun MainScreen(
         expandingItem?.let { item ->
             expandingRect?.let { rect -> ExpandingCoverOverlay(item, rect) }
         }
-        siteActionsTarget?.let { site ->
-            SiteActionsSheet(
-                site = site,
-                onDismiss = { siteActionsTarget = null },
-                onLogin = {
-                    siteActionsTarget = null
-                    callbacks.onSiteLogin(site)
-                },
-                onEdit = {
-                    siteActionsTarget = null
-                    callbacks.onSiteEdit(site)
-                },
-                onDelete = {
-                    siteActionsTarget = null
-                    siteDeleteTarget = site
-                },
-            )
-        }
-        siteDeleteTarget?.let { site ->
-            SiteDeleteConfirmSheet(
-                site = site,
-                onDismiss = { siteDeleteTarget = null },
-                onConfirm = {
-                    siteDeleteTarget = null
-                    callbacks.onSiteDelete(site)
-                },
-            )
         }
         }
         }
-        }
+    // Site action sheets render above both drawers (outside the RTL
+    // scope used for the right-edge category drawer, which mirrored
+    // the sheet layout) and keep the sidebar open behind them.
+    siteActionsTarget?.let { site ->
+        SiteActionsSheet(
+            site = site,
+            onDismiss = { siteActionsTarget = null },
+            onLogin = {
+                siteActionsTarget = null
+                scope.launch { drawerState.close() }
+                callbacks.onSiteLogin(site)
+            },
+            onEdit = {
+                siteActionsTarget = null
+                scope.launch { drawerState.close() }
+                callbacks.onSiteEdit(site)
+            },
+            onDelete = {
+                siteActionsTarget = null
+                siteDeleteTarget = site
+            },
+        )
+    }
+    siteDeleteTarget?.let { site ->
+        SiteDeleteConfirmSheet(
+            site = site,
+            onDismiss = { siteDeleteTarget = null },
+            onConfirm = {
+                siteDeleteTarget = null
+                scope.launch { drawerState.close() }
+                callbacks.onSiteDelete(site)
+            },
+        )
+    }
+    }
 
 }
 
@@ -757,6 +775,7 @@ private fun MainScreen(
 @Composable
 private fun SiteSheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     BackHandler(onBack = onDismiss)
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -778,6 +797,7 @@ private fun SiteSheetScrim(onDismiss: () -> Unit, content: @Composable () -> Uni
                 onClick = {},
             ),
         ) { content() }
+    }
     }
 }
 
