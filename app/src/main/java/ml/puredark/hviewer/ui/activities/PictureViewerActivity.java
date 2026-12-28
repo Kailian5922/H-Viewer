@@ -136,7 +136,7 @@ public class PictureViewerActivity extends BaseActivity {
 
             @Override
             public void onRequestResolvePic(int index) {
-                resolvePictureUrl(index, false);
+                resolvePictureUrl(index, true);
             }
 
             @Override
@@ -182,7 +182,9 @@ public class PictureViewerActivity extends BaseActivity {
         if (site.hasFlag(Site.FLAG_SINGLE_PAGE_BIG_PICTURE)) {
             picture.pic = url;
             resolving.remove(index);
-            composeController.updateResolvedUrl(index, url);
+            String resolved = (forceHighRes && viewHighRes && !TextUtils.isEmpty(picture.highRes))
+                    ? picture.highRes : url;
+            composeController.updateResolvedUrl(index, resolved);
             return;
         }
 
