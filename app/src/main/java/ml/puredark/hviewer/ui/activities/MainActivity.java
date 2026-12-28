@@ -288,10 +288,14 @@ public class MainActivity extends BaseActivity {
         isSearchMode = false;
         currUrl = site.indexUrl;
         // Restore the category last chosen on this site, if it still exists.
-        Object savedCat = SharedPreferencesUtil.getData(this, "site_last_category_" + site.sid, "");
+        Object savedCat = null;
+        try {
+            savedCat = SharedPreferencesUtil.getData(this, "site_last_category_" + site.sid, "");
+        } catch (Throwable ignored) {
+        }
         if (savedCat instanceof String && !((String) savedCat).isEmpty() && site.categories != null) {
             for (Category cat : site.categories) {
-                if (savedCat.equals(cat.title) && !TextUtils.isEmpty(cat.url)) {
+                if (cat != null && savedCat.equals(cat.title) && !TextUtils.isEmpty(cat.url)) {
                     currCategory = cat;
                     currUrl = cat.url;
                     break;

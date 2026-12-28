@@ -241,7 +241,7 @@ private fun MainScreen(
                             // height (expand/shrinkVertically), so groups below
                             // follow the shrinking bottom edge in layout instead
                             // of snapping up over still-fading site rows.
-                            item(key = "sg_${group.gid}") {
+                            item(key = "sg_${groupIdx}_${group.gid}") {
                                 Column {
                                     val chevron by animateFloatAsState(
                                         targetValue = if (collapsed) -90f else 0f,
@@ -385,7 +385,7 @@ private fun MainScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            itemsIndexed(controller.categories, key = { _, cat -> "cat_${cat.title}" }) { catIdx, cat ->
+                            itemsIndexed(controller.categories, key = { idx, cat -> "cat_${idx}_${cat.title}" }) { catIdx, cat ->
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
