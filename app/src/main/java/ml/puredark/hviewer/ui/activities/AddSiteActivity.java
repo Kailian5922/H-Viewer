@@ -3,7 +3,15 @@ package ml.puredark.hviewer.ui.activities;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.widget.Toast;
+
+import com.google.android.gms.common.ConnectionResult;
+import com.google.android.gms.common.GoogleApiAvailability;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
@@ -71,35 +79,91 @@ public class AddSiteActivity extends BaseActivity {
         });
     }
 
+    private boolean scanInProgress = false;
+    private boolean googleScanLaunched = false;
+    private boolean googlePhase = false;
+    private boolean resumed = false;
+    private final Handler scanHandler = new Handler(Looper.getMainLooper());
+    private Runnable scanWatchdog;
+
     private void scan() {
+        if (scanInProgress) return;
+        scanInProgress = true;
+        // Immediate visible feedback: the module check/download below can
+        // otherwise look like the tap did nothing.
+        Toast.makeText(this, "正在打开扫码…", Toast.LENGTH_SHORT).show();
+
+        int playStatus = GoogleApiAvailability.getInstance()
+                .isGooglePlayServicesAvailable(this);
+        if (playStatus != ConnectionResult.SUCCESS) {
+            Log.w("AddSiteActivity", "Play services unavailable: " + playStatus);
+            fallbackScan("Google Play 服务不可用，改用内置扫码");
+            return;
+        }
+
         // Google Code Scanner (ML Kit via Play services): system UI, no camera permission.
+        // Sideloaded builds don't get the barcode_ui module pre-downloaded, and the
+        // download goes through Play services (not the in-app WARP/VLESS proxy), so it
+        // can hang or fail on some networks: guard every step with a watchdog and
+        // fall back to the bundled ZXing scanner instead of doing nothing.
         GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
                 .enableAutoZoom()
                 .build();
+        googlePhase = true;
         GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(this, options);
         ModuleInstallClient moduleInstallClient = ModuleInstall.getClient(this);
+
+        armScanWatchdog(8000, "Google 扫码组件响应超时，改用内置扫码");
         moduleInstallClient.areModulesAvailable(scanner)
                 .addOnSuccessListener(response -> {
+                    if (!googlePhase) return;
                     if (response.areModulesAvailable()) {
                         startGoogleScan(scanner);
                     } else {
-                        showSnackBar("正在下载 Google 扫码组件，请稍候再试");
+                        Toast.makeText(this, "正在下载 Google 扫码组件…", Toast.LENGTH_LONG).show();
+                        armScanWatchdog(20000, "Google 扫码组件下载超时，改用内置扫码");
                         ModuleInstallRequest request = ModuleInstallRequest.newBuilder()
                                 .addApi(scanner)
                                 .build();
                         moduleInstallClient.installModules(request)
-                                .addOnSuccessListener(r -> startGoogleScan(scanner))
-                                .addOnFailureListener(e ->
-                                        showSnackBar("扫码组件下载失败，请检查 Google Play 服务"));
+                                .addOnSuccessListener(r -> {
+                                    if (googlePhase) startGoogleScan(scanner);
+                                })
+                                .addOnFailureListener(e -> {
+                                    Log.w("AddSiteActivity", "module install failed", e);
+                                    fallbackScan("Google 扫码组件下载失败，改用内置扫码");
+                                });
                     }
                 })
-                .addOnFailureListener(e -> startGoogleScan(scanner));
+                .addOnFailureListener(e -> {
+                    Log.w("AddSiteActivity", "areModulesAvailable failed", e);
+                    if (googlePhase) startGoogleScan(scanner);
+                });
+    }
+
+    private void armScanWatchdog(long delayMs, String fallbackMessage) {
+        if (scanWatchdog != null) scanHandler.removeCallbacks(scanWatchdog);
+        scanWatchdog = () -> fallbackScan(fallbackMessage);
+        scanHandler.postDelayed(scanWatchdog, delayMs);
+    }
+
+    private void disarmScanWatchdog() {
+        if (scanWatchdog != null) scanHandler.removeCallbacks(scanWatchdog);
+        scanWatchdog = null;
     }
 
     private void startGoogleScan(GmsBarcodeScanner scanner) {
+        googleScanLaunched = true;
+        // If startScan neither opens UI nor calls back, fall back instead of hanging.
+        // Once the scanner UI foregrounds, onPause disarms this so aiming at a
+        // code for more than 10s doesn't trigger the fallback.
+        armScanWatchdog(10000, "Google 扫码无响应，改用内置扫码");
         scanner.startScan()
                 .addOnSuccessListener(barcode -> {
+                    disarmScanWatchdog();
+                    googleScanLaunched = false;
+                    scanInProgress = false;
                     String contents = barcode.getRawValue();
                     if (contents == null || contents.isEmpty()) {
                         showSnackBar("未识别到二维码内容");
@@ -110,9 +174,66 @@ public class AddSiteActivity extends BaseActivity {
                 })
                 .addOnCanceledListener(() -> {
                     // user backed out of the Google scanner UI
+                    disarmScanWatchdog();
+                    googleScanLaunched = false;
+                    scanInProgress = false;
                 })
-                .addOnFailureListener(e ->
-                        showSnackBar("扫码失败：" + e.getMessage()));
+                .addOnFailureListener(e -> {
+                    Log.w("AddSiteActivity", "Google scan failed", e);
+                    fallbackScan("Google 扫码失败，改用内置扫码");
+                });
+    }
+
+    private void fallbackScan(String message) {
+        if (!scanInProgress) return;
+        disarmScanWatchdog();
+        googleScanLaunched = false;
+        googlePhase = false;
+        if (isFinishing() || isDestroyed() || !resumed) {
+            // Don't launch a scanner from the background; user can tap again.
+            scanInProgress = false;
+            return;
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        IntentIntegrator integrator = new IntentIntegrator(this);
+        integrator.setCaptureActivity(MyCaptureActivity.class);
+        integrator.setOrientationLocked(true);
+        integrator.setPrompt("请扫描二维码");
+        integrator.setBeepEnabled(false);
+        integrator.initiateScan(IntentIntegrator.QR_CODE_TYPES);
+        // scanInProgress is cleared in onActivityResult.
+    }
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, Intent intent) {
+        super.onActivityResult(requestCode, resultCode, intent);
+        IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, intent);
+        if (result != null) {
+            scanInProgress = false;
+            if (result.getContents() != null && !result.getContents().isEmpty()) {
+                Log.d("AddSiteActivity", "fallback scanned: " + result.getContents());
+                handleScannedContent(result.getContents().trim());
+            }
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override
+    public void onPause() {
+        resumed = false;
+        if (googleScanLaunched) disarmScanWatchdog();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        disarmScanWatchdog();
+        super.onDestroy();
     }
 
     private void handleScannedContent(String contents) {

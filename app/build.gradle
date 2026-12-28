@@ -230,8 +230,10 @@ dependencies {
 
     // Google Code Scanner (ML Kit via Play services, no camera permission needed)
     implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
-    // zxing core only for generating QR codes
+    // zxing core for generating QR codes; embedded scanner as fallback when the
+    // Google Code Scanner module cannot be downloaded via Play services
     implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
 
     // directory chooser
     implementation 'com.gu:option:1.3'

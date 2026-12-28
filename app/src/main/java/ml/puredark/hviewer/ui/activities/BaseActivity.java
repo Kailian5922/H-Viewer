@@ -167,7 +167,11 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     public void showSnackBar(String content) {
-        if (container == null) return;
+        if (container == null) {
+            // Compose pages never set a container; don't swallow the message.
+            android.widget.Toast.makeText(this, content, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         Snackbar snackbar = Snackbar.make(
                 container,
                 content,
@@ -177,7 +181,10 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     public void showSnackBar(String content, String actionText, View.OnClickListener listener) {
-        if (container == null) return;
+        if (container == null) {
+            android.widget.Toast.makeText(this, content, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         Snackbar snackbar = Snackbar.make(
                 container,
                 content,
