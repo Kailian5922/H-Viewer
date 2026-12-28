@@ -8,7 +8,7 @@ import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Message;
-import android.support.design.widget.CoordinatorLayout;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,8 +29,6 @@ import com.shuyu.gsyvideoplayer.utils.OrientationUtils;
 import com.shuyu.gsyvideoplayer.video.GSYBaseVideoPlayer;
 import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Video;
@@ -56,12 +54,10 @@ import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_OTHERPLAYER
 
 public class VideoViewerActivity extends BaseActivity {
 
-    @BindView(R.id.coordinator_layout)
-    CoordinatorLayout coordinatorLayout;
-    @BindView(R.id.web_view)
+    android.widget.FrameLayout coordinatorLayout;
     WebView webView;
-    @BindView(R.id.progress_bar)
-    ProgressBarCircularIndeterminate progressBar;
+    View progressBar;
+    private ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller composeController;
 
     private OrientationUtils orientationUtils;
     private StandardGSYVideoPlayer videoPlayer;
@@ -83,9 +79,11 @@ public class VideoViewerActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_video_viewer);
-        ButterKnife.bind(this);
-        setContainer(coordinatorLayout);
+        coordinatorLayout = new android.widget.FrameLayout(this);
+        webView = new WebView(this);
+        progressBar = new View(this);
+        composeController = new ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller(this);
+        composeController.attach(webView, null);
         MDStatusBarCompat.setImageTransparent(this);
 
         // 开启按两次返回退出
@@ -129,6 +127,7 @@ public class VideoViewerActivity extends BaseActivity {
             if (videoPlayer != null && path != null) {
                 webView.setVisibility(View.GONE);
                 coordinatorLayout.setBackgroundColor(0xFF000000);
+                composeController.getShowPlayer().setValue(true);
                 videoPlayer.setVisibility(View.VISIBLE);
                 videoPlayer.setUp(path, false, null, "");
                 videoPlayer.startPlayLogic();
@@ -232,13 +231,13 @@ public class VideoViewerActivity extends BaseActivity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                progressBar.setVisibility(View.VISIBLE);
+                composeController.getLoading().setValue(true);
                 super.onPageStarted(view, url, favicon);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                progressBar.setVisibility(View.GONE);
+                composeController.getLoading().setValue(false);
                 mLoaded = true;
                 Logger.d("VideoViewerActivity", "onPageFinished: "+url);
                 new Handler().postDelayed(()->{
@@ -262,13 +261,14 @@ public class VideoViewerActivity extends BaseActivity {
                     if (VIDEO_IJKPLAYER.equals(videoPlayerType) && DynamicIjkLibLoader.isLibrariesDownloaded()) {
                         try {
                             runOnUiThread(() -> {
+                                composeController.getShowPlayer().setValue(true);
                                 videoPlayer.setVisibility(View.VISIBLE);
                                 boolean isCache = !(url.contains(".m3u8") || url.contains(".sdp"));
                                 //设置播放url
                                 videoPlayer.setUp(url, isCache, null, "");
                                 //立即播放
                                 videoPlayer.startPlayLogic();
-                                progressBar.setVisibility(View.GONE);
+                                composeController.getLoading().setValue(false);
                             });
                             return new WebResourceResponse(null, null, null);
                         } catch (Exception e) {
@@ -354,7 +354,7 @@ public class VideoViewerActivity extends BaseActivity {
                     CoordinatorLayout.LayoutParams.MATCH_PARENT,
                     CoordinatorLayout.LayoutParams.MATCH_PARENT);
             videoPlayer.setLayoutParams(layoutParams);
-            coordinatorLayout.addView(videoPlayer);
+            composeController.getPlayerRef().setValue(videoPlayer);
             videoPlayer.setVisibility(View.GONE);
 
             orientationUtils = new OrientationUtils(this, videoPlayer);
@@ -402,6 +402,7 @@ public class VideoViewerActivity extends BaseActivity {
                                 "本地视频播放失败", Toast.LENGTH_SHORT).show();
                         return;
                     }
+                    composeController.getShowPlayer().setValue(false);
                     videoPlayer.setVisibility(View.GONE);
                     shouldInterceptVideo = false;
                     if (webView != null) {

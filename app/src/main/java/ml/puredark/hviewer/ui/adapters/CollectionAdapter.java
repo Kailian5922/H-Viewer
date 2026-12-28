@@ -4,10 +4,10 @@ import android.content.Context;
 import android.graphics.PointF;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.BitmapDrawable;
-import android.support.annotation.Nullable;
-import android.support.v7.widget.OrientationHelper;
-import android.support.v7.widget.RecyclerView;
-import android.support.v7.widget.StaggeredGridLayoutManager;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.OrientationHelper;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 import android.text.Html;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
@@ -29,8 +29,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Collection;
 import ml.puredark.hviewer.beans.LocalCollection;
@@ -362,28 +360,27 @@ public class CollectionAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public class CollectionViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.ripple_layout)
         public MaterialRippleLayout rippleLayout;
-        @BindView(R.id.layout_cover)
         public RelativeLayout layoutCover;
-        @BindView(R.id.iv_cover)
         public ImageView ivCover;
-        @BindView(R.id.tv_title)
         public TextView tvTitle;
-        @BindView(R.id.tv_uploader)
         public TextView tvUploader;
-        @BindView(R.id.tv_category)
         public TextView tvCategory;
-        @BindView(R.id.rv_tags)
         public RecyclerView rvTags;
-        @BindView(R.id.rb_rating)
         public RatingBar rbRating;
-        @BindView(R.id.tv_submittime)
         public TextView tvSubmittime;
 
         public CollectionViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            rippleLayout = view.findViewById(R.id.ripple_layout);
+            layoutCover = view.findViewById(R.id.layout_cover);
+            ivCover = view.findViewById(R.id.iv_cover);
+            tvTitle = view.findViewById(R.id.tv_title);
+            tvUploader = view.findViewById(R.id.tv_uploader);
+            tvCategory = view.findViewById(R.id.tv_category);
+            rvTags = view.findViewById(R.id.rv_tags);
+            rbRating = view.findViewById(R.id.rb_rating);
+            tvSubmittime = view.findViewById(R.id.tv_submittime);
             if (site != null)
                 checkSiteFlags(this, site);
             view.setOnClickListener(v -> {
@@ -411,14 +408,13 @@ public class CollectionAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public class CollectionGridViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.ripple_layout)
         MaterialRippleLayout rippleLayout;
-        @BindView(R.id.iv_cover)
         ImageView ivCover;
 
         public CollectionGridViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            rippleLayout = view.findViewById(R.id.ripple_layout);
+            ivCover = view.findViewById(R.id.iv_cover);
             view.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0 && getAdapterPosition() < getItemCount())
                     mItemClickListener.onItemClick(v, getAdapterPosition());
@@ -444,26 +440,25 @@ public class CollectionAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public class CollectionWaterfallViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.iv_icon)
         ImageView ivIcon;
-        @BindView(R.id.iv_cover)
         SimpleDraweeView ivCover;
-        @BindView(R.id.tv_description)
         TextView tvDescription;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
-        @BindView(R.id.tv_submittime)
         TextView tvSubmittime;
-        @BindView(R.id.tv_uploader)
         TextView tvUploader;
-        @BindView(R.id.tv_category)
         TextView tvCategory;
-        @BindView(R.id.ripple_layout)
         MaterialRippleLayout rippleLayout;
 
         public CollectionWaterfallViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivIcon = view.findViewById(R.id.iv_icon);
+            ivCover = view.findViewById(R.id.iv_cover);
+            tvDescription = view.findViewById(R.id.tv_description);
+            tvTitle = view.findViewById(R.id.tv_title);
+            tvSubmittime = view.findViewById(R.id.tv_submittime);
+            tvUploader = view.findViewById(R.id.tv_uploader);
+            tvCategory = view.findViewById(R.id.tv_category);
+            rippleLayout = view.findViewById(R.id.ripple_layout);
             if (site != null)
                 checkSiteFlags(this, site);
             view.setOnClickListener(v -> {

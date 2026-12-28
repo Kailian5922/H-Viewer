@@ -48,6 +48,13 @@ public class NetworkStateReceiver extends BroadcastReceiver {
     public static void register(Context context) {
         IntentFilter mFilter = new IntentFilter();
         mFilter.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
-        context.registerReceiver(new NetworkStateReceiver(), mFilter);
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(new NetworkStateReceiver(), mFilter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                context.registerReceiver(new NetworkStateReceiver(), mFilter);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

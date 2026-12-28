@@ -1,10 +1,10 @@
 package ml.puredark.hviewer.ui.adapters;
 
 import android.content.Context;
-import android.support.v7.widget.CardView;
-import android.support.v7.widget.OrientationHelper;
-import android.support.v7.widget.RecyclerView;
-import android.support.v7.widget.StaggeredGridLayoutManager;
+import androidx.cardview.widget.CardView;
+import androidx.recyclerview.widget.OrientationHelper;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,8 +29,6 @@ import com.h6ah4i.android.widget.advrecyclerview.utils.AbstractExpandableItemAda
 
 import java.util.ArrayList;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Collection;
 import ml.puredark.hviewer.beans.CollectionGroup;
@@ -403,20 +401,19 @@ public class LocalCollectionAdapter
 
     public class GroupViewHolder extends AbstractDraggableSwipeableItemViewHolder
             implements ExpandableItemViewHolder {
-        @BindView(R.id.iv_icon)
         ImageView ivIcon;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
-        @BindView(R.id.indicator)
         ExpandableItemIndicator indicator;
-        @BindView(R.id.container)
         MaterialRippleLayout container;
 
         private int mExpandStateFlags;
 
         public GroupViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivIcon = view.findViewById(R.id.iv_icon);
+            tvTitle = view.findViewById(R.id.tv_title);
+            indicator = view.findViewById(R.id.indicator);
+            container = view.findViewById(R.id.container);
         }
 
         @Override
@@ -436,30 +433,29 @@ public class LocalCollectionAdapter
     }
 
     public class CollectionViewHolder extends AbstractDraggableSwipeableItemViewHolder {
-        @BindView(R.id.container)
         public CardView container;
-        @BindView(R.id.ripple_layout)
         public MaterialRippleLayout rippleLayout;
-        @BindView(R.id.layout_cover)
         public RelativeLayout layoutCover;
-        @BindView(R.id.iv_cover)
         public ImageView ivCover;
-        @BindView(R.id.tv_title)
         public TextView tvTitle;
-        @BindView(R.id.tv_uploader)
         public TextView tvUploader;
-        @BindView(R.id.tv_category)
         public TextView tvCategory;
-        @BindView(R.id.rv_tags)
         public RecyclerView rvTags;
-        @BindView(R.id.rb_rating)
         public RatingBar rbRating;
-        @BindView(R.id.tv_submittime)
         public TextView tvSubmittime;
 
         public CollectionViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            container = view.findViewById(R.id.container);
+            rippleLayout = view.findViewById(R.id.ripple_layout);
+            layoutCover = view.findViewById(R.id.layout_cover);
+            ivCover = view.findViewById(R.id.iv_cover);
+            tvTitle = view.findViewById(R.id.tv_title);
+            tvUploader = view.findViewById(R.id.tv_uploader);
+            tvCategory = view.findViewById(R.id.tv_category);
+            rvTags = view.findViewById(R.id.rv_tags);
+            rbRating = view.findViewById(R.id.rb_rating);
+            tvSubmittime = view.findViewById(R.id.tv_submittime);
         }
 
         @Override

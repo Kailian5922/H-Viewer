@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="ml.puredark.hviewer">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -32,6 +31,7 @@
 
         <activity
             android:name=".ui.activities.LockActivity"
+            android:exported="true"
             android:launchMode="singleTask"
             android:noHistory="true"
             android:screenOrientation="portrait">
@@ -97,7 +97,9 @@
             android:name=".ui.activities.DownloadActivity"
             android:screenOrientation="portrait" />
 
-        <service android:name=".download.DownloadService">
+        <service
+            android:name=".download.DownloadService"
+            android:exported="false">
             <intent-filter>
                 <action android:name="ml.puredark.hviewer.services.DownloadService" />
             </intent-filter>

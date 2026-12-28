@@ -1,15 +1,13 @@
 package ml.puredark.hviewer.ui.adapters;
 
 import android.content.Context;
-import android.support.v7.widget.GridLayoutManager;
-import android.support.v7.widget.RecyclerView;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Picture;
 import ml.puredark.hviewer.beans.Video;
@@ -176,12 +174,11 @@ public class PictureVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewH
     }
 
     public class PictureViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.iv_picture)
         public ImageView ivPicture;
 
         public PictureViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivPicture = view.findViewById(R.id.iv_picture);
             view.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0 && getAdapterPosition() < getItemCount())
                     mItemClickListener.onItemClick(v, getAdapterPosition());
@@ -190,12 +187,11 @@ public class PictureVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewH
     }
 
     public class VideoViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.iv_video)
         public ImageView ivVideo;
 
         public VideoViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivVideo = view.findViewById(R.id.iv_video);
             view.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0 && getAdapterPosition() < getItemCount())
                     mItemClickListener.onItemClick(v, getAdapterPosition());

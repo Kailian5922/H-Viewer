@@ -7,7 +7,7 @@ import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
-import android.support.v4.hardware.fingerprint.FingerprintManagerCompat;
+import androidx.core.hardware.fingerprint.FingerprintManagerCompat;
 
 import java.util.concurrent.Executor;
 
@@ -137,7 +137,7 @@ public final class BiometricAuthHelper {
                     if (callback == null) return;
                     if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
                             || errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
-                            || errorCode == BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON) {
+                            || errorCode == 13 /* ERROR_NEGATIVE_BUTTON */) {
                         callback.onCanceled();
                     } else {
                         String msg = (errString != null && errString.length() > 0)

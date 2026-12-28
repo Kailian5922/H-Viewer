@@ -4,48 +4,24 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.support.design.widget.AppBarLayout;
-import android.support.design.widget.CoordinatorLayout;
-import android.support.v7.app.AlertDialog;
-import android.support.v7.widget.GridLayoutManager;
-import android.support.v7.widget.OrientationHelper;
-import android.support.v7.widget.RecyclerView;
-import android.support.v7.widget.StaggeredGridLayoutManager;
-import android.support.v7.widget.Toolbar;
 import android.text.TextUtils;
-import android.text.method.LinkMovementMethod;
-import android.text.util.Linkify;
 import android.util.Log;
-import android.view.View;
-import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.RatingBar;
-import android.widget.TextView;
 
-import com.github.clans.fab.FloatingActionButton;
-import com.github.clans.fab.FloatingActionMenu;
+import androidx.appcompat.app.AlertDialog;
+
 import com.umeng.analytics.MobclickAgent;
-import com.wuxiaolong.pullloadmorerecyclerview.PullLoadMoreRecyclerView;
-
-import net.opacapp.multilinecollapsingtoolbar.CollapsingToolbarLayout;
 
 import java.util.ArrayList;
 import java.util.List;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
-import butterknife.OnClick;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Collection;
@@ -57,78 +33,36 @@ import ml.puredark.hviewer.beans.Rule;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.Tag;
 import ml.puredark.hviewer.beans.Video;
-import ml.puredark.hviewer.core.HtmlContentParser;
 import ml.puredark.hviewer.core.RuleParser;
 import ml.puredark.hviewer.dataholders.FavouriteHolder;
 import ml.puredark.hviewer.dataholders.HistoryHolder;
 import ml.puredark.hviewer.dataholders.SiteTagHolder;
 import ml.puredark.hviewer.download.DownloadManager;
 import ml.puredark.hviewer.helpers.Logger;
-import ml.puredark.hviewer.helpers.MDStatusBarCompat;
 import ml.puredark.hviewer.http.HViewerHttpClient;
-import ml.puredark.hviewer.http.ImageLoader;
-import ml.puredark.hviewer.ui.adapters.CollectionTagAdapter;
-import ml.puredark.hviewer.ui.adapters.CommentAdapter;
-import ml.puredark.hviewer.ui.adapters.PictureVideoAdapter;
-import ml.puredark.hviewer.ui.adapters.ViewPagerAdapter;
-import ml.puredark.hviewer.ui.customs.AutoFitStaggeredGridLayoutManager;
-import ml.puredark.hviewer.ui.customs.ExTabLayout;
-import ml.puredark.hviewer.ui.customs.ExViewPager;
-import ml.puredark.hviewer.ui.customs.WrappedGridLayoutManager;
-import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
+import ml.puredark.hviewer.ui.compose.CollectionComposeHost;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
-import ml.puredark.hviewer.ui.listeners.SwipeBackOnPageChangeListener;
-import ml.puredark.hviewer.utils.DensityUtil;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 import ml.puredark.hviewer.utils.SimpleFileUtil;
 
 import static android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK;
 
-
-public class CollectionActivity extends BaseActivity implements AppBarLayout.OnOffsetChangedListener {
-
-    @BindView(R.id.coordinator_layout)
-    CoordinatorLayout coordinatorLayout;
-    @BindView(R.id.toolbar_layout)
-    CollapsingToolbarLayout toolbarLayout;
-    @BindView(R.id.backdrop)
-    ImageView backdrop;
-    @BindView(R.id.toolbar)
-    Toolbar toolbar;
-    @BindView(R.id.tab_layout)
-    ExTabLayout tabLayout;
-    @BindView(R.id.view_pager)
-    ExViewPager viewPager;
-    @BindView(R.id.btn_return)
-    ImageView btnReturn;
-    @BindView(R.id.app_bar)
-    AppBarLayout appBar;
-    @BindView(R.id.fab_menu)
-    FloatingActionMenu fabMenu;
-    @BindView(R.id.fab_download)
-    FloatingActionButton fabDownload;
+/**
+ * 画册详情页（纯原生 Jetpack Compose）。
+ */
+public class CollectionActivity extends BaseActivity {
 
     private Site site;
-
     private Collection collection;
     private LocalCollection myCollection;
 
-    private PullLoadMoreRecyclerView rvIndex;
-    private RecyclerView rvComment;
-
-    // 动态 tab：embedVideo 站点有视频时插入「视频」tab（目录与详情之间）
-    private List<View> pagerViews;
-    private List<String> pagerTitles;
-    private PictureVideoAdapter videoTabAdapter;
-    private boolean videoTabAdded = false;
-
-    private PictureVideoAdapter pictureVideoAdapter;
-    private CommentAdapter commentAdapter;
+    private final List<Picture> pictureList = new ArrayList<>();
+    private final List<Video> videoList = new ArrayList<>();
+    private final List<Comment> commentList = new ArrayList<>();
 
     private boolean flagSetNull = false;
     private PictureViewerActivity pictureViewerActivity;
-
-    private CollectionViewHolder holder;
+    private CollectionComposeHost.Controller composeController;
 
     private boolean onePic = false;
     private boolean onePage = false;
@@ -139,70 +73,45 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
     private boolean refreshing = true;
 
     private WebView mWebView;
-
     private DownloadManager manager;
-
     private HistoryHolder historyHolder;
     private FavouriteHolder favouriteHolder;
     private SiteTagHolder siteTagHolder;
-
     private String currGalleryUrl;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_collection);
-        ButterKnife.bind(this);
-        MDStatusBarCompat.setCollapsingToolbar(this, coordinatorLayout, appBar, backdrop, toolbar);
-        toolbarLayout.setExpandedTitleColor(android.graphics.Color.WHITE);
-        toolbarLayout.setCollapsedTitleTextColor(getResources().getColor(R.color.m3e_on_surface));
 
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.KITKAT) {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) toolbar.getLayoutParams();
-            lp.height = (int) (getResources().getDimension(R.dimen.tool_bar_height));
-            lp.topMargin = MDStatusBarCompat.getStatusBarHeight(this);
-            toolbar.setLayoutParams(lp);
-        }
-
-        setContainer(coordinatorLayout);
-
-        /* 为返回按钮加载图标 */
-        setReturnButton(btnReturn);
-        setAppBar(appBar);
-        setFabMenu(fabMenu);
-
-        //获取传递过来的Collection实例
         if (HViewerApplication.temp instanceof Site)
             site = (Site) HViewerApplication.temp;
         if (HViewerApplication.temp2 instanceof Collection)
             collection = (Collection) HViewerApplication.temp2;
 
-        //获取失败则结束此界面
         if (site == null || collection == null) {
             finish();
             return;
         }
         myCollection = new LocalCollection(collection, site);
-
         currGalleryUrl = site.galleryUrl;
-
-        toolbar.setTitle(collection.title);
-        setSupportActionBar(toolbar);
-
         manager = new DownloadManager(this);
 
-        //解析URL模板
         parseUrl(site.galleryUrl);
-
         onePic = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_ONE_PIC_GALLERY, false);
         onePage &= !site.hasFlag(Site.FLAG_SECOND_LEVEL_GALLERY);
 
-        initCover(myCollection.cover);
-        initTabAndViewPager();
-        refreshDescription(site.galleryUrl);
-        rvIndex.setRefreshing(true);
+        if (collection.pictures != null) pictureList.addAll(collection.pictures);
+        if (collection.videos != null) videoList.addAll(collection.videos);
+        if (collection.comments != null) commentList.addAll(collection.comments);
 
-        if (site != null && (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_GALLERY))) {
+        composeController = new CollectionComposeHost.Controller(this, true, commentEnabled());
+        composeController.updateCollection(myCollection, site.title);
+        composeController.updatePictures(pictureList);
+        composeController.updateVideos(videoList);
+        composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
+        composeController.getLoading().setValue(true);
+
+        if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_GALLERY)) {
             mWebView = new WebView(this);
             WebSettings mWebSettings = mWebView.getSettings();
             mWebSettings.setJavaScriptEnabled(true);
@@ -212,18 +121,73 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
             mWebSettings.setCacheMode(LOAD_CACHE_ELSE_NETWORK);
             mWebSettings.setAllowUniversalAccessFromFileURLs(true);
             mWebView.addJavascriptInterface(this, "HtmlParser");
-            coordinatorLayout.addView(mWebView);
-            mWebView.getLayoutParams().width = ViewGroup.LayoutParams.MATCH_PARENT;
-            mWebView.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
-            mWebView.requestLayout();
-            mWebView.setVisibility(View.INVISIBLE);
+            composeController.getHeadlessWebView().setValue(mWebView);
         }
+
+        composeController.attach(new CollectionComposeHost.Callbacks() {
+            @Override
+            public void onBack() {
+                onBackPressed();
+            }
+
+            @Override
+            public void onRefresh() {
+                currPage = startPage;
+                isIndexComplete = false;
+                refreshing = true;
+                composeController.getLoading().setValue(true);
+                getCollectionDetail(currPage);
+            }
+
+            @Override
+            public void onPictureClick(int index) {
+                openPictureViewerActivity(index);
+            }
+
+            @Override
+            public void onVideoClick(int index) {
+                openVideoViewerByIndex(index);
+            }
+
+            @Override
+            public void onTagClick(Tag tag) {
+                Intent intent = new Intent(CollectionActivity.this, MainActivity.class);
+                intent.setAction("search");
+                intent.putExtra("tag", tag);
+                startActivity(intent);
+                finish();
+            }
+
+            @Override
+            public void onOpenBrowser() {
+                viewInBrowser();
+            }
+
+            @Override
+            public void onFavor() {
+                favor();
+            }
+
+            @Override
+            public void onDownload() {
+                download();
+            }
+
+            @Override
+            public void onCopyText(String text) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null && !TextUtils.isEmpty(text)) {
+                    cm.setPrimaryClip(ClipData.newPlainText("text", text));
+                    showSnackBar("已复制到剪贴板");
+                }
+            }
+        });
+
         getCollectionDetail(startPage);
 
         historyHolder = new HistoryHolder(this);
         favouriteHolder = new FavouriteHolder(this);
         siteTagHolder = new SiteTagHolder(this);
-        //加入历史记录
         historyHolder.addHistory(myCollection);
 
         if (onePic && site.hasFlag(Site.FLAG_ONE_PIC_GALLERY)) {
@@ -240,130 +204,12 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
             } else {
                 onePage = false;
                 String[] pageStrs = pageStr.split(":");
-                if (pageStrs.length > 1) {
-                    startPage = Integer.parseInt(pageStrs[0]);
-                } else {
-                    startPage = Integer.parseInt(pageStr);
-                }
+                startPage = Integer.parseInt(pageStrs.length > 1 ? pageStrs[0] : pageStr);
             }
             currPage = startPage;
         } catch (NumberFormatException e) {
             startPage = 0;
-            currPage = startPage;
-        }
-    }
-
-    private void initCover(String cover) {
-        if (cover != null) {
-            ImageLoader.loadImageFromUrl(this, backdrop, cover, site.cookie, collection.referer);
-        }
-    }
-
-    private void initTabAndViewPager() {
-        //初始化Tab和ViewPager
-        List<View> views = new ArrayList<>();
-        List<String> titles = new ArrayList<>();
-        pagerViews = views;
-        pagerTitles = titles;
-        titles.add("目录");
-        View viewIndex = getLayoutInflater().inflate(R.layout.view_collection_index, null);
-        views.add(viewIndex);
-        titles.add("详情");
-        View viewDescription = getLayoutInflater().inflate(R.layout.view_collection_desciption, null);
-        views.add(viewDescription);
-        View viewComment = null;
-        if (commentEnabled()) {
-            titles.add("评论");
-            viewComment = getLayoutInflater().inflate(R.layout.view_collection_comment, null);
-            views.add(viewComment);
-        }
-
-
-        holder = new CollectionViewHolder(viewDescription);
-
-        ViewPagerAdapter viewPagerAdapter = new ViewPagerAdapter(views, titles);
-        viewPager.setAdapter(viewPagerAdapter);
-        tabLayout.setupWithViewPager(viewPager);
-        viewPager.setOffscreenPageLimit(3);
-
-        viewPager.addOnPageChangeListener(new SwipeBackOnPageChangeListener(this));
-
-        //初始化相册目录
-        rvIndex = (PullLoadMoreRecyclerView) viewIndex.findViewById(R.id.rv_index);
-        List<Picture> pictures = new ArrayList<>();
-        List<Video> videos = new ArrayList<>();
-        if (collection.pictures != null)
-            pictures.addAll(collection.pictures);
-        if (collection.videos != null)
-            videos.addAll(collection.videos);
-        pictureVideoAdapter = new PictureVideoAdapter(this, new ListDataProvider(pictures), new ListDataProvider(videos));
-        pictureVideoAdapter.setCookie(site.cookie);
-        pictureVideoAdapter.setRepeatedThumbnail(site.hasFlag(Site.FLAG_REPEATED_THUMBNAIL));
-        rvIndex.setAdapter(pictureVideoAdapter);
-
-        rvIndex.getRecyclerView().addOnScrollListener(new PictureVideoAdapter.ScrollDetector() {
-            @Override
-            public void onScrollUp() {
-                fabMenu.hideMenu(true);
-            }
-
-            @Override
-            public void onScrollDown() {
-                fabMenu.showMenu(true);
-            }
-        });
-
-        rvIndex.getRecyclerView().setClipToPadding(false);
-        rvIndex.getRecyclerView().setPadding(
-                DensityUtil.dp2px(this, 8),
-                DensityUtil.dp2px(this, 16),
-                DensityUtil.dp2px(this, 8),
-                DensityUtil.dp2px(this, 16));
-
-        pictureVideoAdapter.setOnItemClickListener((v, position) -> {
-            if (position < pictureVideoAdapter.getPictureSize())
-                openPictureViewerActivity(position);
-            else
-                openVideoViewerActivity(position);
-        });
-
-        // 初始数据已带视频（如从收藏/历史进入）则直接加视频 tab
-        if (isEmbedVideoSite() && pictureVideoAdapter.getVideoSize() > 0)
-            addVideoTab();
-
-        //根据item宽度自动设置spanCount
-        GridLayoutManager layoutManager = new WrappedGridLayoutManager(this, 6);
-        rvIndex.getRecyclerView().setLayoutManager(layoutManager);
-        pictureVideoAdapter.setLayoutManager(layoutManager);
-        rvIndex.setPullRefreshEnable(true);
-        rvIndex.setPushRefreshEnable(false);
-
-        //下拉刷新和加载更多
-        rvIndex.setOnPullLoadMoreListener(new PullLoadMoreRecyclerView.PullLoadMoreListener() {
-            @Override
-            public void onRefresh() {
-                currPage = startPage;
-                getCollectionDetail(currPage);
-            }
-
-            @Override
-            public void onLoadMore() {
-            }
-        });
-
-        if (viewComment != null) {
-            //初始化评论列表
-            rvComment = (RecyclerView) viewComment.findViewById(R.id.rv_comment);
-            List<Comment> comments = new ArrayList<>();
-            if (collection.comments != null)
-                comments.addAll(collection.comments);
-            commentAdapter = new CommentAdapter(this, new ListDataProvider(comments));
-            commentAdapter.setCookie(site.cookie);
-            rvComment.setAdapter(commentAdapter);
-
-            //禁用下拉刷新和加载更多（暂时）
-//            rvComment.setPullRefreshEnable(false);
-//            rvComment.setPushRefreshEnable(false);
+            currPage = 0;
         }
     }
 
@@ -371,9 +217,7 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
         HViewerApplication.temp = this;
         HViewerApplication.temp2 = site;
         HViewerApplication.temp3 = collection;
-        List<Picture> pictures = new ArrayList<>();
-        pictures.addAll(pictureVideoAdapter.getPictureDataProvider().getItems());
-        HViewerApplication.temp4 = pictures;
+        HViewerApplication.temp4 = new ArrayList<>(pictureList);
         Intent intent = new Intent(this, PictureViewerActivity.class);
         intent.putExtra("position", position);
         startActivity(intent);
@@ -383,71 +227,11 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
         return site != null && site.hasFlag(Site.FLAG_EMBED_VIDEO);
     }
 
-    // embedVideo 站点且有视频时，在目录与详情之间插入独立「视频」tab；
-    // 无视频不插入（不显示空入口），普通规则不插入（保持原逻辑）。
-    private void addVideoTab() {
-        if (videoTabAdded || pagerViews == null || pictureVideoAdapter == null)
-            return;
-        videoTabAdded = true;
-        View viewVideo = getLayoutInflater().inflate(R.layout.view_collection_index, null);
-        PullLoadMoreRecyclerView rvVideo = (PullLoadMoreRecyclerView) viewVideo.findViewById(R.id.rv_index);
-        // 与目录共用同一视频数据源，加载更多/刷新自动同步，只需 notify
-        videoTabAdapter = new PictureVideoAdapter(this,
-                new ListDataProvider(new ArrayList<Picture>()),
-                pictureVideoAdapter.getVideoDataProvider());
-        videoTabAdapter.setCookie(site.cookie);
-        rvVideo.setAdapter(videoTabAdapter);
-        rvVideo.getRecyclerView().setClipToPadding(false);
-        rvVideo.getRecyclerView().setPadding(
-                DensityUtil.dp2px(this, 8),
-                DensityUtil.dp2px(this, 16),
-                DensityUtil.dp2px(this, 8),
-                DensityUtil.dp2px(this, 16));
-        GridLayoutManager layoutManager = new WrappedGridLayoutManager(this, 6);
-        rvVideo.getRecyclerView().setLayoutManager(layoutManager);
-        videoTabAdapter.setLayoutManager(layoutManager);
-        rvVideo.setPullRefreshEnable(false);
-        rvVideo.setPushRefreshEnable(false);
-        videoTabAdapter.setOnItemClickListener((v, position) -> openVideoViewerByIndex(position));
-
-        int curr = viewPager.getCurrentItem();
-        pagerViews.add(1, viewVideo);
-        pagerTitles.add(1, "视频");
-        viewPager.setAdapter(new ViewPagerAdapter(pagerViews, pagerTitles));
-        tabLayout.setupWithViewPager(viewPager);
-        fixTabIcons();
-        viewPager.setOffscreenPageLimit(3);
-        // 插入点之后的页面下标 +1，保持用户当前所在页不变
-        viewPager.setCurrentItem(curr >= 1 ? curr + 1 : curr, false);
-    }
-
-    // ExTabLayout 按位置取图标，插入视频 tab 后位置错位，按标题重新设置
-    private void fixTabIcons() {
-        for (int i = 0; i < tabLayout.getTabCount(); i++) {
-            android.support.design.widget.TabLayout.Tab tab = tabLayout.getTabAt(i);
-            if (tab == null || tab.getText() == null)
-                continue;
-            String title = tab.getText().toString();
-            if ("目录".equals(title))
-                tab.setIcon(R.drawable.selector_gallery);
-            else if ("视频".equals(title))
-                tab.setIcon(R.drawable.ic_play_arrow_primary_dark);
-            else if ("详情".equals(title))
-                tab.setIcon(R.drawable.selector_description);
-            else if ("评论".equals(title))
-                tab.setIcon(R.drawable.selector_comment);
-        }
-    }
-
-    private void openVideoViewerActivity(int position) {
-        openVideoViewerByIndex(position - pictureVideoAdapter.getPictureSize());
-    }
-
     private void openVideoViewerByIndex(int videoIndex) {
-        HViewerApplication.temp = pictureVideoAdapter.getVideoDataProvider().getItem(videoIndex);
+        if (videoIndex < 0 || videoIndex >= videoList.size()) return;
+        HViewerApplication.temp = videoList.get(videoIndex);
         Intent intent = new Intent(this, VideoViewerActivity.class);
-        intent.putExtra("embedVideo", site != null && site.hasFlag(Site.FLAG_EMBED_VIDEO));
-        // embed 播放器（如 cossora）校验 Referer，必须带详情页 URL，否则返回 Unknown Error
+        intent.putExtra("embedVideo", isEmbedVideoSite());
         if (site != null && collection != null) {
             try {
                 intent.putExtra("embedReferer", site.getGalleryUrl(collection.idCode, startPage, null));
@@ -463,48 +247,17 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
     }
 
     private boolean commentEnabled() {
-        if (site.galleryRule == null)
-            return false;
-        else
-            return (site.galleryRule.commentRule != null &&
-                    site.galleryRule.commentRule.item != null &&
-                    site.galleryRule.commentRule.author != null &&
-                    site.galleryRule.commentRule.content != null)
-                    || (site.galleryRule.commentItem != null &&
-                    site.galleryRule.commentAuthor != null &&
-                    site.galleryRule.commentContent != null);
+        if (site.galleryRule == null) return false;
+        return (site.galleryRule.commentRule != null &&
+                site.galleryRule.commentRule.item != null &&
+                site.galleryRule.commentRule.author != null &&
+                site.galleryRule.commentRule.content != null)
+                || (site.galleryRule.commentItem != null &&
+                site.galleryRule.commentAuthor != null &&
+                site.galleryRule.commentContent != null);
     }
 
-    private void refreshDescription(String url) {
-        getSupportActionBar().setTitle(myCollection.title);
-        holder.tvTitle.setText(myCollection.title);
-        holder.tvUploader.setText(myCollection.uploader);
-        holder.tvCategory.setText(myCollection.category);
-        CollectionTagAdapter adapter = (CollectionTagAdapter) holder.rvTags.getAdapter();
-        if (myCollection.tags != null) {
-            int preSize = adapter.getItemCount();
-            if (preSize > 0) {
-                adapter.getDataProvider().clear();
-                adapter.notifyItemRangeChanged(0, preSize);
-            }
-            adapter.getDataProvider().addAll(myCollection.tags);
-            adapter.notifyItemRangeChanged(0, myCollection.tags.size());
-            adapter.setOnItemClickListener((v, position) -> {
-                if (myCollection.tags != null) {
-                    Tag tag = adapter.getDataProvider().getItem(position);
-                    Intent intent = new Intent(CollectionActivity.this, MainActivity.class);
-                    intent.setAction("search");
-                    intent.putExtra("tag", tag);
-                    startActivity(intent);
-                    this.finish();
-                }
-            });
-        }
-        holder.rbRating.setRating(myCollection.rating);
-        Logger.d("CollectionActivity", "myCollection.rating:" + myCollection.rating);
-        holder.tvSubmittime.setText(myCollection.datetime);
-        if (myCollection.description != null)
-            holder.tvDescription.setText(HtmlContentParser.getClickableHtml(this, myCollection.description, url, source -> new BitmapDrawable()));
+    private void syncDescription() {
         collection.title = myCollection.title;
         collection.uploader = myCollection.uploader;
         collection.category = myCollection.category;
@@ -512,27 +265,23 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
         collection.rating = myCollection.rating;
         collection.datetime = myCollection.datetime;
         collection.description = myCollection.description;
-//        if (myCollection.videos != null && myCollection.videos.size() > 0)
-//            fabDownload.setVisibility(View.GONE);
+        myCollection.comments = new ArrayList<>(commentList);
+        composeController.updateCollection(myCollection, site.title);
     }
 
     private void getCollectionDetail(final int page) {
-        if (site.galleryRule == null || (onePage && page > startPage) || (onePage && collection.pictures != null && collection.pictures.size() > 0)) {
-            // 如果没有galleryRule，或者URL中根本没有page参数的位置，肯定只有1页，则不继续加载
-            rvIndex.setPullLoadMoreCompleted();
+        if (site.galleryRule == null || (onePage && page > startPage) || (onePage && collection.pictures != null && !collection.pictures.isEmpty() && page > startPage)) {
             isIndexComplete = true;
+            refreshing = false;
+            composeController.getLoading().setValue(false);
             return;
         }
-        Log.d("CollectionActivity", "myCollection.idCode:" + myCollection.idCode);
         final String url = site.getGalleryUrl(currGalleryUrl, myCollection.idCode, page, myCollection.pictures);
         Logger.d("CollectionActivity", "site.getGalleryUrl:" + url);
-        Logger.d("CollectionActivity", "starPage:" + startPage + " page:" + page);
-        //如果需要执行JS才能获取完整数据，则不得不使用webView来载入页面
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_GALLERY)) {
             mWebView.setWebViewClient(new WebViewClient() {
                 @Override
-                public void onPageFinished(WebView view, String url) {
-                    //Load HTML
+                public void onPageFinished(WebView view, String loadedUrl) {
                     if (site.hasFlag(Site.FLAG_IFRAME_GALLERY)) {
                         String js = "javascript:" +
                                 "var iframes =document.querySelectorAll(\"iframe\");" +
@@ -543,66 +292,54 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
                                 "iframe.outerHTML = iframe.contentWindow.document.body.innerHTML;" +
                                 "} ";
                         mWebView.loadUrl(js);
-                        Logger.d("CollectionActivity", "FLAG_IFRAME_GALLERY");
                     }
-                    if(!TextUtils.isEmpty(site.galleryRule.js)){
-                        mWebView.loadUrl("javascript:"+site.galleryRule.js);
-                        new Handler().postDelayed(()->{
-                            mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + url + "', " + page + ");");
-                        },1000);
+                    if (!TextUtils.isEmpty(site.galleryRule.js)) {
+                        mWebView.loadUrl("javascript:" + site.galleryRule.js);
+                        new Handler(Looper.getMainLooper()).postDelayed(() ->
+                                mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + loadedUrl + "', " + page + ");"), 1000);
                     } else {
-                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + url + "', " + page + ");");
+                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + loadedUrl + "', " + page + ");");
                     }
-                    Logger.d("CollectionActivity", "onPageFinished");
                 }
             });
             mWebView.loadUrl(url);
-            new Handler().postDelayed(() -> mWebView.stopLoading(), 30000);
-            Logger.d("CollectionActivity", "WebView");
-        } else
-            HViewerHttpClient.get(url, site.disableHProxy, site.getHeaders(), site.hasFlag(Site.FLAG_POST_GALLERY), new HViewerHttpClient.OnResponseListener() {
-                @Override
-                public void onSuccess(String contentType, final Object result) {
-                    if (result == null) {
-                        onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
-                        return;
-                    }
-                    Logger.d("CollectionActivity", "HViewerHttpClient");
-                    String html = (String) result;
-                    onResultGot(html, url, page);
-                    if (flagSetNull)
-                        new Handler().postDelayed(() -> pictureViewerActivity = null, 500);
-                }
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (mWebView != null) mWebView.stopLoading();
+            }, 30000);
+        } else {
+            HViewerHttpClient.get(url, site.disableHProxy, site.getHeaders(), site.hasFlag(Site.FLAG_POST_GALLERY),
+                    new HViewerHttpClient.OnResponseListener() {
+                        @Override
+                        public void onSuccess(String contentType, final Object result) {
+                            if (result == null) {
+                                onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
+                                return;
+                            }
+                            onResultGot((String) result, url, page);
+                            if (flagSetNull)
+                                new Handler(Looper.getMainLooper()).postDelayed(() -> pictureViewerActivity = null, 500);
+                        }
 
-                @Override
-                public void onFailure(HViewerHttpClient.HttpError error) {
-                    refreshing = false;
-                    showSnackBar(error.getErrorString());
-                    rvIndex.setPullLoadMoreCompleted();
-                    if (flagSetNull)
-                        new Handler().postDelayed(() -> pictureViewerActivity = null, 500);
-                }
-            });
+                        @Override
+                        public void onFailure(HViewerHttpClient.HttpError error) {
+                            refreshing = false;
+                            composeController.getLoading().setValue(false);
+                            showSnackBar(error.getErrorString());
+                            if (flagSetNull)
+                                new Handler(Looper.getMainLooper()).postDelayed(() -> pictureViewerActivity = null, 500);
+                        }
+                    });
+        }
     }
 
     @JavascriptInterface
     public void onResultGot(String html, String url, int page) {
         new Handler(Looper.getMainLooper()).post(() -> {
             boolean flagNextPage = false, emptyPicture = false, emptyVideo = false;
-
             if (HViewerApplication.DEBUG)
                 SimpleFileUtil.writeString("/sdcard/html.txt", html, "utf-8");
             Rule applyRule = (currGalleryUrl != null && currGalleryUrl.equals(site.galleryUrl)) ? site.galleryRule : site.extraRule;
-            Logger.d("CollectionActivity", "applyRule:"+(applyRule.equals(site.galleryRule) ? "galleryRule" : "extraRule"));
             myCollection = new LocalCollection(RuleParser.getCollectionDetail(myCollection, html, applyRule, url), site);
-
-            if (myCollection.videos != null && myCollection.videos.size() > 0) {
-                Logger.d("CollectionActivity", "myCollection.videos.size():" + myCollection.videos.size());
-                Logger.d("CollectionActivity", "myCollection.videos.get(0):" + myCollection.videos.get(0));
-            } else {
-                Logger.d("CollectionActivity", "myCollection.videos.size(): 0");
-            }
-            Logger.d("CollectionActivity", "myCollection.comments:" + ((myCollection.comments != null) ? myCollection.comments.size() : 0));
 
             if (myCollection.tags != null) {
                 for (Tag tag : myCollection.tags) {
@@ -611,210 +348,129 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
                 }
             }
 
-            /************
-             * 图片处理
-             ************/
-            // 如果当前页获取到的图片数量不为0，则进行后续判断是否添加进图片目录中
-            if (myCollection.pictures != null && myCollection.pictures.size() > 0) {
-                // 当前页获取到的第一个图片
-                final Picture picture = myCollection.pictures.get(0);
-                Logger.d("CollectionActivity", "picture.url:"+picture.url);
-                // 如果有FLAG_SECOND_LEVEL_GALLERY的特殊处理
+            if (myCollection.pictures != null && !myCollection.pictures.isEmpty()) {
+                final Picture firstPic = myCollection.pictures.get(0);
                 if (site.isFirstLoadSecondLevelGallery(myCollection.pictures)) {
-                    Logger.d("CollectionActivity", "site.hasFlag(Site.FLAG_SECOND_LEVEL_GALLERY)");
-                    currGalleryUrl = picture.url;
+                    currGalleryUrl = firstPic.url;
                     parseUrl(currGalleryUrl);
                     getCollectionDetail(currPage);
-//                    HViewerHttpClient.get(picture.url, site.getHeaders(), new HViewerHttpClient.OnResponseListener() {
-//                        @Override
-//                        public void onSuccess(String contentType, Object result) {
-//                            myCollection = RuleParser.getCollectionDetail(myCollection, (String) result, site.extraRule, picture.url);
-//                            int preSize = pictureVideoAdapter.getPictureSize();
-//                            if (preSize > 0) {
-//                                pictureVideoAdapter.getPictureDataProvider().clear();
-//                                pictureVideoAdapter.notifyItemRangeRemoved(0, preSize);
-//                            }
-//                            pictureVideoAdapter.getPictureDataProvider().addAll(myCollection.pictures);
-//                            pictureVideoAdapter.notifyItemRangeInserted(0, myCollection.pictures.size());
-//                            isIndexComplete = true;
-//                            myCollection.pictures = pictureVideoAdapter.getPictureDataProvider().getItems();
-//                        }
-//
-//                        @Override
-//                        public void onFailure(HViewerHttpClient.HttpError error) {
-//                            showSnackBar(error.getErrorString());
-//                            rvIndex.setPullLoadMoreCompleted();
-//                        }
-//                    });
-                } else {
-                    // 没有flag的话
-                    if (page == startPage) {
-                        // 当前获取的是第一页，则清空原目录中所有图片，再添加当前获取到的所有图片进入目录中
-                        int preSize = pictureVideoAdapter.getPictureSize();
-                        if (preSize > 0) {
-                            pictureVideoAdapter.getPictureDataProvider().clear();
-                            pictureVideoAdapter.notifyItemRangeRemoved(0, preSize);
-                        }
-                        pictureVideoAdapter.getPictureDataProvider().addAll(myCollection.pictures);
-                        pictureVideoAdapter.notifyItemRangeInserted(0, myCollection.pictures.size());
-                        currPage = page;
-                        refreshing = true;
-                        flagNextPage = true;
-                    } else if (!pictureVideoAdapter.getPictureDataProvider().getItems().contains(picture)) {
-                        // 如果当前获取的不是第一页，且当前第一张图片不在于图片目录中，则添加当前获取到的所有图片到图片目录中
-                        int currPid = pictureVideoAdapter.getItemCount() + 1;
-                        for (int i = 0; i < myCollection.pictures.size(); i++) {
-                            if (myCollection.pictures.get(i).pid < currPid + i)
-                                myCollection.pictures.get(i).pid = currPid + i;
-                        }
-                        int preSize = pictureVideoAdapter.getPictureSize();
-                        pictureVideoAdapter.getPictureDataProvider().addAll(myCollection.pictures);
-                        pictureVideoAdapter.notifyItemRangeInserted(preSize, myCollection.pictures.size());
-                        currPage = page;
-                        refreshing = true;
-                        flagNextPage = true;
-                    } else {
-                        // 如果当前获取的不是第一页，且当前第一张图片已存在于图片目录中，则判定此次获取到的图片数量为0
-                        emptyPicture = true;
+                    return;
+                } else if (page == startPage) {
+                    pictureList.clear();
+                    pictureList.addAll(myCollection.pictures);
+                    currPage = page;
+                    refreshing = true;
+                    flagNextPage = true;
+                } else if (!pictureList.contains(firstPic)) {
+                    int currPid = pictureList.size() + videoList.size() + 1;
+                    for (int i = 0; i < myCollection.pictures.size(); i++) {
+                        if (myCollection.pictures.get(i).pid < currPid + i)
+                            myCollection.pictures.get(i).pid = currPid + i;
                     }
+                    pictureList.addAll(myCollection.pictures);
+                    currPage = page;
+                    refreshing = true;
+                    flagNextPage = true;
+                } else {
+                    emptyPicture = true;
                 }
             } else {
-                // 获取到的图片数量为0
                 emptyPicture = true;
             }
 
-            /************
-             * 视频处理
-             ************/
-
-            if (myCollection.videos != null && myCollection.videos.size() > 0) {
+            if (myCollection.videos != null && !myCollection.videos.isEmpty()) {
                 final Video firstVideo = myCollection.videos.get(0);
                 if (page == startPage) {
-                    // 当前获取的是第一页，则清空原目录中所有视频，再添加当前获取到的所有视频进入目录中
-                    int preSize = pictureVideoAdapter.getVideoSize();
-                    if (preSize > 0) {
-                        pictureVideoAdapter.getVideoDataProvider().clear();
-                        pictureVideoAdapter.notifyItemRangeRemoved(pictureVideoAdapter.getPictureSize(), preSize);
-                    }
-                    pictureVideoAdapter.getVideoDataProvider().addAll(myCollection.videos);
-                    pictureVideoAdapter.notifyItemRangeInserted(pictureVideoAdapter.getPictureSize(), myCollection.videos.size());
+                    videoList.clear();
+                    videoList.addAll(myCollection.videos);
                     currPage = page;
                     refreshing = true;
                     flagNextPage = true;
-                } else if (!pictureVideoAdapter.getVideoDataProvider().getItems().contains(firstVideo)) {
-                    // 如果当前获取的不是第一页，且当前第一个视频不在于视频目录中，则添加当前获取到的所有视频到视频目录中
-                    pictureVideoAdapter.getVideoDataProvider().addAll(myCollection.videos);
-                    pictureVideoAdapter.notifyItemRangeInserted(pictureVideoAdapter.getPictureSize(), myCollection.videos.size());
+                } else if (!videoList.contains(firstVideo)) {
+                    videoList.addAll(myCollection.videos);
                     currPage = page;
                     refreshing = true;
                     flagNextPage = true;
                 } else {
-                    // 如果当前获取的不是第一页，且当前第一个视频已存在于视频目录中，则判定此次获取到的视频数量为0
                     emptyVideo = true;
                 }
             } else {
-                // 获取到的视频数量为0
                 emptyVideo = true;
             }
 
-            // 视频 tab：有视频才出现；已出现则同步刷新列表
-            if (isEmbedVideoSite() && pictureVideoAdapter.getVideoSize() > 0) {
-                if (!videoTabAdded)
-                    addVideoTab();
-                else if (videoTabAdapter != null)
-                    videoTabAdapter.notifyDataSetChanged();
-            } else if (videoTabAdapter != null) {
-                videoTabAdapter.notifyDataSetChanged();
-            }
+            composeController.updatePictures(pictureList);
+            composeController.updateVideos(videoList);
+            composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
 
-            /************
-             * 评论处理
-             ************/
-
-            if (rvComment != null && commentAdapter != null && myCollection.comments != null && myCollection.comments.size() > 0) {
-                // 当前页获取到的第一个评论
+            if (myCollection.comments != null && !myCollection.comments.isEmpty()) {
                 final Comment firstComment = myCollection.comments.get(0);
-                if (!commentAdapter.getDataProvider().getItems().contains(firstComment)) {
-                    int preSize = commentAdapter.getItemCount();
-                    commentAdapter.getDataProvider().addAll(myCollection.comments);
-                    commentAdapter.notifyItemRangeInserted(preSize, myCollection.comments.size());
+                if (!commentList.contains(firstComment)) {
+                    commentList.addAll(myCollection.comments);
                 }
             }
 
             if (emptyPicture && emptyVideo) {
-                // 获取到的图片和视频数量都为0，则直接判定已达到末尾
                 isIndexComplete = true;
                 refreshing = false;
-                myCollection.pictures = pictureVideoAdapter.getPictureDataProvider().getItems();
-                myCollection.videos = pictureVideoAdapter.getVideoDataProvider().getItems();
-                if (commentAdapter != null)
-                    myCollection.comments = commentAdapter.getDataProvider().getItems();
+                myCollection.pictures = new ArrayList<>(pictureList);
+                myCollection.videos = new ArrayList<>(videoList);
+                myCollection.comments = new ArrayList<>(commentList);
             }
-            boolean finalFlagNextPage = flagNextPage;
-            if (!refreshing)
-                rvIndex.setPullLoadMoreCompleted();
-            refreshDescription(url);
+            composeController.getLoading().setValue(refreshing);
+            syncDescription();
+
             if (pictureViewerActivity != null) {
-                List<Picture> pictures = new ArrayList<>();
-                pictures.addAll(pictureVideoAdapter.getPictureDataProvider().getItems());
-                pictureViewerActivity.notifyDataSetChanged(pictures);
+                pictureViewerActivity.notifyDataSetChanged(new ArrayList<>(pictureList));
             }
-            if (finalFlagNextPage)
+            if (flagNextPage && !onePage) {
                 getCollectionDetail(currPage + 1);
+            } else {
+                isIndexComplete = true;
+                refreshing = false;
+                composeController.getLoading().setValue(false);
+            }
         });
     }
 
-    @OnClick(R.id.btn_return)
-    void back() {
-        onBackPressed();
-    }
-
-    @OnClick(R.id.fab_browser)
-    void viewInBrowser() {
-        final String url = site.getGalleryUrl(myCollection.idCode, startPage, pictureVideoAdapter.getPictureDataProvider().getItems());
-        Intent intent = new Intent();
-        intent.setAction("android.intent.action.VIEW");
-        Uri content_url = Uri.parse(url);
-        if (content_url != null && !TextUtils.isEmpty(url)) {
-            intent.setData(content_url);
+    private void viewInBrowser() {
+        final String url = site.getGalleryUrl(myCollection.idCode, startPage, pictureList);
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        Uri contentUrl = Uri.parse(url);
+        if (contentUrl != null && !TextUtils.isEmpty(url)) {
+            intent.setData(contentUrl);
             try {
                 startActivity(intent);
-            }catch (ActivityNotFoundException e){
-                ClipboardManager myClipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                myClipboard.setPrimaryClip(ClipData.newPlainText("url", url));
+            } catch (ActivityNotFoundException e) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("url", url));
                 showSnackBar("没有可调用的浏览器，网址已复制到剪贴板");
             }
-            // 统计打开浏览器访问次数
             MobclickAgent.onEvent(HViewerApplication.mContext, "SwitchToBrowser");
         } else {
             showSnackBar("网址为空！");
         }
     }
 
-    @OnClick(R.id.fab_favor)
-    void favor() {
+    private void favor() {
         int cid = favouriteHolder.addFavourite(new LocalCollection(collection, site));
-        if(cid>=0) {
+        if (cid >= 0) {
             collection.cid = cid;
             myCollection.cid = cid;
             showSnackBar("收藏成功！");
-        }else{
+        } else {
             showSnackBar("图册已收藏！");
         }
-        // 统计收藏次数
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
-    @OnClick(R.id.fab_download)
-    void download() {
+    private void download() {
         if (!isIndexComplete) {
             showSnackBar("请等待目录加载完毕再下载！");
             return;
         }
-        int picCount = (myCollection.pictures != null) ? myCollection.pictures.size() : 0;
-        int videoCount = (myCollection.videos != null) ? myCollection.videos.size() : 0;
+        int picCount = myCollection.pictures != null ? myCollection.pictures.size() : 0;
+        int videoCount = myCollection.videos != null ? myCollection.videos.size() : 0;
         if (picCount > 0 && videoCount > 0) {
-            // 照片和视频都有时让用户选下载范围
             String[] options = {
                     "照片+视频（" + picCount + "张+" + videoCount + "个视频）",
                     "只下照片（" + picCount + "张）",
@@ -857,48 +513,10 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
     @Override
     public void onDestroy() {
         super.onDestroy();
-        if (manager != null)
-            manager.unbindService(this);
-        if (historyHolder != null)
-            historyHolder.onDestroy();
-        if (favouriteHolder != null)
-            favouriteHolder.onDestroy();
-        if (siteTagHolder != null)
-            siteTagHolder.onDestroy();
+        if (manager != null) manager.unbindService(this);
+        if (historyHolder != null) historyHolder.onDestroy();
+        if (favouriteHolder != null) favouriteHolder.onDestroy();
+        if (siteTagHolder != null) siteTagHolder.onDestroy();
         pictureViewerActivity = null;
-    }
-
-    public class CollectionViewHolder {
-        @BindView(R.id.tv_title)
-        TextView tvTitle;
-        @BindView(R.id.tv_uploader)
-        TextView tvUploader;
-        @BindView(R.id.tv_category)
-        TextView tvCategory;
-        @BindView(R.id.rv_tags)
-        RecyclerView rvTags;
-        @BindView(R.id.rb_rating)
-        RatingBar rbRating;
-        @BindView(R.id.tv_submittime)
-        TextView tvSubmittime;
-        @BindView(R.id.tv_description)
-        TextView tvDescription;
-
-        public CollectionViewHolder(View view) {
-            ButterKnife.bind(this, view);
-            rvTags.setAdapter(
-                    new CollectionTagAdapter(
-                            new ListDataProvider<>(
-                                    new ArrayList<Tag>()
-                            )
-                    )
-            );
-            StaggeredGridLayoutManager layoutManager =
-                    new AutoFitStaggeredGridLayoutManager(CollectionActivity.this, OrientationHelper.HORIZONTAL);
-            rvTags.setLayoutManager(layoutManager);
-            tvDescription.setAutoLinkMask(Linkify.EMAIL_ADDRESSES | Linkify.WEB_URLS);
-            tvDescription.setMovementMethod(LinkMovementMethod.getInstance());
-        }
-
     }
 }

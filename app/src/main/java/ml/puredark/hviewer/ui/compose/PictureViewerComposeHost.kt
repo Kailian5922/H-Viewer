@@ -1,0 +1,468 @@
+package ml.puredark.hviewer.ui.compose
+
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.SubcomposeAsyncImage
+import kotlinx.coroutines.launch
+import ml.puredark.hviewer.beans.Picture
+import ml.puredark.hviewer.ui.activities.BaseActivity
+import ml.puredark.hviewer.ui.compose.components.FloatingSheetDialog
+import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.OptionSheetDialog
+import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+
+/**
+ * Pure native Jetpack Compose image viewer replacing activity_picture_viewer.xml.
+ */
+object PictureViewerComposeHost {
+
+    interface Callbacks {
+        fun onBack()
+        fun onPageChanged(index: Int)
+        fun onToggleHighRes()
+        fun onRotateScreen()
+        fun onRequestResolvePic(index: Int)
+        fun onSavePicture(index: Int)
+        fun onSharePicture(index: Int)
+        fun onShowInfo(index: Int)
+    }
+
+    class Controller(private val activity: BaseActivity) {
+        val pictures = mutableStateListOf<Picture>()
+        val resolvedUrls = mutableStateListOf<String>()
+        val currentIndex = mutableIntStateOf(0)
+        val isVertical = mutableStateOf(false)
+        val reverseLayout = mutableStateOf(false)
+        val highResEnabled = mutableStateOf(false)
+        val infoLines = mutableStateOf<String?>(null)
+
+        fun setPictures(list: List<Picture>) {
+            pictures.clear()
+            pictures.addAll(list)
+            resolvedUrls.clear()
+            list.forEach { pic ->
+                resolvedUrls.add(bestInitialUrl(pic))
+            }
+        }
+
+        fun updateResolvedUrl(index: Int, url: String) {
+            if (index in resolvedUrls.indices) {
+                resolvedUrls[index] = url
+            }
+        }
+
+        fun bestInitialUrl(pic: Picture): String {
+            return pic.pic ?: pic.thumbnail ?: pic.url ?: ""
+        }
+
+        fun attach(initialPos: Int, callbacks: Callbacks) {
+            currentIndex.intValue = initialPos.coerceAtLeast(0)
+            activity.setContent {
+                HViewerTheme(darkTheme = true) {
+                    PictureViewerScreen(
+                        controller = this,
+                        callbacks = callbacks,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PictureViewerScreen(
+    controller: PictureViewerComposeHost.Controller,
+    callbacks: PictureViewerComposeHost.Callbacks,
+) {
+    val total = controller.pictures.size
+    val isVertical = controller.isVertical.value
+    val reverse = controller.reverseLayout.value
+    val scope = rememberCoroutineScope()
+    var showBars by remember { mutableStateOf(false) }
+    var longPressIndex by remember { mutableStateOf<Int?>(null) }
+    var showJumpDialog by remember { mutableStateOf(false) }
+
+    val pagerState = rememberPagerState(
+        initialPage = controller.currentIndex.intValue.coerceIn(0, (total - 1).coerceAtLeast(0)),
+        pageCount = { total.coerceAtLeast(1) },
+    )
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = controller.currentIndex.intValue.coerceIn(0, (total - 1).coerceAtLeast(0)),
+    )
+
+    if (!isVertical) {
+        LaunchedEffect(pagerState.currentPage) {
+            val logical = if (reverse && total > 0) (total - 1 - pagerState.currentPage) else pagerState.currentPage
+            controller.currentIndex.intValue = logical
+            callbacks.onPageChanged(logical)
+            callbacks.onRequestResolvePic(logical)
+        }
+    } else {
+        LaunchedEffect(listState.firstVisibleItemIndex) {
+            val idx = listState.firstVisibleItemIndex
+            controller.currentIndex.intValue = idx
+            callbacks.onPageChanged(idx)
+            callbacks.onRequestResolvePic(idx)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        if (total == 0) {
+            CircularProgressIndicator(
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (isVertical) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                itemsIndexed(controller.pictures) { idx, _ ->
+                    val url = controller.resolvedUrls.getOrNull(idx).orEmpty()
+                    LaunchedEffect(idx, url) {
+                        callbacks.onRequestResolvePic(idx)
+                    }
+                    ZoomablePicture(
+                        imageUrl = url,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = { showBars = !showBars },
+                                onLongClick = { longPressIndex = idx },
+                            ),
+                    )
+                }
+            }
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                val logical = if (reverse) (total - 1 - page) else page
+                val url = controller.resolvedUrls.getOrNull(logical).orEmpty()
+                LaunchedEffect(logical, url) {
+                    callbacks.onRequestResolvePic(logical)
+                }
+                ZoomablePicture(
+                    imageUrl = url,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .combinedClickable(
+                            onClick = { showBars = !showBars },
+                            onLongClick = { longPressIndex = logical },
+                        ),
+                )
+            }
+        }
+
+        // Page counter badge
+        if (total > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 12.dp, bottom = if (showBars) 74.dp else 14.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { showJumpDialog = true }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "${controller.currentIndex.intValue + 1} / $total",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+
+        // Top bar
+        AnimatedVisibility(
+            visible = showBars,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { callbacks.onBack() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = HViewerIcons.ArrowBack,
+                        contentDescription = "返回",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "${controller.currentIndex.intValue + 1} / $total",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // Bottom bar
+        AnimatedVisibility(
+            visible = showBars,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ViewerBarAction(
+                    label = if (controller.highResEnabled.value) "高清" else "普清",
+                    onClick = { callbacks.onToggleHighRes() },
+                )
+                ViewerBarAction(
+                    label = "旋转",
+                    onClick = { callbacks.onRotateScreen() },
+                )
+                ViewerBarAction(
+                    label = "信息",
+                    onClick = { callbacks.onShowInfo(controller.currentIndex.intValue) },
+                )
+                ViewerBarAction(
+                    label = "保存",
+                    onClick = { callbacks.onSavePicture(controller.currentIndex.intValue) },
+                )
+            }
+        }
+    }
+
+    longPressIndex?.let { idx ->
+        OptionSheetDialog(
+            title = "图片操作 (${idx + 1}/$total)",
+            entries = listOf("保存图片", "分享图片", "查看信息"),
+            selectedIndex = -1,
+            onSelected = { which ->
+                when (which) {
+                    0 -> callbacks.onSavePicture(idx)
+                    1 -> callbacks.onSharePicture(idx)
+                    2 -> callbacks.onShowInfo(idx)
+                }
+            },
+            onDismiss = { longPressIndex = null },
+        )
+    }
+
+    if (showJumpDialog && total > 1) {
+        var sliderVal by remember { mutableFloatStateOf((controller.currentIndex.intValue + 1).toFloat()) }
+        FloatingSheetDialog(
+            title = "跳转到页码",
+            onDismiss = { showJumpDialog = false },
+        ) {
+            Text(
+                text = "第 ${sliderVal.toInt()} 页 / 共 $total 页",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(10.dp))
+            Slider(
+                value = sliderVal,
+                onValueChange = { sliderVal = it },
+                valueRange = 1f..total.toFloat(),
+                steps = (total - 2).coerceAtLeast(0),
+            )
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable {
+                        val target = (sliderVal.toInt() - 1).coerceIn(0, total - 1)
+                        showJumpDialog = false
+                        scope.launch {
+                            if (isVertical) {
+                                listState.scrollToItem(target)
+                            } else {
+                                val page = if (reverse) (total - 1 - target) else target
+                                pagerState.scrollToPage(page)
+                            }
+                        }
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "跳转",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+            }
+        }
+    }
+
+    controller.infoLines.value?.let { info ->
+        FloatingSheetDialog(
+            title = "图片信息",
+            onDismiss = { controller.infoLines.value = null },
+        ) {
+            Text(
+                text = info,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoomablePicture(
+    imageUrl: String,
+    contentScale: ContentScale,
+    modifier: Modifier = Modifier,
+) {
+    var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
+    var offsetX by remember(imageUrl) { mutableFloatStateOf(0f) }
+    var offsetY by remember(imageUrl) { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = modifier
+            .pointerInput(imageUrl) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val newScale = (scale * zoom).coerceIn(1f, 4f)
+                    if (newScale > 1f) {
+                        offsetX += pan.x
+                        offsetY += pan.y
+                    } else {
+                        offsetX = 0f
+                        offsetY = 0f
+                    }
+                    scale = newScale
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        SubcomposeAsyncImage(
+            model = imageUrl,
+            contentDescription = null,
+            contentScale = contentScale,
+            loading = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offsetX,
+                    translationY = offsetY,
+                ),
+        )
+    }
+}
+
+@Composable
+private fun ViewerBarAction(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.White.copy(alpha = 0.14f),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}

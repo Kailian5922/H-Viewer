@@ -5,27 +5,16 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.drawable.BitmapDrawable;
-import android.os.Build;
 import android.os.Bundle;
-import android.support.design.widget.AppBarLayout;
-import android.support.design.widget.CoordinatorLayout;
-import android.support.v4.provider.DocumentFile;
-import android.support.v7.widget.Toolbar;
-import android.view.View;
-import android.widget.ImageView;
-import android.widget.RelativeLayout;
+
+import androidx.documentfile.provider.DocumentFile;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.rengwuxian.materialedittext.MaterialEditText;
 
 import java.io.IOException;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
-import butterknife.OnClick;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Site;
@@ -33,106 +22,77 @@ import ml.puredark.hviewer.configs.PasteEEConfig;
 import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.download.DownloadManager;
 import ml.puredark.hviewer.helpers.FileHelper;
-import ml.puredark.hviewer.helpers.MDStatusBarCompat;
-import ml.puredark.hviewer.helpers.SitePropViewHolder;
 import ml.puredark.hviewer.http.HViewerHttpClient;
+import ml.puredark.hviewer.ui.compose.SiteEditorComposeHost;
 import ml.puredark.hviewer.utils.QRCodeUtil;
 import okhttp3.FormBody;
 import okhttp3.RequestBody;
 
 public class ModifySiteActivity extends BaseActivity {
 
-    @BindView(R.id.coordinator_layout)
-    CoordinatorLayout coordinatorLayout;
-    @BindView(R.id.app_bar)
-    AppBarLayout appbar;
-    @BindView(R.id.toolbar)
-    Toolbar toolbar;
-    @BindView(R.id.edittext_container)
-    RelativeLayout edittextContainer;
-    @BindView(R.id.view_share_site_qr_code)
-    View viewShareSiteQrCode;
-    @BindView(R.id.view_share_site_json)
-    View viewShareSiteJson;
-    @BindView(R.id.view_site_details)
-    View viewSiteDetails;
-    @BindView(R.id.btn_return)
-    ImageView btnReturn;
-
-    @BindView(R.id.input_site)
-    MaterialEditText inputSite;
-
-    @BindView(R.id.iv_qr_code)
-    ImageView ivQrCode;
-
-    private SitePropViewHolder holder;
-
+    private SiteEditorComposeHost.Controller composeController;
     private Site site;
-
     private boolean isPosting = false;
-
     private SiteHolder siteHolder;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_modify_site);
-        ButterKnife.bind(this);
-        MDStatusBarCompat.setSwipeBackToolBar(this, coordinatorLayout, appbar, toolbar);
 
-        setSupportActionBar(toolbar);
-        setContainer(coordinatorLayout);
-
-        if ((Build.VERSION.SDK_INT == Build.VERSION_CODES.KITKAT)) {
-            CoordinatorLayout.LayoutParams lp = (CoordinatorLayout.LayoutParams) edittextContainer.getLayoutParams();
-            lp.topMargin += MDStatusBarCompat.getStatusBarHeight(this);
-            edittextContainer.setLayoutParams(lp);
-        }
-
-        /* 为返回按钮加载图标 */
-        setReturnButton(btnReturn);
-
-        //获取传递过来的Site实例
         if (HViewerApplication.temp instanceof Site)
             site = (Site) HViewerApplication.temp;
 
-        //获取失败则结束此界面
         if (site == null) {
             finish();
             return;
         }
 
         siteHolder = new SiteHolder(this);
-        holder = new SitePropViewHolder(viewSiteDetails, siteHolder.getGroups());
-        holder.fillSitePropEditText(site);
+        composeController = new SiteEditorComposeHost.Controller(this, true, "编辑站点");
+        composeController.setGroups(siteHolder.getGroups());
+        composeController.fillFromSite(site);
+        composeController.attach(new SiteEditorComposeHost.Callbacks() {
+            @Override
+            public void onBack() {
+                onBackPressed();
+            }
+
+            @Override
+            public void onSubmit(Site newSite) {
+                submit(newSite);
+            }
+
+            @Override
+            public void onParseJson(String json) {
+            }
+
+            @Override
+            public void onScanQr() {
+            }
+
+            @Override
+            public void onGenerateQr(Site newSite) {
+                generateQrCode(newSite);
+            }
+
+            @Override
+            public void onCopyJson(String json) {
+                ClipboardManager myClipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (myClipboard != null) {
+                    myClipboard.setPrimaryClip(ClipData.newPlainText("json", json));
+                    showSnackBar("已复制到剪贴板");
+                }
+            }
+
+            @Override
+            public void onSaveQr(Bitmap bitmap) {
+                saveQrCode(bitmap);
+            }
+        });
     }
 
-    @OnClick(R.id.btn_return)
-    void back() {
-        onBackPressed();
-    }
-
-
-    @OnClick(R.id.btn_site_json)
-    void showSiteJson() {
-        Site newSite = holder.fromEditTextToSite(false);
-        if (newSite == null) {
-            showSnackBar("规则缺少必要参数，请检查");
-            return;
-        }
-        newSite.cookie = null;
-        inputSite.setText(new Gson().toJson(newSite));
-        switchBetweenShareAndDetail(viewShareSiteJson);
-    }
-
-    @OnClick(R.id.btn_site_qr_code)
-    void generateQrCode() {
+    private void generateQrCode(Site newSite) {
         if (isPosting) return;
-        Site newSite = holder.fromEditTextToSite(false);
-        if (newSite == null) {
-            showSnackBar("规则缺少必要参数，请检查");
-            return;
-        }
         newSite.cookie = null;
         final String jsonStr = new Gson().toJson(newSite);
 
@@ -151,7 +111,7 @@ public class ModifySiteActivity extends BaseActivity {
                 isPosting = false;
                 final String url;
                 try {
-                    JsonObject jsonObject = new JsonParser().parse((String) result).getAsJsonObject();
+                    JsonObject jsonObject = JsonParser.parseString((String) result).getAsJsonObject();
                     if (jsonObject.has("status") && "success".equals(jsonObject.get("status").getAsString())) {
                         url = jsonObject.get("paste").getAsJsonObject().get("raw").getAsString();
                     } else {
@@ -164,24 +124,22 @@ public class ModifySiteActivity extends BaseActivity {
                     return;
                 }
 
-
-                if (url == null)
-                    return;
-                //二维码图片较大时，生成图片的时间可能较长，因此放在新线程中
+                if (url == null) return;
                 new Thread(() -> {
                     FileHelper.createFileIfNotExist("temp", DownloadManager.getDownloadPath());
                     final boolean success = QRCodeUtil.createQRImage(url, 300, 300,
                             BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher),
                             FileHelper.getFileOutputSteam("temp", DownloadManager.getDownloadPath()));
-
-                    runOnUiThread(() -> {
-                        if (success) {
-                            switchBetweenShareAndDetail(viewShareSiteQrCode);
-                            ivQrCode.setImageBitmap(BitmapFactory.decodeStream(FileHelper.getFileInputSteam("temp", DownloadManager.getDownloadPath())));
-                        } else {
-                            onFailure(null);
-                        }
-                    });
+                    if (success) {
+                        final Bitmap bmp = BitmapFactory.decodeStream(
+                                FileHelper.getFileInputSteam("temp", DownloadManager.getDownloadPath()));
+                        runOnUiThread(() -> {
+                            if (bmp != null) composeController.showQr(bmp);
+                            else onFailure(null);
+                        });
+                    } else {
+                        runOnUiThread(() -> onFailure(null));
+                    }
                 }).start();
             }
 
@@ -193,16 +151,7 @@ public class ModifySiteActivity extends BaseActivity {
         });
     }
 
-    @OnClick(R.id.btn_copy_json)
-    void copyJson() {
-        ClipboardManager myClipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        myClipboard.setPrimaryClip(ClipData.newPlainText("json", inputSite.getText()));
-        showSnackBar("已复制到剪贴板");
-    }
-
-    @OnClick(R.id.btn_save_qr_code)
-    void saveQrCode() {
-        Bitmap bitmap = ((BitmapDrawable) ivQrCode.getDrawable()).getBitmap();
+    private void saveQrCode(Bitmap bitmap) {
         try {
             String fileName = FileHelper.filenameFilter(site.title) + ".jpg";
             DocumentFile documentFile = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "QrCodes");
@@ -214,10 +163,9 @@ public class ModifySiteActivity extends BaseActivity {
         }
     }
 
-    @OnClick(R.id.fab_submit)
-    void submit() {
-        Site newSite = holder.fromEditTextToSite(false);
-        if (newSite == null) {
+    private void submit(Site newSite) {
+        if (newSite == null || newSite.indexUrl == null || newSite.indexUrl.isEmpty()
+                || newSite.indexRule == null) {
             showSnackBar("规则缺少必要参数，请检查");
             return;
         }
@@ -231,23 +179,7 @@ public class ModifySiteActivity extends BaseActivity {
         HViewerApplication.temp = newSite;
         siteHolder.updateSite(newSite);
 
-        Intent intent = new Intent();
-        setResult(RESULT_OK, intent);
+        setResult(RESULT_OK, new Intent());
         finish();
     }
-
-
-    void switchBetweenShareAndDetail(View view) {
-        if (viewSiteDetails.getVisibility() == View.GONE) {
-            viewSiteDetails.setVisibility(View.VISIBLE);
-            viewShareSiteQrCode.setVisibility(View.GONE);
-            viewShareSiteJson.setVisibility(View.GONE);
-        } else {
-            viewSiteDetails.setVisibility(View.GONE);
-            viewShareSiteQrCode.setVisibility(View.GONE);
-            viewShareSiteJson.setVisibility(View.GONE);
-            view.setVisibility(View.VISIBLE);
-        }
-    }
-
 }

@@ -14,10 +14,10 @@ import android.preference.Preference;
 import android.preference.PreferenceFragment;
 import android.preference.PreferenceScreen;
 import android.preference.SwitchPreference;
-import android.support.annotation.NonNull;
-import android.support.v4.provider.DocumentFile;
-import android.support.v4.util.Pair;
-import android.support.v7.app.AlertDialog;
+import androidx.annotation.NonNull;
+import androidx.documentfile.provider.DocumentFile;
+import androidx.core.util.Pair;
+import androidx.appcompat.app.AlertDialog;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
@@ -156,72 +156,70 @@ public class SettingFragment extends PreferenceFragment
         this.activity = activity;
     }
 
+    private ml.puredark.hviewer.ui.compose.SettingsMainHost.Controller composeController;
+
     @Override
     public void onCreate(final Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getPreferenceManager().setSharedPreferencesName(SharedPreferencesUtil.FILE_NAME);
-        addPreferencesFromResource(R.xml.preferences);
-        PreferenceCardHelper.applyLayouts(getPreferenceScreen());
-
-        String downloadPath = DownloadManager.getDownloadPath();
-        if (downloadPath != null) {
-            String displayPath = Uri.decode(downloadPath);
-            getPreferenceManager().findPreference(KEY_PREF_DOWNLOAD_PATH).setSummary(displayPath);
+        if (activity == null && getActivity() instanceof BaseActivity) {
+            activity = (BaseActivity) getActivity();
         }
-        ListPreference listPreference = (ListPreference) getPreferenceManager().findPreference(KEY_PREF_VIEW_DIRECTION);
-        CharSequence[] entries = listPreference.getEntries();
-        int i = listPreference.findIndexOfValue(listPreference.getValue());
-        i = (i <= 0) ? 0 : i;
-        listPreference.setSummary(entries[i]);
-        listPreference.setOnPreferenceChangeListener(this);
-        listPreference = (ListPreference) getPreferenceManager().findPreference(KEY_PREF_VIEW_VIDEO_PLAYER);
-        entries = listPreference.getEntries();
-        i = listPreference.findIndexOfValue(listPreference.getValue());
-        i = (i <= 0) ? 0 : i;
-        listPreference.setSummary(entries[i]);
-        listPreference.setOnPreferenceChangeListener(this);
-
-        getPreferenceScreen().setOnPreferenceChangeListener(this);
+        String downloadPath = DownloadManager.getDownloadPath();
         final DirectoryChooserConfig config = DirectoryChooserConfig.builder()
-                .initialDirectory((downloadPath.startsWith("/")) ? downloadPath : DownloadManager.DEFAULT_PATH)
+                .initialDirectory((downloadPath != null && downloadPath.startsWith("/")) ? downloadPath : DownloadManager.DEFAULT_PATH)
                 .newDirectoryName("download")
                 .allowNewDirectoryNameModification(true)
                 .build();
         mDialog = DirectoryChooserFragment.newInstance(config);
         mDialog.setTargetFragment(this, 0);
+    }
 
-        float size = (float) Fresco.getImagePipelineFactory().getMainFileCache().getSize() / ByteConstants.MB;
-        Preference cacheCleanPreference = getPreferenceManager().findPreference(KEY_PREF_CACHE_CLEAN);
-        cacheCleanPreference.setSummary(String.format("已使用 %.2f MB", size));
-
-        LongClickPreference prefDownloadPath = (LongClickPreference) getPreferenceManager().findPreference(KEY_PREF_DOWNLOAD_PATH);
-        prefDownloadPath.setOnLongClickListener(v -> {
-            OpenUiSheet.showOptions(
-                    activity,
-                    "选择路径方式",
-                    new String[]{"系统文档（新）", "路径选择框（旧）"},
-                    -1,
-                    pos -> {
-                        if (pos == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                            try {
-                                startActivityForResult(intent, RESULT_CHOOSE_DIRECTORY);
-                            } catch (ActivityNotFoundException e) {
-                                e.printStackTrace();
-                                mDialog.show(getFragmentManager(), null);
-                            }
-                            new Handler().postDelayed(() -> {
-                                if (!opened)
-                                    activity.showSnackBar("如无法开启系统文档，长按使用旧工具");
-                            }, 1000);
-                        } else if (pos == 1) {
+    @Override
+    public View onCreateView(LayoutInflater inflater, android.view.ViewGroup container, Bundle savedInstanceState) {
+        if (activity == null && getActivity() instanceof BaseActivity) {
+            activity = (BaseActivity) getActivity();
+        }
+        composeController = new ml.puredark.hviewer.ui.compose.SettingsMainHost.Controller(activity);
+        return composeController.createView(
+                this::showWarpDialog,
+                this::showVlessDialog,
+                () -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                        try {
+                            startActivityForResult(intent, RESULT_CHOOSE_DIRECTORY);
+                        } catch (ActivityNotFoundException e) {
                             mDialog.show(getFragmentManager(), null);
-                        } else
-                            activity.showSnackBar("当前系统版本不支持");
-                    });
-            return true;
-        });
+                        }
+                    } else {
+                        mDialog.show(getFragmentManager(), null);
+                    }
+                },
+                this::DownloadedImport,
+                () -> UpdateManager.checkUpdate(activity),
+                () -> {
+                    FragmentTransaction transaction = getFragmentManager().beginTransaction();
+                    transaction.replace(R.id.setting_content, new ProxyFragment(activity));
+                    transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
+                    transaction.addToBackStack(null);
+                    transaction.commit();
+                },
+                () -> {
+                    FragmentTransaction transaction = getFragmentManager().beginTransaction();
+                    transaction.replace(R.id.setting_content, new LockMethodFragment(activity));
+                    transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
+                    transaction.addToBackStack(null);
+                    transaction.commit();
+                },
+                () -> {
+                    FragmentTransaction transaction = getFragmentManager().beginTransaction();
+                    transaction.replace(R.id.setting_content, new AboutFragment(activity));
+                    transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
+                    transaction.addToBackStack(null);
+                    transaction.commit();
+                }
+        );
     }
 
     private View warpHeroCard;
@@ -233,13 +231,8 @@ public class SettingFragment extends PreferenceFragment
     private boolean updatingHeroSwitch = false;
     private HeroPageIndicatorView heroIndicator;
     private boolean heroIndicatorSynced = false;
-    // Card page currently shown: "warp" / "vless" (two cards only).
-    // Swiping switches between them; turning a mode off is the switch's job.
     private String heroPage = null;
     private boolean heroAnimating = false;
-    // While dragging / exiting, state listeners must not repaint the card
-    // mid-gesture (that was the visible content jump); refresh is deferred
-    // and flushed once the new page is in place.
     private boolean heroGestureActive = false;
     private boolean heroRefreshDeferred = false;
     private static final String[] HERO_PAGES = {"warp", "vless"};
@@ -247,14 +240,12 @@ public class SettingFragment extends PreferenceFragment
     @Override
     public void onActivityCreated(Bundle savedInstanceState) {
         super.onActivityCreated(savedInstanceState);
-        View hero = LayoutInflater.from(activity).inflate(R.layout.view_settings_hero, null, false);
-        warpHeroCard = hero.findViewById(R.id.warp_hero_card);
-        warpHeroIconBg = hero.findViewById(R.id.warp_hero_icon_bg);
-        warpHeroIcon = (android.widget.ImageView) hero.findViewById(R.id.warp_hero_icon);
-        warpHeroTitle = (TextView) hero.findViewById(R.id.warp_hero_title);
-        warpHeroStatus = (TextView) hero.findViewById(R.id.warp_hero_status);
-        warpHeroSwitch = (android.widget.Switch) hero.findViewById(R.id.warp_hero_switch);
-        heroIndicator = (HeroPageIndicatorView) hero.findViewById(R.id.hero_page_indicator);
+        if (composeController != null) {
+            composeController.refresh();
+        }
+    }
+
+    private void unusedLegacyOnActivityCreated() {
         heroIndicatorSynced = false;
         if (heroPage == null) {
             heroPage = VlessManager.get(activity).isEnabledPref() ? "vless"
@@ -279,7 +270,6 @@ public class SettingFragment extends PreferenceFragment
                 refreshWarpPrefs();
             });
         }
-        PreferenceCardHelper.apply(this, hero);
         PreferenceCardHelper.bindScrollTitleFade(this, "设置");
         refreshWarpPrefs();
     }
@@ -559,6 +549,10 @@ public class SettingFragment extends PreferenceFragment
     }
 
     private void refreshWarpPrefs() {
+        if (composeController != null) {
+            composeController.refresh();
+            return;
+        }
         if (heroGestureActive) {
             heroRefreshDeferred = true;
             return;

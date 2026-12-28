@@ -1,0 +1,676 @@
+package ml.puredark.hviewer.ui.compose
+
+import android.webkit.WebView
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.util.Pair
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import ml.puredark.hviewer.beans.Category
+import ml.puredark.hviewer.beans.Collection
+import ml.puredark.hviewer.beans.Site
+import ml.puredark.hviewer.beans.SiteGroup
+import ml.puredark.hviewer.ui.activities.BaseActivity
+import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.InputSheetDialog
+import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+
+/**
+ * Pure native Jetpack Compose shell + feed + drawer + category sheet for MainActivity.
+ */
+object MainComposeHost {
+
+    interface Callbacks {
+        fun onSelectSite(site: Site)
+        fun onSiteLongClick(site: Site)
+        fun onSelectCategory(category: Category)
+        fun onCollectionClick(collection: Collection)
+        fun onRefresh()
+        fun onLoadMore()
+        fun onSearch(keyword: String)
+        fun onOpenMultiSearch()
+        fun onToggleGrid()
+        fun onOpenFavourite()
+        fun onOpenHistory()
+        fun onOpenDownload()
+        fun onOpenSetting()
+        fun onOpenAddSite()
+        fun onOpenMarket()
+        fun onExit()
+    }
+
+    class Controller(private val activity: BaseActivity) {
+        val currentTitle = mutableStateOf("H-Viewer")
+        val currentSiteId = mutableStateOf(-1)
+        val isGrid = mutableStateOf(false)
+        val loading = mutableStateOf(false)
+        val hasCategories = mutableStateOf(false)
+        val siteGroups = mutableStateListOf<Pair<SiteGroup, List<Site>>>()
+        val categories = mutableStateListOf<Category>()
+        val collections = mutableStateListOf<Collection>()
+        val headlessWebView = mutableStateOf<WebView?>(null)
+
+        fun setSites(groups: List<Pair<SiteGroup, List<Site>>>) {
+            siteGroups.clear()
+            siteGroups.addAll(groups)
+        }
+
+        fun setCategories(list: List<Category>?) {
+            categories.clear()
+            if (list != null) categories.addAll(list)
+            hasCategories.value = categories.isNotEmpty()
+        }
+
+        fun setCollections(list: List<Collection>) {
+            collections.clear()
+            collections.addAll(list)
+        }
+
+        fun attach(callbacks: Callbacks) {
+            activity.setContent {
+                HViewerTheme {
+                    MainScreen(controller = this, callbacks = callbacks)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun MainScreen(
+    controller: MainComposeHost.Controller,
+    callbacks: MainComposeHost.Callbacks,
+) {
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var showCategorySheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.width(300.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    Text(
+                        text = "H-Viewer",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    // Sites list
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                    ) {
+                        controller.siteGroups.forEach { pair ->
+                            val group = pair.first
+                            val sites = pair.second ?: emptyList()
+                            item(key = "sg_${group.gid}") {
+                                Text(
+                                    text = group.title ?: "未分组",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                                )
+                            }
+                            itemsIndexed(sites, key = { _, s -> "site_${s.sid}" }) { _, site ->
+                                val selected = site.sid == controller.currentSiteId.value
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                scope.launch { drawerState.close() }
+                                                callbacks.onSelectSite(site)
+                                            },
+                                            onLongClick = {
+                                                scope.launch { drawerState.close() }
+                                                callbacks.onSiteLongClick(site)
+                                            },
+                                        ),
+                                ) {
+                                    Text(
+                                        text = site.title ?: "站点",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    // Quick actions in drawer footer
+                    DrawerFooterRow("添加站点", HViewerIcons.Add) {
+                        scope.launch { drawerState.close() }
+                        callbacks.onOpenAddSite()
+                    }
+                    DrawerFooterRow("站点市场", HViewerIcons.Public) {
+                        scope.launch { drawerState.close() }
+                        callbacks.onOpenMarket()
+                    }
+                    DrawerFooterRow("设置", HViewerIcons.Settings) {
+                        scope.launch { drawerState.close() }
+                        callbacks.onOpenSetting()
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+        },
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
+            topBar = {
+                Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+                    Row(
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircleTopBtn(HViewerIcons.Menu, "站点列表") {
+                            scope.launch { drawerState.open() }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = controller.currentTitle.value,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (controller.hasCategories.value) {
+                            CircleTopBtn(HViewerIcons.Tag, "分类") {
+                                showCategorySheet = true
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        CircleTopBtn(HViewerIcons.Refresh, "刷新") {
+                            callbacks.onRefresh()
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box {
+                            CircleTopBtn(HViewerIcons.MoreVert, "更多") {
+                                showOverflowMenu = true
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (controller.isGrid.value) "切换列表视图" else "切换网格视图") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onToggleGrid()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("多源搜索") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onOpenMultiSearch()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("我的收藏") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onOpenFavourite()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("浏览历史") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onOpenHistory()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("下载管理") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onOpenDownload()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("设置") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onOpenSetting()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("退出") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        callbacks.onExit()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (controller.loading.value) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp),
+                        )
+                    }
+                }
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = { showSearchDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Icon(
+                        imageVector = HViewerIcons.Search,
+                        contentDescription = "搜索",
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                controller.headlessWebView.value?.let { wv ->
+                    AndroidView(
+                        factory = { wv },
+                        modifier = Modifier
+                            .size(1.dp)
+                            .alpha(0f),
+                    )
+                }
+
+                if (controller.collections.isEmpty() && !controller.loading.value) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "暂无内容",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "点击左上角切换站点，或点击刷新重试",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
+                    }
+                } else if (controller.isGrid.value) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 148.dp),
+                        contentPadding = PaddingValues(
+                            start = 10.dp,
+                            end = 10.dp,
+                            top = 8.dp,
+                            bottom = 88.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        itemsIndexed(controller.collections) { idx, item ->
+                            if (idx >= controller.collections.lastIndex - 3) {
+                                LaunchedEffect(controller.collections.size) {
+                                    callbacks.onLoadMore()
+                                }
+                            }
+                            GridCollectionCard(
+                                collection = item,
+                                onClick = { callbacks.onCollectionClick(item) },
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 8.dp,
+                            bottom = 88.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        itemsIndexed(controller.collections) { idx, item ->
+                            if (idx >= controller.collections.lastIndex - 3) {
+                                LaunchedEffect(controller.collections.size) {
+                                    callbacks.onLoadMore()
+                                }
+                            }
+                            ListCollectionCard(
+                                collection = item,
+                                onClick = { callbacks.onCollectionClick(item) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCategorySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCategorySheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = "选择分类",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(bottom = 10.dp, start = 4.dp),
+                )
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    itemsIndexed(controller.categories) { _, cat ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showCategorySheet = false
+                                    callbacks.onSelectCategory(cat)
+                                },
+                        ) {
+                            Text(
+                                text = cat.title ?: "分类",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showSearchDialog) {
+        InputSheetDialog(
+            title = "搜索当前站点",
+            hint = "输入关键词",
+            initialText = "",
+            confirmText = "搜索",
+            onConfirm = { kw ->
+                if (kw.isNotBlank()) callbacks.onSearch(kw.trim())
+            },
+            onDismiss = { showSearchDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun CircleTopBtn(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun DrawerFooterRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun ListCollectionCard(
+    collection: Collection,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = shape,
+        color = HViewerTheme.extendedColors.oiSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(74.dp)
+                    .height(98.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                AsyncImage(
+                    model = collection.cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = collection.title ?: "未命名",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!collection.category.isNullOrEmpty()) {
+                    Text(
+                        text = collection.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!collection.uploader.isNullOrEmpty()) {
+                    Text(
+                        text = collection.uploader,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!collection.datetime.isNullOrEmpty()) {
+                    Text(
+                        text = collection.datetime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridCollectionCard(
+    collection: Collection,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = HViewerTheme.extendedColors.oiSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.74f)
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                AsyncImage(
+                    model = collection.cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Text(
+                text = collection.title ?: "未命名",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            )
+        }
+    }
+}

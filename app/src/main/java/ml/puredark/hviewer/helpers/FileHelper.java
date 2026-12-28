@@ -2,7 +2,7 @@ package ml.puredark.hviewer.helpers;
 
 import android.graphics.Bitmap;
 import android.net.Uri;
-import android.support.v4.provider.DocumentFile;
+import androidx.documentfile.provider.DocumentFile;
 import android.text.TextUtils;
 
 import java.io.ByteArrayOutputStream;

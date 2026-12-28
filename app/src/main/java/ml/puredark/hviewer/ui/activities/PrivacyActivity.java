@@ -1,62 +1,17 @@
 package ml.puredark.hviewer.ui.activities;
 
 import android.os.Bundle;
-import android.support.design.widget.AppBarLayout;
-import android.support.design.widget.CoordinatorLayout;
-import android.support.v7.widget.Toolbar;
-import android.widget.ImageView;
-import android.widget.TextView;
 
 import java.io.IOException;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
-import butterknife.OnClick;
-import ml.puredark.hviewer.R;
-import ml.puredark.hviewer.helpers.MDStatusBarCompat;
+import ml.puredark.hviewer.ui.compose.ComposeHost;
 import ml.puredark.hviewer.utils.SimpleFileUtil;
 
 public class PrivacyActivity extends BaseActivity {
 
-    @BindView(R.id.coordinator_layout)
-    CoordinatorLayout coordinatorLayout;
-    @BindView(R.id.app_bar)
-    AppBarLayout appbar;
-    @BindView(R.id.toolbar)
-    Toolbar toolbar;
-    @BindView(R.id.btn_return)
-    ImageView btnReturn;
-    @BindView(R.id.tv_title)
-    TextView tvTitle;
-    @BindView(R.id.tv_license)
-    TextView tvLicense;
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_text);
-        ButterKnife.bind(this);
-        MDStatusBarCompat.setSwipeBackToolBar(this, coordinatorLayout, appbar, toolbar);
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            int surfaceColor = android.support.v4.content.ContextCompat.getColor(this, R.color.m3e_surface);
-            getWindow().setStatusBarColor(surfaceColor);
-            getWindow().setNavigationBarColor(surfaceColor);
-            int flags = getWindow().getDecorView().getSystemUiVisibility()
-                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                flags |= 0x00000010; // View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            }
-            getWindow().getDecorView().setSystemUiVisibility(flags);
-        }
-
-        setSupportActionBar(toolbar);
-        getSupportActionBar().setDisplayShowTitleEnabled(false);
-
-        setContainer(coordinatorLayout);
-        setReturnButton(btnReturn);
-        btnReturn.setImageResource(R.drawable.ic_arrow_back_dark);
-
-        tvTitle.setText("隐私政策");
 
         String privacy;
         try {
@@ -66,12 +21,6 @@ public class PrivacyActivity extends BaseActivity {
             privacy = "获取失败";
         }
 
-        tvLicense.setText(privacy);
+        ComposeHost.setTextViewerContent(this, "隐私政策", privacy, this::onBackPressed);
     }
-
-    @OnClick(R.id.btn_return)
-    void back() {
-        onBackPressed();
-    }
-
 }

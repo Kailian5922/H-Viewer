@@ -60,7 +60,7 @@
 #-keep interface android.support.v4.** { *; }
 #-keep class android.support.v4.** { *; }
 #-dontwarn android.app.Notification
--keepclassmembernames class android.support.v4.util.Pair { *; }
+-keepclassmembernames class androidx.core.util.Pair { *; }
 
 -dontwarn okhttp3.**
 
@@ -105,3 +105,23 @@
 -keep class tv.danmaku.ijk.media.player.** { *; }
 -dontwarn tv.danmaku.ijk.media.player.*
 -keep interface tv.danmaku.ijk.media.player.** { *; }
+
+# Essential R8 rules for Gson, OkHttp, OkGo, httpdns, and Compose reflection
+-keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod, Exceptions
+-keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keep class okhttp3.** { *; }
+-keep interface okhttp3.** { *; }
+-dontwarn okhttp3.**
+-keep class okio.** { *; }
+-dontwarn okio.**
+-keep class com.lzy.okgo.** { *; }
+-keep class com.lzy.okserver.** { *; }
+-keep class com.sina.util.dnscache.** { *; }
+-keep class com.jayway.jsonpath.** { *; }
+-dontwarn com.jayway.jsonpath.**
+-keep class com.facebook.drawee.** { *; }
+-keep class com.facebook.imagepipeline.** { *; }
+-dontwarn javax.annotation.**
+-dontwarn kotlin.**
+

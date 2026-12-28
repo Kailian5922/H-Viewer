@@ -5,7 +5,7 @@ import android.graphics.Bitmap;
 import android.media.ThumbnailUtils;
 import android.os.AsyncTask;
 import android.provider.MediaStore;
-import android.support.v4.util.LruCache;
+import androidx.collection.LruCache;
 import android.widget.ImageView;
 
 public class VideoThumbLoader {

@@ -2,7 +2,7 @@ package ml.puredark.hviewer.ui.adapters;
 
 import android.graphics.Typeface;
 import android.os.Handler;
-import android.support.v4.content.ContextCompat;
+import androidx.core.content.ContextCompat;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,8 +19,6 @@ import com.h6ah4i.android.widget.advrecyclerview.expandable.GroupPositionItemDra
 import com.h6ah4i.android.widget.advrecyclerview.utils.AbstractDraggableItemViewHolder;
 import com.h6ah4i.android.widget.advrecyclerview.utils.AbstractExpandableItemAdapter;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.SiteGroup;
@@ -293,20 +291,19 @@ public class SiteAdapter extends AbstractExpandableItemAdapter<SiteAdapter.SiteG
 
     public class SiteGroupViewHolder extends AbstractDraggableItemViewHolder
             implements ExpandableItemViewHolder {
-        @BindView(R.id.iv_icon)
         ImageView ivIcon;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
-        @BindView(R.id.indicator)
         ExpandableItemIndicator indicator;
-        @BindView(R.id.container)
         MaterialRippleLayout container;
 
         private int mExpandStateFlags;
 
         public SiteGroupViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivIcon = view.findViewById(R.id.iv_icon);
+            tvTitle = view.findViewById(R.id.tv_title);
+            indicator = view.findViewById(R.id.indicator);
+            container = view.findViewById(R.id.container);
         }
 
         @Override
@@ -322,20 +319,19 @@ public class SiteAdapter extends AbstractExpandableItemAdapter<SiteAdapter.SiteG
 
     public class SiteViewHolder extends AbstractDraggableItemViewHolder
             implements ExpandableItemViewHolder {
-        @BindView(R.id.container)
         MaterialRippleLayout container;
-        @BindView(R.id.iv_icon)
         ImageView ivIcon;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
-        @BindView(R.id.switch_list_grid)
         MaterialAnimatedSwitch switchListGrid;
 
         private int mExpandStateFlags;
 
         public SiteViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            container = view.findViewById(R.id.container);
+            ivIcon = view.findViewById(R.id.iv_icon);
+            tvTitle = view.findViewById(R.id.tv_title);
+            switchListGrid = view.findViewById(R.id.switch_list_grid);
         }
 
         @Override

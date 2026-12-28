@@ -9,7 +9,7 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
 import android.os.Build;
-import android.support.v7.app.AppCompatDelegate;
+import androidx.appcompat.app.AppCompatDelegate;
 
 import com.facebook.drawee.backends.pipeline.Fresco;
 import com.facebook.stetho.Stetho;
@@ -117,7 +117,11 @@ public class HViewerApplication extends SwipeBackApplication {
         searchHistoryHolder = new SearchHistoryHolder(this);
         searchSuggestionHolder = new SearchSuggestionHolder(this);
 
-        startService(new Intent(this, DownloadService.class));
+        try {
+            startService(new Intent(this, DownloadService.class));
+        } catch (Throwable t) {
+            android.util.Log.e("HViewer", "startService(DownloadService) failed", t);
+        }
 
         MobclickAgent.setScenarioType(this, MobclickAgent.EScenarioType.E_UM_NORMAL);
         MobclickAgent.openActivityDurationTrack(false);

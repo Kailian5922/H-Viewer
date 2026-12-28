@@ -1,0 +1,109 @@
+package ml.puredark.hviewer.ui.compose.screens
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
+
+/**
+ * Migrated from res/layout/activity_login.xml.
+ * Hosts an interactive AndroidView WebView inside a Compose Scaffold with cookie sync.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LoginWebViewScreen(
+    title: String,
+    loginUrl: String,
+    userAgent: String,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    onCookieUpdated: (String?) -> Unit,
+    onPageFinished: (isChecking: Boolean) -> Unit,
+    onWebViewReady: (WebView) -> Unit,
+    onCheckIndex: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            HViewerTopBar(
+                title = title,
+                onBack = onBack,
+                actions = {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .clickable(onClick = onCheckIndex),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = HViewerIcons.Check,
+                            contentDescription = "验证登录",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        AndroidView(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            factory = { context ->
+                WebView(context).apply {
+                    settings.apply {
+                        setSupportZoom(true)
+                        builtInZoomControls = true
+                        userAgentString = userAgent
+                        defaultTextEncodingName = "UTF-8"
+                        javaScriptEnabled = true
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            url?.let { onCookieUpdated(CookieManager.getInstance().getCookie(it)) }
+                            super.onPageStarted(view, url, favicon)
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            url?.let { onCookieUpdated(CookieManager.getInstance().getCookie(it)) }
+                            onPageFinished(false)
+                            super.onPageFinished(view, url)
+                        }
+                    }
+                    onWebViewReady(this)
+                    loadUrl(loginUrl)
+                }
+            },
+        )
+    }
+}

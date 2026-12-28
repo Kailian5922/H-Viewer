@@ -17,7 +17,7 @@
 package ml.puredark.hviewer.libraries.advrecyclerview.common.widget;
 
 import android.content.Context;
-import android.support.annotation.DrawableRes;
+import androidx.annotation.DrawableRes;
 import android.util.AttributeSet;
 import android.view.LayoutInflater;
 import android.view.View;

@@ -1,6 +1,6 @@
 package ml.puredark.hviewer.ui.listeners;
 
-import android.support.v4.view.ViewPager.OnPageChangeListener;
+import androidx.viewpager.widget.ViewPager.OnPageChangeListener;
 
 import ml.puredark.hviewer.libraries.swipeback.dispatchactivity.SwipeBackActivity;
 

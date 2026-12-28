@@ -1,8 +1,8 @@
 package ml.puredark.hviewer.ui.adapters;
 
 import android.graphics.Typeface;
-import android.support.v4.content.ContextCompat;
-import android.support.v7.widget.RecyclerView;
+import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -10,8 +10,6 @@ import android.widget.TextView;
 
 import com.balysv.materialripple.MaterialRippleLayout;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Category;
 import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
@@ -88,14 +86,13 @@ public class CategoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
     }
 
     public class CategoryViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.container)
         MaterialRippleLayout container;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
 
         public CategoryViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            container = view.findViewById(R.id.container);
+            tvTitle = view.findViewById(R.id.tv_title);
             container.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0 && getAdapterPosition() < getItemCount())
                     mItemClickListener.onItemClick(v, getAdapterPosition());

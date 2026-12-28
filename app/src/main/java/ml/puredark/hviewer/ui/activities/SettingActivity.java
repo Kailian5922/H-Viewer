@@ -1,68 +1,37 @@
 package ml.puredark.hviewer.ui.activities;
 
 import android.os.Bundle;
-import android.support.design.widget.AppBarLayout;
-import android.support.design.widget.CoordinatorLayout;
-import android.support.v7.widget.Toolbar;
-import android.widget.ImageView;
-import android.widget.TextView;
+import android.view.View;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
-import butterknife.OnClick;
-import ml.puredark.hviewer.R;
-import ml.puredark.hviewer.helpers.MDStatusBarCompat;
+import ml.puredark.hviewer.ui.compose.SettingActivityComposeHost;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 
 public class SettingActivity extends BaseActivity {
 
-    @BindView(R.id.coordinator_layout)
-    CoordinatorLayout coordinatorLayout;
-    @BindView(R.id.app_bar)
-    AppBarLayout appbar;
-    @BindView(R.id.toolbar)
-    Toolbar toolbar;
-    @BindView(R.id.btn_return)
-    ImageView btnReturn;
-    @BindView(R.id.tv_title)
-    TextView tvTitle;
+    private int containerId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_preference);
-        getFragmentManager()
-                .beginTransaction()
-                .replace(R.id.setting_content, new SettingFragment(this))
-                .addToBackStack(null)
-                .commit();
-        ButterKnife.bind(this);
-        MDStatusBarCompat.setSwipeBackToolBar(this, coordinatorLayout, appbar, toolbar);
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            int surfaceColor = android.support.v4.content.ContextCompat.getColor(this, R.color.m3e_surface);
-            getWindow().setStatusBarColor(surfaceColor);
-            getWindow().setNavigationBarColor(surfaceColor);
-            int flags = getWindow().getDecorView().getSystemUiVisibility()
-                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                flags |= 0x00000010; // View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            }
-            getWindow().getDecorView().setSystemUiVisibility(flags);
-        }
+        containerId = ml.puredark.hviewer.R.id.setting_content;
 
-        setSupportActionBar(toolbar);
-        getSupportActionBar().setDisplayShowTitleEnabled(false);
-
-        setContainer(coordinatorLayout);
-        /* 为返回按钮加载图标 (浅色工具栏用深色箭头) */
-        setReturnButton(btnReturn);
-        btnReturn.setImageResource(R.drawable.ic_arrow_back_dark);
-
-        tvTitle.setText("设置");
-
+        SettingActivityComposeHost.attach(
+                this,
+                containerId,
+                this::back,
+                container -> {
+                    setContainer(container);
+                    if (getFragmentManager().getBackStackEntryCount() == 0) {
+                        getFragmentManager()
+                                .beginTransaction()
+                                .replace(containerId, new SettingFragment(this))
+                                .addToBackStack(null)
+                                .commitAllowingStateLoss();
+                    }
+                }
+        );
     }
 
-    @OnClick(R.id.btn_return)
     void back() {
         try {
             if (getFragmentManager().getBackStackEntryCount() > 1)
@@ -79,5 +48,4 @@ public class SettingActivity extends BaseActivity {
     public void onBackPressed() {
         back();
     }
-
 }

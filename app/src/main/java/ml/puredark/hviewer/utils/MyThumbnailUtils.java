@@ -34,7 +34,7 @@ public class MyThumbnailUtils extends ThumbnailUtils {
         } finally {
             try {
                 retriever.release();
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 // Ignore failures while cleaning up.
             }
         }

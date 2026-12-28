@@ -1,6 +1,6 @@
 package ml.puredark.hviewer.ui.adapters;
 
-import android.support.v7.widget.RecyclerView;
+import androidx.recyclerview.widget.RecyclerView;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -12,8 +12,6 @@ import android.widget.TextView;
 import com.balysv.materialripple.MaterialRippleLayout;
 import com.rengwuxian.materialedittext.MaterialEditText;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Category;
 import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
@@ -94,14 +92,13 @@ public class CategoryInputAdapter extends RecyclerView.Adapter<RecyclerView.View
     }
 
     public class CategoryInputViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.input_category_title)
         MaterialEditText inputCategoryTitle;
-        @BindView(R.id.input_category_url)
         MaterialEditText inputCategoryUrl;
 
         public CategoryInputViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            inputCategoryTitle = view.findViewById(R.id.input_category_title);
+            inputCategoryUrl = view.findViewById(R.id.input_category_url);
             inputCategoryTitle.addTextChangedListener(new TextWatcher() {
                 @Override
                 public void beforeTextChanged(CharSequence charSequence, int i, int i1, int i2) {
@@ -142,16 +139,15 @@ public class CategoryInputAdapter extends RecyclerView.Adapter<RecyclerView.View
     }
 
     public class BtnAddViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.container)
         MaterialRippleLayout container;
-        @BindView(R.id.iv_icon)
         ImageView ivIcon;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
 
         public BtnAddViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            container = view.findViewById(R.id.container);
+            ivIcon = view.findViewById(R.id.iv_icon);
+            tvTitle = view.findViewById(R.id.tv_title);
             container.setOnClickListener(view1 -> {
                 mProvider.addItem(new Category(0, "", ""));
                 notifyDataSetChanged();

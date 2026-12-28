@@ -1,7 +1,7 @@
 package ml.puredark.hviewer.ui.adapters;
 
 import android.content.Context;
-import android.support.v7.widget.RecyclerView;
+import androidx.recyclerview.widget.RecyclerView;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
@@ -18,8 +18,6 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Comment;
 import ml.puredark.hviewer.core.HtmlContentParser;
@@ -119,20 +117,19 @@ public class CommentAdapter extends RecyclerView.Adapter<CommentAdapter.CommentV
     }
 
     public class CommentViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.iv_avatar)
         SimpleDraweeView ivAvatar;
-        @BindView(R.id.tv_author)
         TextView tvAuthor;
-        @BindView(R.id.tv_datetime)
         TextView tvDatetime;
-        @BindView(R.id.tv_content)
         TextView tvContent;
-        @BindView(R.id.container)
         LinearLayout container;
 
         public CommentViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivAvatar = view.findViewById(R.id.iv_avatar);
+            tvAuthor = view.findViewById(R.id.tv_author);
+            tvDatetime = view.findViewById(R.id.tv_datetime);
+            tvContent = view.findViewById(R.id.tv_content);
+            container = view.findViewById(R.id.container);
             view.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0)
                     mItemClickListener.onItemClick(v, getAdapterPosition());

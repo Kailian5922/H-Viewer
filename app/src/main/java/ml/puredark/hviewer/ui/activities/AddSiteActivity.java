@@ -1,104 +1,72 @@
 package ml.puredark.hviewer.ui.activities;
 
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Bundle;
-import android.support.design.widget.AppBarLayout;
-import android.support.design.widget.CoordinatorLayout;
-import android.support.v7.widget.Toolbar;
 import android.util.Log;
-import android.view.View;
-import android.widget.ImageView;
-import android.widget.RelativeLayout;
 
-import com.gc.materialdesign.views.ButtonFlat;
-import com.github.clans.fab.FloatingActionButton;
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
-import com.rengwuxian.materialedittext.MaterialEditText;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
-import butterknife.OnClick;
 import ml.puredark.hviewer.HViewerApplication;
-import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.helpers.Logger;
-import ml.puredark.hviewer.helpers.MDStatusBarCompat;
-import ml.puredark.hviewer.helpers.SitePropViewHolder;
 import ml.puredark.hviewer.http.HViewerHttpClient;
-
+import ml.puredark.hviewer.ui.compose.SiteEditorComposeHost;
 
 public class AddSiteActivity extends BaseActivity {
 
-    @BindView(R.id.coordinator_layout)
-    CoordinatorLayout coordinatorLayout;
-    @BindView(R.id.app_bar)
-    AppBarLayout appbar;
-    @BindView(R.id.toolbar)
-    Toolbar toolbar;
-    @BindView(R.id.edittext_container)
-    RelativeLayout edittextContainer;
-    @BindView(R.id.view_add_site_json)
-    View viewAddSiteJson;
-    @BindView(R.id.view_site_details)
-    View viewSiteDetails;
-    @BindView(R.id.btn_return)
-    ImageView btnReturn;
-
-    @BindView(R.id.input_site)
-    MaterialEditText inputSite;
-    @BindView(R.id.btn_parse_json)
-    ButtonFlat btnParseJson;
-
-    @BindView(R.id.fab_submit)
-    FloatingActionButton fabSubmit;
-
-    private SitePropViewHolder holder;
-
+    private SiteEditorComposeHost.Controller composeController;
     private SiteHolder siteHolder;
-
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_add_site);
-        ButterKnife.bind(this);
-        setSupportActionBar(toolbar);
-        MDStatusBarCompat.setSwipeBackToolBar(this, coordinatorLayout, appbar, toolbar);
-
-        setContainer(coordinatorLayout);
-
-        /* 为返回按钮加载图标 */
-        setReturnButton(btnReturn);
-
         siteHolder = new SiteHolder(this);
-        holder = new SitePropViewHolder(viewSiteDetails, siteHolder.getGroups());
+        composeController = new SiteEditorComposeHost.Controller(this, false, "添加站点");
+        composeController.setGroups(siteHolder.getGroups());
+        composeController.attach(new SiteEditorComposeHost.Callbacks() {
+            @Override
+            public void onBack() {
+                onBackPressed();
+            }
 
+            @Override
+            public void onSubmit(Site site) {
+                submit(site);
+            }
+
+            @Override
+            public void onParseJson(String json) {
+                Site newSite = parseSite(json);
+                if (newSite == null) return;
+                composeController.fillFromSite(newSite);
+                composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+            }
+
+            @Override
+            public void onScanQr() {
+                scan();
+            }
+
+            @Override
+            public void onGenerateQr(Site site) {
+            }
+
+            @Override
+            public void onCopyJson(String json) {
+            }
+
+            @Override
+            public void onSaveQr(Bitmap bitmap) {
+            }
+        });
     }
 
-    @OnClick(R.id.btn_return)
-    void back() {
-        onBackPressed();
-    }
-
-    @OnClick(R.id.btn_json_input)
-    void switchBetweenJsonAndDetail() {
-        if (viewAddSiteJson.getVisibility() == View.GONE) {
-            viewAddSiteJson.setVisibility(View.VISIBLE);
-            viewSiteDetails.setVisibility(View.GONE);
-            fabSubmit.setVisibility(View.GONE);
-        } else {
-            viewAddSiteJson.setVisibility(View.GONE);
-            viewSiteDetails.setVisibility(View.VISIBLE);
-            fabSubmit.setVisibility(View.VISIBLE);
-        }
-    }
-
-    @OnClick(R.id.btn_qr_scan)
-    void scan() {
+    private void scan() {
         IntentIntegrator integrator = new IntentIntegrator(AddSiteActivity.this);
         integrator.setCaptureActivity(MyCaptureActivity.class);
         integrator.setOrientationLocked(true);
@@ -108,20 +76,9 @@ public class AddSiteActivity extends BaseActivity {
         integrator.initiateScan(IntentIntegrator.QR_CODE_TYPES);
     }
 
-    @OnClick(R.id.btn_parse_json)
-    void parseJson() {
-        String rule = inputSite.getText().toString();
-        Site newSite = parseSite(rule);
-        if (newSite == null)
-            return;
-        holder.fillSitePropEditText(newSite);
-        switchBetweenJsonAndDetail();
-    }
-
-    @OnClick(R.id.fab_submit)
-    void submit() {
-        Site newSite = holder.fromEditTextToSite(false);
-        if (newSite == null) {
+    private void submit(Site newSite) {
+        if (newSite == null || newSite.indexUrl == null || newSite.indexUrl.isEmpty()
+                || newSite.indexRule == null) {
             showSnackBar("规则缺少必要参数，请检查");
             return;
         }
@@ -130,7 +87,6 @@ public class AddSiteActivity extends BaseActivity {
             return;
         }
 
-        // 同名站点覆盖更新（保留 sid/gid/index 及登录 cookie），并清理历史副本
         Site existing = siteHolder.getSiteByTitle(newSite.title);
         if (existing != null) {
             String oldCookie = existing.cookie;
@@ -155,13 +111,13 @@ public class AddSiteActivity extends BaseActivity {
         }
 
         HViewerApplication.temp = newSite;
-        Intent intent = new Intent();
-        setResult(RESULT_OK, intent);
+        setResult(RESULT_OK, new Intent());
         finish();
     }
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent intent) {
+        super.onActivityResult(requestCode, resultCode, intent);
         IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, intent);
         if (result != null && result.getContents() != null) {
             String url = result.getContents();
@@ -170,9 +126,11 @@ public class AddSiteActivity extends BaseActivity {
                 @Override
                 public void onSuccess(String contentType, Object result) {
                     final Site newSite = parseSite((String) result);
-                    if (newSite == null)
-                        return;
-                    holder.fillSitePropEditText(newSite);
+                    if (newSite == null) return;
+                    runOnUiThread(() -> {
+                        composeController.fillFromSite(newSite);
+                        composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+                    });
                 }
 
                 @Override
@@ -187,8 +145,9 @@ public class AddSiteActivity extends BaseActivity {
         try {
             Site site = new Gson().fromJson(json, Site.class);
             if (site == null || site.indexUrl == null || site.indexRule == null ||
-                    site.indexRule.item == null || site.indexRule.idCode == null)
+                    site.indexRule.item == null || site.indexRule.idCode == null) {
                 showSnackBar("输入的规则缺少信息");
+            }
             return site;
         } catch (JsonSyntaxException e) {
             e.printStackTrace();
@@ -197,5 +156,4 @@ public class AddSiteActivity extends BaseActivity {
             return null;
         }
     }
-
 }

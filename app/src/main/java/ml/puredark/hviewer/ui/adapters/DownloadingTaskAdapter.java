@@ -1,10 +1,10 @@
 package ml.puredark.hviewer.ui.adapters;
 
 import android.content.Context;
-import android.support.annotation.Nullable;
-import android.support.v7.widget.OrientationHelper;
-import android.support.v7.widget.RecyclerView;
-import android.support.v7.widget.StaggeredGridLayoutManager;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.OrientationHelper;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -18,8 +18,6 @@ import com.gc.materialdesign.views.ProgressBarDeterminate;
 
 import java.util.ArrayList;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.DownloadItemStatus;
 import ml.puredark.hviewer.beans.DownloadTask;
@@ -220,47 +218,45 @@ public class DownloadingTaskAdapter extends RecyclerView.Adapter<DownloadingTask
     }
 
     class DownloadTaskViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.ripple_layout)
         MaterialRippleLayout rippleLayout;
-        @BindView(R.id.layout_cover)
         RelativeLayout layoutCover;
-        @BindView(R.id.iv_cover)
         ImageView ivCover;
-        @BindView(R.id.tv_title)
         TextView tvTitle;
-        @BindView(R.id.tv_uploader)
         TextView tvUploader;
-        @BindView(R.id.tv_category)
         TextView tvCategory;
-        @BindView(R.id.rv_tags)
         @Nullable
         RecyclerView rvTags;
-        @BindView(R.id.rb_rating)
         RatingBar rbRating;
-        @BindView(R.id.tv_submittime)
         TextView tvSubmittime;
 
         DownloadTaskViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            rippleLayout = view.findViewById(R.id.ripple_layout);
+            layoutCover = view.findViewById(R.id.layout_cover);
+            ivCover = view.findViewById(R.id.iv_cover);
+            tvTitle = view.findViewById(R.id.tv_title);
+            tvUploader = view.findViewById(R.id.tv_uploader);
+            tvCategory = view.findViewById(R.id.tv_category);
+            rvTags = view.findViewById(R.id.rv_tags);
+            rbRating = view.findViewById(R.id.rb_rating);
+            tvSubmittime = view.findViewById(R.id.tv_submittime);
         }
     }
 
     class DownloadingTaskViewHolder extends DownloadTaskViewHolder {
-        @BindView(R.id.tv_count)
         TextView tvCount;
-        @BindView(R.id.btn_start_pause)
         ImageView btnStartPause;
-        @BindView(R.id.tv_percentage)
         TextView tvPercentage;
-        @BindView(R.id.progress_bar)
         ProgressBarDeterminate progressBar;
-        @BindView(R.id.tv_progress_detail)
         TextView tvProgressDetail;
 
         DownloadingTaskViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            tvCount = view.findViewById(R.id.tv_count);
+            btnStartPause = view.findViewById(R.id.btn_start_pause);
+            tvPercentage = view.findViewById(R.id.tv_percentage);
+            progressBar = view.findViewById(R.id.progress_bar);
+            tvProgressDetail = view.findViewById(R.id.tv_progress_detail);
 
             view.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0 && getAdapterPosition() < getItemCount())

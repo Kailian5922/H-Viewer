@@ -1,7 +1,7 @@
 package ml.puredark.hviewer.ui.adapters;
 
 import android.content.Context;
-import android.support.v7.widget.RecyclerView;
+import androidx.recyclerview.widget.RecyclerView;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -11,8 +11,6 @@ import android.widget.TextView;
 import com.facebook.drawee.view.SimpleDraweeView;
 import com.gc.materialdesign.views.ButtonFlat;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.MarketSiteCategory;
 import ml.puredark.hviewer.http.ImageLoader;
@@ -94,18 +92,17 @@ public class MarketSiteAdapter extends RecyclerView.Adapter<MarketSiteAdapter.Ma
     }
 
     public class MarketSiteViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.iv_favicon)
         public SimpleDraweeView ivFavicon;
-        @BindView(R.id.tv_title)
         public TextView tvTitle;
-        @BindView(R.id.tv_description)
         public TextView tvDescription;
-        @BindView(R.id.btn_add)
         public ButtonFlat btnAdd;
 
         public MarketSiteViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            ivFavicon = view.findViewById(R.id.iv_favicon);
+            tvTitle = view.findViewById(R.id.tv_title);
+            tvDescription = view.findViewById(R.id.tv_description);
+            btnAdd = view.findViewById(R.id.btn_add);
             btnAdd.setOnClickListener(v -> {
                 if (mItemListener != null && getAdapterPosition() >= 0) {
                     MarketSiteCategory.MarketSite marketSite = mProvider.getItem(getAdapterPosition());

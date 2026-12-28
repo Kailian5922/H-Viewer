@@ -1,13 +1,11 @@
 package ml.puredark.hviewer.ui.adapters;
 
-import android.support.v7.widget.RecyclerView;
+import androidx.recyclerview.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Tag;
 import ml.puredark.hviewer.ui.dataproviders.ListDataProvider;
@@ -71,12 +69,11 @@ public class CollectionTagAdapter extends RecyclerView.Adapter<RecyclerView.View
     }
 
     public class TagViewHolder extends RecyclerView.ViewHolder {
-        @BindView(R.id.tv_tag)
         TextView tvTag;
 
         public TagViewHolder(View view) {
             super(view);
-            ButterKnife.bind(this, view);
+            tvTag = view.findViewById(R.id.tv_tag);
 
             view.setOnClickListener(v -> {
                 if (mItemClickListener != null && getAdapterPosition() >= 0 && getAdapterPosition() < getItemCount())

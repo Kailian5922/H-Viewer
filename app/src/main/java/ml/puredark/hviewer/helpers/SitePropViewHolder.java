@@ -1,7 +1,7 @@
 package ml.puredark.hviewer.helpers;
 
-import android.support.v7.widget.AppCompatCheckBox;
-import android.support.v7.widget.RecyclerView;
+import androidx.appcompat.widget.AppCompatCheckBox;
+import androidx.recyclerview.widget.RecyclerView;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -16,8 +16,6 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import butterknife.BindView;
-import butterknife.ButterKnife;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Category;
 import ml.puredark.hviewer.beans.CommentRule;
@@ -38,394 +36,204 @@ import static java.util.regex.Pattern.DOTALL;
 
 
 public class SitePropViewHolder {
-    @BindView(R.id.input_sitegroup)
     MaterialSpinner inputGroup;
-    @BindView(R.id.input_title)
     MaterialEditText inputTitle;
-    @BindView(R.id.input_indexUrl)
     MaterialEditText inputIndexUrl;
-    @BindView(R.id.input_galleryUrl)
     MaterialEditText inputGalleryUrl;
-    @BindView(R.id.input_searchUrl)
     MaterialEditText inputSearchUrl;
-    @BindView(R.id.input_loginUrl)
     MaterialEditText inputLoginUrl;
-    @BindView(R.id.input_flag)
     MaterialEditText inputFlag;
-    @BindView(R.id.input_cookie)
     MaterialEditText inputCookie;
-    @BindView(R.id.input_header)
     MaterialEditText inputHeader;
 
-    @BindView(R.id.btn_disable_hproxy)
     LinearLayout btnDisableHProxy;
-    @BindView(R.id.btn_waterfall_as_list)
     LinearLayout btnWaterfallAsList;
-    @BindView(R.id.btn_waterfall_as_grid)
     LinearLayout btnWaterfallAsGrid;
-    @BindView(R.id.checkbox_disable_hproxy)
     AppCompatCheckBox checkBoxDisableHProxy;
-    @BindView(R.id.checkbox_waterfall_as_list)
     AppCompatCheckBox checkBoxWaterfallAsList;
-    @BindView(R.id.checkbox_waterfall_as_grid)
     AppCompatCheckBox checkBoxWaterfallAsGrid;
 
-    @BindView(R.id.btn_category)
     TextView btnCategory;
-    @BindView(R.id.rv_category)
     RecyclerView rvCategory;
 
-    @BindView(R.id.btn_indexRule)
     TextView btnIndexRule;
-    @BindView(R.id.layout_indexRule)
     LinearLayout layoutIndexRule;
-    @BindView(R.id.input_indexRule_item_selector)
     MaterialEditText inputIndexRuleItemSelector;
-    @BindView(R.id.input_indexRule_item_regex)
     MaterialEditText inputIndexRuleItemRegex;
-    @BindView(R.id.input_indexRule_item_replacement)
     MaterialEditText inputIndexRuleItemReplacement;
-    @BindView(R.id.input_indexRule_idCode_selector)
     MaterialEditText inputIndexRuleIdCodeSelector;
-    @BindView(R.id.input_indexRule_idCode_regex)
     MaterialEditText inputIndexRuleIdCodeRegex;
-    @BindView(R.id.input_indexRule_idCode_replacement)
     MaterialEditText inputIndexRuleIdCodeReplacement;
-    @BindView(R.id.input_indexRule_title_selector)
     MaterialEditText inputIndexRuleTitleSelector;
-    @BindView(R.id.input_indexRule_title_regex)
     MaterialEditText inputIndexRuleTitleRegex;
-    @BindView(R.id.input_indexRule_title_replacement)
     MaterialEditText inputIndexRuleTitleReplacement;
-    @BindView(R.id.input_indexRule_uploader_selector)
     MaterialEditText inputIndexRuleUploaderSelector;
-    @BindView(R.id.input_indexRule_uploader_regex)
     MaterialEditText inputIndexRuleUploaderRegex;
-    @BindView(R.id.input_indexRule_uploader_replacement)
     MaterialEditText inputIndexRuleUploaderReplacement;
-    @BindView(R.id.input_indexRule_cover_selector)
     MaterialEditText inputIndexRuleCoverSelector;
-    @BindView(R.id.input_indexRule_cover_regex)
     MaterialEditText inputIndexRuleCoverRegex;
-    @BindView(R.id.input_indexRule_cover_replacement)
     MaterialEditText inputIndexRuleCoverReplacement;
-    @BindView(R.id.input_indexRule_category_selector)
     MaterialEditText inputIndexRuleCategorySelector;
-    @BindView(R.id.input_indexRule_category_regex)
     MaterialEditText inputIndexRuleCategoryRegex;
-    @BindView(R.id.input_indexRule_category_replacement)
     MaterialEditText inputIndexRuleCategoryReplacement;
-    @BindView(R.id.input_indexRule_datetime_selector)
     MaterialEditText inputIndexRuleDatetimeSelector;
-    @BindView(R.id.input_indexRule_datetime_regex)
     MaterialEditText inputIndexRuleDatetimeRegex;
-    @BindView(R.id.input_indexRule_datetime_replacement)
     MaterialEditText inputIndexRuleDatetimeReplacement;
-    @BindView(R.id.input_indexRule_rating_selector)
     MaterialEditText inputIndexRuleRatingSelector;
-    @BindView(R.id.input_indexRule_rating_regex)
     MaterialEditText inputIndexRuleRatingRegex;
-    @BindView(R.id.input_indexRule_rating_replacement)
     MaterialEditText inputIndexRuleRatingReplacement;
-    @BindView(R.id.input_indexRule_tags_selector)
     MaterialEditText inputIndexRuleTagsSelector;
-    @BindView(R.id.input_indexRule_tags_regex)
     MaterialEditText inputIndexRuleTagsRegex;
-    @BindView(R.id.input_indexRule_tags_replacement)
     MaterialEditText inputIndexRuleTagsReplacement;
 
 
-    @BindView(R.id.btn_searchRule)
     TextView btnSearchRule;
-    @BindView(R.id.layout_searchRule)
     LinearLayout layoutSearchRule;
-    @BindView(R.id.input_searchRule_item_selector)
     MaterialEditText inputSearchRuleItemSelector;
-    @BindView(R.id.input_searchRule_item_regex)
     MaterialEditText inputSearchRuleItemRegex;
-    @BindView(R.id.input_searchRule_item_replacement)
     MaterialEditText inputSearchRuleItemReplacement;
-    @BindView(R.id.input_searchRule_idCode_selector)
     MaterialEditText inputSearchRuleIdCodeSelector;
-    @BindView(R.id.input_searchRule_idCode_regex)
     MaterialEditText inputSearchRuleIdCodeRegex;
-    @BindView(R.id.input_searchRule_idCode_replacement)
     MaterialEditText inputSearchRuleIdCodeReplacement;
-    @BindView(R.id.input_searchRule_title_selector)
     MaterialEditText inputSearchRuleTitleSelector;
-    @BindView(R.id.input_searchRule_title_regex)
     MaterialEditText inputSearchRuleTitleRegex;
-    @BindView(R.id.input_searchRule_title_replacement)
     MaterialEditText inputSearchRuleTitleReplacement;
-    @BindView(R.id.input_searchRule_uploader_selector)
     MaterialEditText inputSearchRuleUploaderSelector;
-    @BindView(R.id.input_searchRule_uploader_regex)
     MaterialEditText inputSearchRuleUploaderRegex;
-    @BindView(R.id.input_searchRule_uploader_replacement)
     MaterialEditText inputSearchRuleUploaderReplacement;
-    @BindView(R.id.input_searchRule_cover_selector)
     MaterialEditText inputSearchRuleCoverSelector;
-    @BindView(R.id.input_searchRule_cover_regex)
     MaterialEditText inputSearchRuleCoverRegex;
-    @BindView(R.id.input_searchRule_cover_replacement)
     MaterialEditText inputSearchRuleCoverReplacement;
-    @BindView(R.id.input_searchRule_category_selector)
     MaterialEditText inputSearchRuleCategorySelector;
-    @BindView(R.id.input_searchRule_category_regex)
     MaterialEditText inputSearchRuleCategoryRegex;
-    @BindView(R.id.input_searchRule_category_replacement)
     MaterialEditText inputSearchRuleCategoryReplacement;
-    @BindView(R.id.input_searchRule_datetime_selector)
     MaterialEditText inputSearchRuleDatetimeSelector;
-    @BindView(R.id.input_searchRule_datetime_regex)
     MaterialEditText inputSearchRuleDatetimeRegex;
-    @BindView(R.id.input_searchRule_datetime_replacement)
     MaterialEditText inputSearchRuleDatetimeReplacement;
-    @BindView(R.id.input_searchRule_rating_selector)
     MaterialEditText inputSearchRuleRatingSelector;
-    @BindView(R.id.input_searchRule_rating_regex)
     MaterialEditText inputSearchRuleRatingRegex;
-    @BindView(R.id.input_searchRule_rating_replacement)
     MaterialEditText inputSearchRuleRatingReplacement;
-    @BindView(R.id.input_searchRule_tags_selector)
     MaterialEditText inputSearchRuleTagsSelector;
-    @BindView(R.id.input_searchRule_tags_regex)
     MaterialEditText inputSearchRuleTagsRegex;
-    @BindView(R.id.input_searchRule_tags_replacement)
     MaterialEditText inputSearchRuleTagsReplacement;
 
 
-    @BindView(R.id.btn_galleryRule)
     TextView btnGalleryRule;
-    @BindView(R.id.layout_galleryRule)
     LinearLayout layoutGalleryRule;
-    @BindView(R.id.input_galleryRule_item_selector)
     MaterialEditText inputGalleryRuleItemSelector;
-    @BindView(R.id.input_galleryRule_item_regex)
     MaterialEditText inputGalleryRuleItemRegex;
-    @BindView(R.id.input_galleryRule_item_replacement)
     MaterialEditText inputGalleryRuleItemReplacement;
-    @BindView(R.id.input_galleryRule_title_selector)
     MaterialEditText inputGalleryRuleTitleSelector;
-    @BindView(R.id.input_galleryRule_title_regex)
     MaterialEditText inputGalleryRuleTitleRegex;
-    @BindView(R.id.input_galleryRule_title_replacement)
     MaterialEditText inputGalleryRuleTitleReplacement;
-    @BindView(R.id.input_galleryRule_uploader_selector)
     MaterialEditText inputGalleryRuleUploaderSelector;
-    @BindView(R.id.input_galleryRule_uploader_regex)
     MaterialEditText inputGalleryRuleUploaderRegex;
-    @BindView(R.id.input_galleryRule_uploader_replacement)
     MaterialEditText inputGalleryRuleUploaderReplacement;
-    @BindView(R.id.input_galleryRule_cover_selector)
     MaterialEditText inputGalleryRuleCoverSelector;
-    @BindView(R.id.input_galleryRule_cover_regex)
     MaterialEditText inputGalleryRuleCoverRegex;
-    @BindView(R.id.input_galleryRule_cover_replacement)
     MaterialEditText inputGalleryRuleCoverReplacement;
-    @BindView(R.id.input_galleryRule_category_selector)
     MaterialEditText inputGalleryRuleCategorySelector;
-    @BindView(R.id.input_galleryRule_category_regex)
     MaterialEditText inputGalleryRuleCategoryRegex;
-    @BindView(R.id.input_galleryRule_category_replacement)
     MaterialEditText inputGalleryRuleCategoryReplacement;
-    @BindView(R.id.input_galleryRule_datetime_selector)
     MaterialEditText inputGalleryRuleDatetimeSelector;
-    @BindView(R.id.input_galleryRule_datetime_regex)
     MaterialEditText inputGalleryRuleDatetimeRegex;
-    @BindView(R.id.input_galleryRule_datetime_replacement)
     MaterialEditText inputGalleryRuleDatetimeReplacement;
-    @BindView(R.id.input_galleryRule_rating_selector)
     MaterialEditText inputGalleryRuleRatingSelector;
-    @BindView(R.id.input_galleryRule_rating_regex)
     MaterialEditText inputGalleryRuleRatingRegex;
-    @BindView(R.id.input_galleryRule_rating_replacement)
     MaterialEditText inputGalleryRuleRatingReplacement;
-    @BindView(R.id.input_galleryRule_description_selector)
     MaterialEditText inputGalleryRuleDescriptionSelector;
-    @BindView(R.id.input_galleryRule_description_regex)
     MaterialEditText inputGalleryRuleDescriptionRegex;
-    @BindView(R.id.input_galleryRule_description_replacement)
     MaterialEditText inputGalleryRuleDescriptionReplacement;
-    @BindView(R.id.input_galleryRule_tags_selector)
     MaterialEditText inputGalleryRuleTagsSelector;
-    @BindView(R.id.input_galleryRule_tags_regex)
     MaterialEditText inputGalleryRuleTagsRegex;
-    @BindView(R.id.input_galleryRule_tags_replacement)
     MaterialEditText inputGalleryRuleTagsReplacement;
-    @BindView(R.id.input_galleryRule_pictureItem_selector)
     MaterialEditText inputGalleryRulePictureItemSelector;
-    @BindView(R.id.input_galleryRule_pictureItem_regex)
     MaterialEditText inputGalleryRulePictureItemRegex;
-    @BindView(R.id.input_galleryRule_pictureItem_replacement)
     MaterialEditText inputGalleryRulePictureItemReplacement;
-    @BindView(R.id.input_galleryRule_pictureThumbnail_selector)
     MaterialEditText inputGalleryRulePictureThumbnailSelector;
-    @BindView(R.id.input_galleryRule_pictureThumbnail_regex)
     MaterialEditText inputGalleryRulePictureThumbnailRegex;
-    @BindView(R.id.input_galleryRule_pictureThumbnail_replacement)
     MaterialEditText inputGalleryRulePictureThumbnailReplacement;
-    @BindView(R.id.input_galleryRule_pictureUrl_selector)
     MaterialEditText inputGalleryRulePictureUrlSelector;
-    @BindView(R.id.input_galleryRule_pictureUrl_regex)
     MaterialEditText inputGalleryRulePictureUrlRegex;
-    @BindView(R.id.input_galleryRule_pictureUrl_replacement)
     MaterialEditText inputGalleryRulePictureUrlReplacement;
-    @BindView(R.id.input_galleryRule_pictureHighRes_selector)
     MaterialEditText inputGalleryRulePictureHighResSelector;
-    @BindView(R.id.input_galleryRule_pictureHighRes_regex)
     MaterialEditText inputGalleryRulePictureHighResRegex;
-    @BindView(R.id.input_galleryRule_pictureHighRes_replacement)
     MaterialEditText inputGalleryRulePictureHighResReplacement;
-    @BindView(R.id.input_galleryRule_commentItem_selector)
     MaterialEditText inputGalleryRuleCommentItemSelector;
-    @BindView(R.id.input_galleryRule_commentItem_regex)
     MaterialEditText inputGalleryRuleCommentItemRegex;
-    @BindView(R.id.input_galleryRule_commentItem_replacement)
     MaterialEditText inputGalleryRuleCommentItemReplacement;
-    @BindView(R.id.input_galleryRule_commentAvatar_selector)
     MaterialEditText inputGalleryRuleCommentAvatarSelector;
-    @BindView(R.id.input_galleryRule_commentAvatar_regex)
     MaterialEditText inputGalleryRuleCommentAvatarRegex;
-    @BindView(R.id.input_galleryRule_commentAvatar_replacement)
     MaterialEditText inputGalleryRuleCommentAvatarReplacement;
-    @BindView(R.id.input_galleryRule_commentAuthor_selector)
     MaterialEditText inputGalleryRuleCommentAuthorSelector;
-    @BindView(R.id.input_galleryRule_commentAuthor_regex)
     MaterialEditText inputGalleryRuleCommentAuthorRegex;
-    @BindView(R.id.input_galleryRule_commentAuthor_replacement)
     MaterialEditText inputGalleryRuleCommentAuthorReplacement;
-    @BindView(R.id.input_galleryRule_commentDatetime_selector)
     MaterialEditText inputGalleryRuleCommentDatetimeSelector;
-    @BindView(R.id.input_galleryRule_commentDatetime_regex)
     MaterialEditText inputGalleryRuleCommentDatetimeRegex;
-    @BindView(R.id.input_galleryRule_commentDatetime_replacement)
     MaterialEditText inputGalleryRuleCommentDatetimeReplacement;
-    @BindView(R.id.input_galleryRule_commentContent_selector)
     MaterialEditText inputGalleryRuleCommentContentSelector;
-    @BindView(R.id.input_galleryRule_commentContent_regex)
     MaterialEditText inputGalleryRuleCommentContentRegex;
-    @BindView(R.id.input_galleryRule_commentContent_replacement)
     MaterialEditText inputGalleryRuleCommentContentReplacement;
 
 
-    @BindView(R.id.btn_extraRule)
     TextView btnExtraRule;
-    @BindView(R.id.layout_extraRule)
     LinearLayout layoutExtraRule;
-    @BindView(R.id.input_extraRule_item_selector)
     MaterialEditText inputExtraRuleItemSelector;
-    @BindView(R.id.input_extraRule_item_regex)
     MaterialEditText inputExtraRuleItemRegex;
-    @BindView(R.id.input_extraRule_item_replacement)
     MaterialEditText inputExtraRuleItemReplacement;
-    @BindView(R.id.input_extraRule_idCode_selector)
     MaterialEditText inputExtraRuleIdCodeSelector;
-    @BindView(R.id.input_extraRule_idCode_regex)
     MaterialEditText inputExtraRuleIdCodeRegex;
-    @BindView(R.id.input_extraRule_idCode_replacement)
     MaterialEditText inputExtraRuleIdCodeReplacement;
-    @BindView(R.id.input_extraRule_title_selector)
     MaterialEditText inputExtraRuleTitleSelector;
-    @BindView(R.id.input_extraRule_title_regex)
     MaterialEditText inputExtraRuleTitleRegex;
-    @BindView(R.id.input_extraRule_title_replacement)
     MaterialEditText inputExtraRuleTitleReplacement;
-    @BindView(R.id.input_extraRule_uploader_selector)
     MaterialEditText inputExtraRuleUploaderSelector;
-    @BindView(R.id.input_extraRule_uploader_regex)
     MaterialEditText inputExtraRuleUploaderRegex;
-    @BindView(R.id.input_extraRule_uploader_replacement)
     MaterialEditText inputExtraRuleUploaderReplacement;
-    @BindView(R.id.input_extraRule_cover_selector)
     MaterialEditText inputExtraRuleCoverSelector;
-    @BindView(R.id.input_extraRule_cover_regex)
     MaterialEditText inputExtraRuleCoverRegex;
-    @BindView(R.id.input_extraRule_cover_replacement)
     MaterialEditText inputExtraRuleCoverReplacement;
-    @BindView(R.id.input_extraRule_category_selector)
     MaterialEditText inputExtraRuleCategorySelector;
-    @BindView(R.id.input_extraRule_category_regex)
     MaterialEditText inputExtraRuleCategoryRegex;
-    @BindView(R.id.input_extraRule_category_replacement)
     MaterialEditText inputExtraRuleCategoryReplacement;
-    @BindView(R.id.input_extraRule_datetime_selector)
     MaterialEditText inputExtraRuleDatetimeSelector;
-    @BindView(R.id.input_extraRule_datetime_regex)
     MaterialEditText inputExtraRuleDatetimeRegex;
-    @BindView(R.id.input_extraRule_datetime_replacement)
     MaterialEditText inputExtraRuleDatetimeReplacement;
-    @BindView(R.id.input_extraRule_rating_selector)
     MaterialEditText inputExtraRuleRatingSelector;
-    @BindView(R.id.input_extraRule_rating_regex)
     MaterialEditText inputExtraRuleRatingRegex;
-    @BindView(R.id.input_extraRule_rating_replacement)
     MaterialEditText inputExtraRuleRatingReplacement;
-    @BindView(R.id.input_extraRule_description_selector)
     MaterialEditText inputExtraRuleDescriptionSelector;
-    @BindView(R.id.input_extraRule_description_regex)
     MaterialEditText inputExtraRuleDescriptionRegex;
-    @BindView(R.id.input_extraRule_description_replacement)
     MaterialEditText inputExtraRuleDescriptionReplacement;
-    @BindView(R.id.input_extraRule_tags_selector)
     MaterialEditText inputExtraRuleTagsSelector;
-    @BindView(R.id.input_extraRule_tags_regex)
     MaterialEditText inputExtraRuleTagsRegex;
-    @BindView(R.id.input_extraRule_tags_replacement)
     MaterialEditText inputExtraRuleTagsReplacement;
-    @BindView(R.id.input_extraRule_pictureItem_selector)
     MaterialEditText inputExtraRulePictureItemSelector;
-    @BindView(R.id.input_extraRule_pictureItem_regex)
     MaterialEditText inputExtraRulePictureItemRegex;
-    @BindView(R.id.input_extraRule_pictureItem_replacement)
     MaterialEditText inputExtraRulePictureItemReplacement;
-    @BindView(R.id.input_extraRule_pictureThumbnail_selector)
     MaterialEditText inputExtraRulePictureThumbnailSelector;
-    @BindView(R.id.input_extraRule_pictureThumbnail_regex)
     MaterialEditText inputExtraRulePictureThumbnailRegex;
-    @BindView(R.id.input_extraRule_pictureThumbnail_replacement)
     MaterialEditText inputExtraRulePictureThumbnailReplacement;
-    @BindView(R.id.input_extraRule_pictureUrl_selector)
     MaterialEditText inputExtraRulePictureUrlSelector;
-    @BindView(R.id.input_extraRule_pictureUrl_regex)
     MaterialEditText inputExtraRulePictureUrlRegex;
-    @BindView(R.id.input_extraRule_pictureUrl_replacement)
     MaterialEditText inputExtraRulePictureUrlReplacement;
-    @BindView(R.id.input_extraRule_pictureHighRes_selector)
     MaterialEditText inputExtraRulePictureHighResSelector;
-    @BindView(R.id.input_extraRule_pictureHighRes_regex)
     MaterialEditText inputExtraRulePictureHighResRegex;
-    @BindView(R.id.input_extraRule_pictureHighRes_replacement)
     MaterialEditText inputExtraRulePictureHighResReplacement;
-    @BindView(R.id.input_extraRule_commentItem_selector)
     MaterialEditText inputExtraRuleCommentItemSelector;
-    @BindView(R.id.input_extraRule_commentItem_regex)
     MaterialEditText inputExtraRuleCommentItemRegex;
-    @BindView(R.id.input_extraRule_commentItem_replacement)
     MaterialEditText inputExtraRuleCommentItemReplacement;
-    @BindView(R.id.input_extraRule_commentAvatar_selector)
     MaterialEditText inputExtraRuleCommentAvatarSelector;
-    @BindView(R.id.input_extraRule_commentAvatar_regex)
     MaterialEditText inputExtraRuleCommentAvatarRegex;
-    @BindView(R.id.input_extraRule_commentAvatar_replacement)
     MaterialEditText inputExtraRuleCommentAvatarReplacement;
-    @BindView(R.id.input_extraRule_commentAuthor_selector)
     MaterialEditText inputExtraRuleCommentAuthorSelector;
-    @BindView(R.id.input_extraRule_commentAuthor_regex)
     MaterialEditText inputExtraRuleCommentAuthorRegex;
-    @BindView(R.id.input_extraRule_commentAuthor_replacement)
     MaterialEditText inputExtraRuleCommentAuthorReplacement;
-    @BindView(R.id.input_extraRule_commentDatetime_selector)
     MaterialEditText inputExtraRuleCommentDatetimeSelector;
-    @BindView(R.id.input_extraRule_commentDatetime_regex)
     MaterialEditText inputExtraRuleCommentDatetimeRegex;
-    @BindView(R.id.input_extraRule_commentDatetime_replacement)
     MaterialEditText inputExtraRuleCommentDatetimeReplacement;
-    @BindView(R.id.input_extraRule_commentContent_selector)
     MaterialEditText inputExtraRuleCommentContentSelector;
-    @BindView(R.id.input_extraRule_commentContent_regex)
     MaterialEditText inputExtraRuleCommentContentRegex;
-    @BindView(R.id.input_extraRule_commentContent_replacement)
     MaterialEditText inputExtraRuleCommentContentReplacement;
 
     private CategoryInputAdapter categoryInputAdapter;
@@ -433,7 +241,196 @@ public class SitePropViewHolder {
     private List<SiteGroup> siteGroups;
 
     public SitePropViewHolder(View view, List<SiteGroup> siteGroups) {
-        ButterKnife.bind(this, view);
+        inputGroup = view.findViewById(R.id.input_sitegroup);
+        inputTitle = view.findViewById(R.id.input_title);
+        inputIndexUrl = view.findViewById(R.id.input_indexUrl);
+        inputGalleryUrl = view.findViewById(R.id.input_galleryUrl);
+        inputSearchUrl = view.findViewById(R.id.input_searchUrl);
+        inputLoginUrl = view.findViewById(R.id.input_loginUrl);
+        inputFlag = view.findViewById(R.id.input_flag);
+        inputCookie = view.findViewById(R.id.input_cookie);
+        inputHeader = view.findViewById(R.id.input_header);
+        btnDisableHProxy = view.findViewById(R.id.btn_disable_hproxy);
+        btnWaterfallAsList = view.findViewById(R.id.btn_waterfall_as_list);
+        btnWaterfallAsGrid = view.findViewById(R.id.btn_waterfall_as_grid);
+        checkBoxDisableHProxy = view.findViewById(R.id.checkbox_disable_hproxy);
+        checkBoxWaterfallAsList = view.findViewById(R.id.checkbox_waterfall_as_list);
+        checkBoxWaterfallAsGrid = view.findViewById(R.id.checkbox_waterfall_as_grid);
+        btnCategory = view.findViewById(R.id.btn_category);
+        rvCategory = view.findViewById(R.id.rv_category);
+        btnIndexRule = view.findViewById(R.id.btn_indexRule);
+        layoutIndexRule = view.findViewById(R.id.layout_indexRule);
+        inputIndexRuleItemSelector = view.findViewById(R.id.input_indexRule_item_selector);
+        inputIndexRuleItemRegex = view.findViewById(R.id.input_indexRule_item_regex);
+        inputIndexRuleItemReplacement = view.findViewById(R.id.input_indexRule_item_replacement);
+        inputIndexRuleIdCodeSelector = view.findViewById(R.id.input_indexRule_idCode_selector);
+        inputIndexRuleIdCodeRegex = view.findViewById(R.id.input_indexRule_idCode_regex);
+        inputIndexRuleIdCodeReplacement = view.findViewById(R.id.input_indexRule_idCode_replacement);
+        inputIndexRuleTitleSelector = view.findViewById(R.id.input_indexRule_title_selector);
+        inputIndexRuleTitleRegex = view.findViewById(R.id.input_indexRule_title_regex);
+        inputIndexRuleTitleReplacement = view.findViewById(R.id.input_indexRule_title_replacement);
+        inputIndexRuleUploaderSelector = view.findViewById(R.id.input_indexRule_uploader_selector);
+        inputIndexRuleUploaderRegex = view.findViewById(R.id.input_indexRule_uploader_regex);
+        inputIndexRuleUploaderReplacement = view.findViewById(R.id.input_indexRule_uploader_replacement);
+        inputIndexRuleCoverSelector = view.findViewById(R.id.input_indexRule_cover_selector);
+        inputIndexRuleCoverRegex = view.findViewById(R.id.input_indexRule_cover_regex);
+        inputIndexRuleCoverReplacement = view.findViewById(R.id.input_indexRule_cover_replacement);
+        inputIndexRuleCategorySelector = view.findViewById(R.id.input_indexRule_category_selector);
+        inputIndexRuleCategoryRegex = view.findViewById(R.id.input_indexRule_category_regex);
+        inputIndexRuleCategoryReplacement = view.findViewById(R.id.input_indexRule_category_replacement);
+        inputIndexRuleDatetimeSelector = view.findViewById(R.id.input_indexRule_datetime_selector);
+        inputIndexRuleDatetimeRegex = view.findViewById(R.id.input_indexRule_datetime_regex);
+        inputIndexRuleDatetimeReplacement = view.findViewById(R.id.input_indexRule_datetime_replacement);
+        inputIndexRuleRatingSelector = view.findViewById(R.id.input_indexRule_rating_selector);
+        inputIndexRuleRatingRegex = view.findViewById(R.id.input_indexRule_rating_regex);
+        inputIndexRuleRatingReplacement = view.findViewById(R.id.input_indexRule_rating_replacement);
+        inputIndexRuleTagsSelector = view.findViewById(R.id.input_indexRule_tags_selector);
+        inputIndexRuleTagsRegex = view.findViewById(R.id.input_indexRule_tags_regex);
+        inputIndexRuleTagsReplacement = view.findViewById(R.id.input_indexRule_tags_replacement);
+        btnSearchRule = view.findViewById(R.id.btn_searchRule);
+        layoutSearchRule = view.findViewById(R.id.layout_searchRule);
+        inputSearchRuleItemSelector = view.findViewById(R.id.input_searchRule_item_selector);
+        inputSearchRuleItemRegex = view.findViewById(R.id.input_searchRule_item_regex);
+        inputSearchRuleItemReplacement = view.findViewById(R.id.input_searchRule_item_replacement);
+        inputSearchRuleIdCodeSelector = view.findViewById(R.id.input_searchRule_idCode_selector);
+        inputSearchRuleIdCodeRegex = view.findViewById(R.id.input_searchRule_idCode_regex);
+        inputSearchRuleIdCodeReplacement = view.findViewById(R.id.input_searchRule_idCode_replacement);
+        inputSearchRuleTitleSelector = view.findViewById(R.id.input_searchRule_title_selector);
+        inputSearchRuleTitleRegex = view.findViewById(R.id.input_searchRule_title_regex);
+        inputSearchRuleTitleReplacement = view.findViewById(R.id.input_searchRule_title_replacement);
+        inputSearchRuleUploaderSelector = view.findViewById(R.id.input_searchRule_uploader_selector);
+        inputSearchRuleUploaderRegex = view.findViewById(R.id.input_searchRule_uploader_regex);
+        inputSearchRuleUploaderReplacement = view.findViewById(R.id.input_searchRule_uploader_replacement);
+        inputSearchRuleCoverSelector = view.findViewById(R.id.input_searchRule_cover_selector);
+        inputSearchRuleCoverRegex = view.findViewById(R.id.input_searchRule_cover_regex);
+        inputSearchRuleCoverReplacement = view.findViewById(R.id.input_searchRule_cover_replacement);
+        inputSearchRuleCategorySelector = view.findViewById(R.id.input_searchRule_category_selector);
+        inputSearchRuleCategoryRegex = view.findViewById(R.id.input_searchRule_category_regex);
+        inputSearchRuleCategoryReplacement = view.findViewById(R.id.input_searchRule_category_replacement);
+        inputSearchRuleDatetimeSelector = view.findViewById(R.id.input_searchRule_datetime_selector);
+        inputSearchRuleDatetimeRegex = view.findViewById(R.id.input_searchRule_datetime_regex);
+        inputSearchRuleDatetimeReplacement = view.findViewById(R.id.input_searchRule_datetime_replacement);
+        inputSearchRuleRatingSelector = view.findViewById(R.id.input_searchRule_rating_selector);
+        inputSearchRuleRatingRegex = view.findViewById(R.id.input_searchRule_rating_regex);
+        inputSearchRuleRatingReplacement = view.findViewById(R.id.input_searchRule_rating_replacement);
+        inputSearchRuleTagsSelector = view.findViewById(R.id.input_searchRule_tags_selector);
+        inputSearchRuleTagsRegex = view.findViewById(R.id.input_searchRule_tags_regex);
+        inputSearchRuleTagsReplacement = view.findViewById(R.id.input_searchRule_tags_replacement);
+        btnGalleryRule = view.findViewById(R.id.btn_galleryRule);
+        layoutGalleryRule = view.findViewById(R.id.layout_galleryRule);
+        inputGalleryRuleItemSelector = view.findViewById(R.id.input_galleryRule_item_selector);
+        inputGalleryRuleItemRegex = view.findViewById(R.id.input_galleryRule_item_regex);
+        inputGalleryRuleItemReplacement = view.findViewById(R.id.input_galleryRule_item_replacement);
+        inputGalleryRuleTitleSelector = view.findViewById(R.id.input_galleryRule_title_selector);
+        inputGalleryRuleTitleRegex = view.findViewById(R.id.input_galleryRule_title_regex);
+        inputGalleryRuleTitleReplacement = view.findViewById(R.id.input_galleryRule_title_replacement);
+        inputGalleryRuleUploaderSelector = view.findViewById(R.id.input_galleryRule_uploader_selector);
+        inputGalleryRuleUploaderRegex = view.findViewById(R.id.input_galleryRule_uploader_regex);
+        inputGalleryRuleUploaderReplacement = view.findViewById(R.id.input_galleryRule_uploader_replacement);
+        inputGalleryRuleCoverSelector = view.findViewById(R.id.input_galleryRule_cover_selector);
+        inputGalleryRuleCoverRegex = view.findViewById(R.id.input_galleryRule_cover_regex);
+        inputGalleryRuleCoverReplacement = view.findViewById(R.id.input_galleryRule_cover_replacement);
+        inputGalleryRuleCategorySelector = view.findViewById(R.id.input_galleryRule_category_selector);
+        inputGalleryRuleCategoryRegex = view.findViewById(R.id.input_galleryRule_category_regex);
+        inputGalleryRuleCategoryReplacement = view.findViewById(R.id.input_galleryRule_category_replacement);
+        inputGalleryRuleDatetimeSelector = view.findViewById(R.id.input_galleryRule_datetime_selector);
+        inputGalleryRuleDatetimeRegex = view.findViewById(R.id.input_galleryRule_datetime_regex);
+        inputGalleryRuleDatetimeReplacement = view.findViewById(R.id.input_galleryRule_datetime_replacement);
+        inputGalleryRuleRatingSelector = view.findViewById(R.id.input_galleryRule_rating_selector);
+        inputGalleryRuleRatingRegex = view.findViewById(R.id.input_galleryRule_rating_regex);
+        inputGalleryRuleRatingReplacement = view.findViewById(R.id.input_galleryRule_rating_replacement);
+        inputGalleryRuleDescriptionSelector = view.findViewById(R.id.input_galleryRule_description_selector);
+        inputGalleryRuleDescriptionRegex = view.findViewById(R.id.input_galleryRule_description_regex);
+        inputGalleryRuleDescriptionReplacement = view.findViewById(R.id.input_galleryRule_description_replacement);
+        inputGalleryRuleTagsSelector = view.findViewById(R.id.input_galleryRule_tags_selector);
+        inputGalleryRuleTagsRegex = view.findViewById(R.id.input_galleryRule_tags_regex);
+        inputGalleryRuleTagsReplacement = view.findViewById(R.id.input_galleryRule_tags_replacement);
+        inputGalleryRulePictureItemSelector = view.findViewById(R.id.input_galleryRule_pictureItem_selector);
+        inputGalleryRulePictureItemRegex = view.findViewById(R.id.input_galleryRule_pictureItem_regex);
+        inputGalleryRulePictureItemReplacement = view.findViewById(R.id.input_galleryRule_pictureItem_replacement);
+        inputGalleryRulePictureThumbnailSelector = view.findViewById(R.id.input_galleryRule_pictureThumbnail_selector);
+        inputGalleryRulePictureThumbnailRegex = view.findViewById(R.id.input_galleryRule_pictureThumbnail_regex);
+        inputGalleryRulePictureThumbnailReplacement = view.findViewById(R.id.input_galleryRule_pictureThumbnail_replacement);
+        inputGalleryRulePictureUrlSelector = view.findViewById(R.id.input_galleryRule_pictureUrl_selector);
+        inputGalleryRulePictureUrlRegex = view.findViewById(R.id.input_galleryRule_pictureUrl_regex);
+        inputGalleryRulePictureUrlReplacement = view.findViewById(R.id.input_galleryRule_pictureUrl_replacement);
+        inputGalleryRulePictureHighResSelector = view.findViewById(R.id.input_galleryRule_pictureHighRes_selector);
+        inputGalleryRulePictureHighResRegex = view.findViewById(R.id.input_galleryRule_pictureHighRes_regex);
+        inputGalleryRulePictureHighResReplacement = view.findViewById(R.id.input_galleryRule_pictureHighRes_replacement);
+        inputGalleryRuleCommentItemSelector = view.findViewById(R.id.input_galleryRule_commentItem_selector);
+        inputGalleryRuleCommentItemRegex = view.findViewById(R.id.input_galleryRule_commentItem_regex);
+        inputGalleryRuleCommentItemReplacement = view.findViewById(R.id.input_galleryRule_commentItem_replacement);
+        inputGalleryRuleCommentAvatarSelector = view.findViewById(R.id.input_galleryRule_commentAvatar_selector);
+        inputGalleryRuleCommentAvatarRegex = view.findViewById(R.id.input_galleryRule_commentAvatar_regex);
+        inputGalleryRuleCommentAvatarReplacement = view.findViewById(R.id.input_galleryRule_commentAvatar_replacement);
+        inputGalleryRuleCommentAuthorSelector = view.findViewById(R.id.input_galleryRule_commentAuthor_selector);
+        inputGalleryRuleCommentAuthorRegex = view.findViewById(R.id.input_galleryRule_commentAuthor_regex);
+        inputGalleryRuleCommentAuthorReplacement = view.findViewById(R.id.input_galleryRule_commentAuthor_replacement);
+        inputGalleryRuleCommentDatetimeSelector = view.findViewById(R.id.input_galleryRule_commentDatetime_selector);
+        inputGalleryRuleCommentDatetimeRegex = view.findViewById(R.id.input_galleryRule_commentDatetime_regex);
+        inputGalleryRuleCommentDatetimeReplacement = view.findViewById(R.id.input_galleryRule_commentDatetime_replacement);
+        inputGalleryRuleCommentContentSelector = view.findViewById(R.id.input_galleryRule_commentContent_selector);
+        inputGalleryRuleCommentContentRegex = view.findViewById(R.id.input_galleryRule_commentContent_regex);
+        inputGalleryRuleCommentContentReplacement = view.findViewById(R.id.input_galleryRule_commentContent_replacement);
+        btnExtraRule = view.findViewById(R.id.btn_extraRule);
+        layoutExtraRule = view.findViewById(R.id.layout_extraRule);
+        inputExtraRuleItemSelector = view.findViewById(R.id.input_extraRule_item_selector);
+        inputExtraRuleItemRegex = view.findViewById(R.id.input_extraRule_item_regex);
+        inputExtraRuleItemReplacement = view.findViewById(R.id.input_extraRule_item_replacement);
+        inputExtraRuleIdCodeSelector = view.findViewById(R.id.input_extraRule_idCode_selector);
+        inputExtraRuleIdCodeRegex = view.findViewById(R.id.input_extraRule_idCode_regex);
+        inputExtraRuleIdCodeReplacement = view.findViewById(R.id.input_extraRule_idCode_replacement);
+        inputExtraRuleTitleSelector = view.findViewById(R.id.input_extraRule_title_selector);
+        inputExtraRuleTitleRegex = view.findViewById(R.id.input_extraRule_title_regex);
+        inputExtraRuleTitleReplacement = view.findViewById(R.id.input_extraRule_title_replacement);
+        inputExtraRuleUploaderSelector = view.findViewById(R.id.input_extraRule_uploader_selector);
+        inputExtraRuleUploaderRegex = view.findViewById(R.id.input_extraRule_uploader_regex);
+        inputExtraRuleUploaderReplacement = view.findViewById(R.id.input_extraRule_uploader_replacement);
+        inputExtraRuleCoverSelector = view.findViewById(R.id.input_extraRule_cover_selector);
+        inputExtraRuleCoverRegex = view.findViewById(R.id.input_extraRule_cover_regex);
+        inputExtraRuleCoverReplacement = view.findViewById(R.id.input_extraRule_cover_replacement);
+        inputExtraRuleCategorySelector = view.findViewById(R.id.input_extraRule_category_selector);
+        inputExtraRuleCategoryRegex = view.findViewById(R.id.input_extraRule_category_regex);
+        inputExtraRuleCategoryReplacement = view.findViewById(R.id.input_extraRule_category_replacement);
+        inputExtraRuleDatetimeSelector = view.findViewById(R.id.input_extraRule_datetime_selector);
+        inputExtraRuleDatetimeRegex = view.findViewById(R.id.input_extraRule_datetime_regex);
+        inputExtraRuleDatetimeReplacement = view.findViewById(R.id.input_extraRule_datetime_replacement);
+        inputExtraRuleRatingSelector = view.findViewById(R.id.input_extraRule_rating_selector);
+        inputExtraRuleRatingRegex = view.findViewById(R.id.input_extraRule_rating_regex);
+        inputExtraRuleRatingReplacement = view.findViewById(R.id.input_extraRule_rating_replacement);
+        inputExtraRuleDescriptionSelector = view.findViewById(R.id.input_extraRule_description_selector);
+        inputExtraRuleDescriptionRegex = view.findViewById(R.id.input_extraRule_description_regex);
+        inputExtraRuleDescriptionReplacement = view.findViewById(R.id.input_extraRule_description_replacement);
+        inputExtraRuleTagsSelector = view.findViewById(R.id.input_extraRule_tags_selector);
+        inputExtraRuleTagsRegex = view.findViewById(R.id.input_extraRule_tags_regex);
+        inputExtraRuleTagsReplacement = view.findViewById(R.id.input_extraRule_tags_replacement);
+        inputExtraRulePictureItemSelector = view.findViewById(R.id.input_extraRule_pictureItem_selector);
+        inputExtraRulePictureItemRegex = view.findViewById(R.id.input_extraRule_pictureItem_regex);
+        inputExtraRulePictureItemReplacement = view.findViewById(R.id.input_extraRule_pictureItem_replacement);
+        inputExtraRulePictureThumbnailSelector = view.findViewById(R.id.input_extraRule_pictureThumbnail_selector);
+        inputExtraRulePictureThumbnailRegex = view.findViewById(R.id.input_extraRule_pictureThumbnail_regex);
+        inputExtraRulePictureThumbnailReplacement = view.findViewById(R.id.input_extraRule_pictureThumbnail_replacement);
+        inputExtraRulePictureUrlSelector = view.findViewById(R.id.input_extraRule_pictureUrl_selector);
+        inputExtraRulePictureUrlRegex = view.findViewById(R.id.input_extraRule_pictureUrl_regex);
+        inputExtraRulePictureUrlReplacement = view.findViewById(R.id.input_extraRule_pictureUrl_replacement);
+        inputExtraRulePictureHighResSelector = view.findViewById(R.id.input_extraRule_pictureHighRes_selector);
+        inputExtraRulePictureHighResRegex = view.findViewById(R.id.input_extraRule_pictureHighRes_regex);
+        inputExtraRulePictureHighResReplacement = view.findViewById(R.id.input_extraRule_pictureHighRes_replacement);
+        inputExtraRuleCommentItemSelector = view.findViewById(R.id.input_extraRule_commentItem_selector);
+        inputExtraRuleCommentItemRegex = view.findViewById(R.id.input_extraRule_commentItem_regex);
+        inputExtraRuleCommentItemReplacement = view.findViewById(R.id.input_extraRule_commentItem_replacement);
+        inputExtraRuleCommentAvatarSelector = view.findViewById(R.id.input_extraRule_commentAvatar_selector);
+        inputExtraRuleCommentAvatarRegex = view.findViewById(R.id.input_extraRule_commentAvatar_regex);
+        inputExtraRuleCommentAvatarReplacement = view.findViewById(R.id.input_extraRule_commentAvatar_replacement);
+        inputExtraRuleCommentAuthorSelector = view.findViewById(R.id.input_extraRule_commentAuthor_selector);
+        inputExtraRuleCommentAuthorRegex = view.findViewById(R.id.input_extraRule_commentAuthor_regex);
+        inputExtraRuleCommentAuthorReplacement = view.findViewById(R.id.input_extraRule_commentAuthor_replacement);
+        inputExtraRuleCommentDatetimeSelector = view.findViewById(R.id.input_extraRule_commentDatetime_selector);
+        inputExtraRuleCommentDatetimeRegex = view.findViewById(R.id.input_extraRule_commentDatetime_regex);
+        inputExtraRuleCommentDatetimeReplacement = view.findViewById(R.id.input_extraRule_commentDatetime_replacement);
+        inputExtraRuleCommentContentSelector = view.findViewById(R.id.input_extraRule_commentContent_selector);
+        inputExtraRuleCommentContentRegex = view.findViewById(R.id.input_extraRule_commentContent_regex);
+        inputExtraRuleCommentContentReplacement = view.findViewById(R.id.input_extraRule_commentContent_replacement);
         if (lastSite == null)
             lastSite = new Site();
         this.siteGroups = siteGroups;
