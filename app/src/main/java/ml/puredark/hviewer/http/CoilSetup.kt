@@ -112,13 +112,17 @@ object CoilSetup {
             }
             if (referer != null) builder.header("Referer", referer)
         }
-        if (!hasCookie) {
-            try {
-                val cookie = CookieManager.getInstance().getCookie(request.url.toString())
-                if (!cookie.isNullOrEmpty()) builder.header("Cookie", cookie)
-            } catch (e: Exception) {
-                // WebView 未初始化时忽略
+        // WebView holds the freshest login session; merge it over any
+        // registered (possibly pre-login anonymous) cookie, per name.
+        try {
+            val web = CookieManager.getInstance().getCookie(request.url.toString())
+            if (!web.isNullOrEmpty()) {
+                val merged = HViewerHttpClient.mergeCookies(
+                    builder.build().header("Cookie"), web)
+                builder.header("Cookie", merged)
             }
+        } catch (e: Exception) {
+            // WebView 未初始化时忽略
         }
         chain.proceed(builder.build())
     }

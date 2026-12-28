@@ -8,6 +8,7 @@ import android.widget.Toast;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Site;
+import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.ComposeHost;
 
 public class LoginActivity extends BaseActivity {
@@ -34,7 +35,10 @@ public class LoginActivity extends BaseActivity {
                 "登录" + site.title,
                 site.loginUrl,
                 getResources().getString(R.string.UA),
-                cookies -> site.cookie = cookies,
+                cookies -> {
+                    if (cookies != null && !cookies.trim().isEmpty())
+                        site.cookie = HViewerHttpClient.mergeCookies(site.cookie, cookies);
+                },
                 () -> {
                     if (checking) {
                         back();
@@ -49,6 +53,17 @@ public class LoginActivity extends BaseActivity {
     }
 
     void back() {
+        // Re-capture at exit: SPA logins set the session cookie via XHR and
+        // navigate client-side, so onPageFinished may never fire after the
+        // real login cookie lands. Merge current/login/index origins.
+        String fresh = HViewerHttpClient.webViewCookies(
+                webView != null ? webView.getUrl() : null, site.loginUrl, site.indexUrl);
+        if (!fresh.isEmpty())
+            site.cookie = HViewerHttpClient.mergeCookies(site.cookie, fresh);
+        try {
+            android.webkit.CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {
+        }
         HViewerApplication.temp = site;
         Intent intent = new Intent();
         setResult(RESULT_OK, intent);
@@ -60,6 +75,6 @@ public class LoginActivity extends BaseActivity {
             return;
         checking = true;
         Toast.makeText(this, "正在打开首页，成功自动返回主界面", Toast.LENGTH_SHORT).show();
-        webView.loadUrl(site.indexUrl);
+        webView.loadUrl(site.indexUrl.replaceAll("\\{[^}]*\\}", "1"));
     }
 }

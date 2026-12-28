@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.http;
 
 import android.graphics.drawable.BitmapDrawable;
+import android.webkit.CookieManager;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.core.util.Pair;
@@ -50,6 +51,7 @@ public class HViewerHttpClient {
         dispatcher.setMaxRequestsPerHost(12);
         return new OkHttpClient.Builder()
                 .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+                .addNetworkInterceptor(cookieSyncInterceptor())
                 .proxySelector(WarpProxySelector.INSTANCE)
                 .dispatcher(dispatcher)
                 .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
@@ -60,6 +62,73 @@ public class HViewerHttpClient {
                 .hostnameVerifier((hostname, session) -> true)
                 .sslSocketFactory(sslParams.sSLSocketFactory, sslParams.trustManager)
                 .build();
+    }
+
+
+    /**
+     * Merge two Cookie header values by name; {@code override} wins.
+     * Login happens in a WebView, so its CookieManager holds the freshest
+     * session, while Site.cookie may still hold the pre-login anonymous
+     * session captured on the first page load. Sending that stale cookie
+     * makes login-only pages (Pixiv discovery / follow / bookmarks) come
+     * back empty even though the user is logged in, while public pages
+     * (rankings) still work. WebView cookies therefore win per name.
+     */
+    public static String mergeCookies(String base, String override) {
+        java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
+        for (String src : new String[]{base, override}) {
+            if (src == null) continue;
+            for (String part : src.split(";")) {
+                String kv = part.trim();
+                int eq = kv.indexOf('=');
+                if (eq > 0) map.put(kv.substring(0, eq).trim(), kv.substring(eq + 1).trim());
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
+    /** Freshest cookies the login WebView holds for any of these URLs. */
+    public static String webViewCookies(String... urls) {
+        String merged = "";
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            for (String url : urls) {
+                if (url == null || !url.startsWith("http")) continue;
+                String clean = url.replaceAll("\\{[^}]*\\}", "1");
+                merged = mergeCookies(merged, cm.getCookie(clean));
+            }
+        } catch (Throwable ignored) {
+        }
+        return merged;
+    }
+
+    private static okhttp3.Interceptor cookieSyncInterceptor() {
+        return chain -> {
+            Request request = chain.request();
+            String web = webViewCookies(request.url().toString());
+            if (!web.isEmpty()) {
+                String merged = mergeCookies(request.header("Cookie"), web);
+                if (!merged.equals(request.header("Cookie"))) {
+                    request = request.newBuilder().header("Cookie", merged).build();
+                }
+            }
+            Response response = chain.proceed(request);
+            try {
+                java.util.List<String> setCookies = response.headers("Set-Cookie");
+                if (!setCookies.isEmpty()) {
+                    CookieManager cm = CookieManager.getInstance();
+                    for (String sc : setCookies) cm.setCookie(request.url().toString(), sc);
+                    cm.flush();
+                }
+            } catch (Throwable ignored) {
+            }
+            return response;
+        };
     }
 
     public static DownloadUtil getDownloadUtil(){
