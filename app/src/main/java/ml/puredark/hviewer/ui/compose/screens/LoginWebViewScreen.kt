@@ -87,7 +87,14 @@ fun LoginWebViewScreen(
                         userAgentString = userAgent
                         defaultTextEncodingName = "UTF-8"
                         javaScriptEnabled = true
+                        // Pixiv etc. are Next.js apps: without DOM storage
+                        // localStorage access throws and the page dies with
+                        // "client-side exception" right after login.
+                        domStorageEnabled = true
+                        databaseEnabled = true
                     }
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             url?.let { onCookieUpdated(CookieManager.getInstance().getCookie(it)) }
