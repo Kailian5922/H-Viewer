@@ -87,7 +87,10 @@ public class AddSiteActivity extends BaseActivity {
     private Runnable scanWatchdog;
 
     private void scan() {
-        if (scanInProgress) return;
+        if (scanInProgress) {
+            Toast.makeText(this, "扫码正在打开，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
         scanInProgress = true;
         // Immediate visible feedback: the module check/download below can
         // otherwise look like the tap did nothing.
@@ -114,26 +117,27 @@ public class AddSiteActivity extends BaseActivity {
         GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(this, options);
         ModuleInstallClient moduleInstallClient = ModuleInstall.getClient(this);
 
-        armScanWatchdog(8000, "Google 扫码组件响应超时，改用内置扫码");
+        armScanWatchdog(5000, "Google 扫码组件响应超时，改用内置扫码");
         moduleInstallClient.areModulesAvailable(scanner)
                 .addOnSuccessListener(response -> {
                     if (!googlePhase) return;
                     if (response.areModulesAvailable()) {
                         startGoogleScan(scanner);
                     } else {
-                        Toast.makeText(this, "正在下载 Google 扫码组件…", Toast.LENGTH_LONG).show();
-                        armScanWatchdog(20000, "Google 扫码组件下载超时，改用内置扫码");
+                        // Don't wait on the download: Play services fetches the
+                        // module over the system network (not the in-app proxy),
+                        // which hangs on networks where Play is unreachable, and
+                        // installModules() "success" only means the request was
+                        // accepted, not that the module arrived. Kick the
+                        // download off in the background for next time and use
+                        // the bundled scanner right away.
                         ModuleInstallRequest request = ModuleInstallRequest.newBuilder()
                                 .addApi(scanner)
                                 .build();
                         moduleInstallClient.installModules(request)
-                                .addOnSuccessListener(r -> {
-                                    if (googlePhase) startGoogleScan(scanner);
-                                })
-                                .addOnFailureListener(e -> {
-                                    Log.w("AddSiteActivity", "module install failed", e);
-                                    fallbackScan("Google 扫码组件下载失败，改用内置扫码");
-                                });
+                                .addOnFailureListener(e ->
+                                        Log.w("AddSiteActivity", "module install failed", e));
+                        fallbackScan("Google 扫码组件未下载，改用内置扫码");
                     }
                 })
                 .addOnFailureListener(e -> {
@@ -155,10 +159,14 @@ public class AddSiteActivity extends BaseActivity {
 
     private void startGoogleScan(GmsBarcodeScanner scanner) {
         googleScanLaunched = true;
-        // If startScan neither opens UI nor calls back, fall back instead of hanging.
-        // Once the scanner UI foregrounds, onPause disarms this so aiming at a
-        // code for more than 10s doesn't trigger the fallback.
-        armScanWatchdog(10000, "Google 扫码无响应，改用内置扫码");
+        // If startScan neither opens UI nor calls back, fall back instead of
+        // hanging forever. Deliberately NOT disarmed in onPause: Play services
+        // can foreground a transparent activity that never shows scanner UI,
+        // and disarming there left scanInProgress stuck true so every later
+        // tap did nothing. If the real scanner UI is up when this fires,
+        // fallbackScan sees !resumed and only resets state; the success/cancel
+        // callbacks below still handle the result.
+        armScanWatchdog(30000, "Google 扫码无响应，改用内置扫码");
         scanner.startScan()
                 .addOnSuccessListener(barcode -> {
                     disarmScanWatchdog();
@@ -226,7 +234,6 @@ public class AddSiteActivity extends BaseActivity {
     @Override
     public void onPause() {
         resumed = false;
-        if (googleScanLaunched) disarmScanWatchdog();
         super.onPause();
     }
 
