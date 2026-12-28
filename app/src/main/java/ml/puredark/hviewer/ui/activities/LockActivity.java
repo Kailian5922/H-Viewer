@@ -93,7 +93,9 @@ public class LockActivity extends AppCompatActivity {
         layoutPinLock.setVisibility(View.GONE);
         layoutFingerprintLock.setVisibility(View.GONE);
 
-        initBlurryBackground();
+        // Muse-style lock screen: plain themed surface, no blur backdrop.
+        View btnExit = findViewById(R.id.btn_exit);
+        if (btnExit != null) btnExit.setOnClickListener(v -> finish());
 
         int lockMethod = LockMethodFragment.getCurrentLockMethod(this);
         boolean fpEnabled = LockMethodFragment.isFingerprintEnabled(this);
@@ -147,9 +149,17 @@ public class LockActivity extends AppCompatActivity {
         }
     }
 
+    private void setFingerprintButtonsVisible(boolean visible) {
+        if (isFingerprintOnly) {
+            layoutFingerprintLock.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        }
+    }
+
     private void initFingerprintOnlyLock() {
-        tvMessage.setText(getString(R.string.fingerprint_lock_message));
-        layoutFingerprintLock.setVisibility(View.VISIBLE);
+        tvMessage.setText("解锁即可继续使用 H-Viewer。");
+        // Buttons stay hidden while the system fingerprint prompt is up (Muse-style);
+        // they appear when the prompt is canceled/errors.
+        layoutFingerprintLock.setVisibility(View.INVISIBLE);
         PreferenceCardHelper.attachPressFeedback(btnFingerprintRetry);
         btnFingerprintRetry.setOnClickListener(v -> triggerFingerPrintAuth());
     }
@@ -236,10 +246,12 @@ public class LockActivity extends AppCompatActivity {
             String unavailable = BiometricAuthHelper.getUnavailableReason(this);
             if (unavailable != null) {
                 if (isFingerprintOnly) {
+                    setFingerprintButtonsVisible(true);
                     showErrorMessage(unavailable, false);
                 }
                 return;
             }
+            setFingerprintButtonsVisible(false);
             String subtitle = isFingerprintOnly ? "验证指纹以进入应用" : "验证指纹或关闭以使用密码";
             String negative = isFingerprintOnly ? "取消" : "使用密码";
             biometricCancelSignal = BiometricAuthHelper.authenticateNative(
@@ -262,13 +274,15 @@ public class LockActivity extends AppCompatActivity {
                         @Override
                         public void onCanceled() {
                             if (!success && isFingerprintOnly) {
-                                tvMessage.setText("已取消，轻触下方指纹图标重试");
+                                setFingerprintButtonsVisible(true);
+                                tvMessage.setText("已取消，点「解锁」重试");
                             }
                         }
 
                         @Override
                         public void onError(String message) {
                             if (!success && isFingerprintOnly) {
+                                setFingerprintButtonsVisible(true);
                                 showErrorMessage(message, false);
                             }
                         }

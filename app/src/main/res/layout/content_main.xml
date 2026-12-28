@@ -42,14 +42,14 @@
             android:layout_height="match_parent"
             android:clickable="false"
             android:focusable="false"
-            app:blurOverlayColor="#A8F6FAF8" />
+            app:blurOverlayColor="@color/frosted_overlay" />
 
         <View
             android:id="@+id/toolbar_blur_divider"
             android:layout_width="match_parent"
             android:layout_height="1px"
             android:layout_gravity="bottom"
-            android:background="#260F4035" />
+            android:background="@color/frosted_divider" />
     </FrameLayout>
 
     <android.support.design.widget.AppBarLayout

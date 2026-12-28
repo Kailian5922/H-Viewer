@@ -54,7 +54,8 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:gravity="left"
-                    android:popupBackground="@color/white"
+                    android:popupBackground="@drawable/bg_spinner_popup"
+                    android:popupElevation="8dp"
                     android:theme="@style/source_spinner"/>
 
                 <ImageView
@@ -63,7 +64,8 @@
                     android:layout_height="@dimen/tool_bar_height"
                     android:padding="14dp"
                     android:background="@drawable/bg_button"
-                    app:srcCompat="@drawable/ic_update_white"/>
+                    app:srcCompat="@drawable/ic_update_white"
+                    android:tint="@color/m3e_on_surface"/>
             </LinearLayout>
         </android.support.v7.widget.Toolbar>
     </android.support.design.widget.AppBarLayout>
@@ -77,14 +79,14 @@
             android:id="@+id/tab_layout"
             android:layout_width="match_parent"
             android:layout_height="44dp"
-            android:background="@color/colorPrimary"
+            android:background="@color/frosted_bar"
             android:paddingLeft="@dimen/half_padding"
             android:paddingRight="@dimen/half_padding"
             app:tabBackground="@color/transparent"
-            app:tabIndicatorColor="@color/white"
+            app:tabIndicatorColor="@color/detail_tab_text"
             app:tabIndicatorHeight="3dp"
             app:tabMode="scrollable"
-            app:tabMyTextColor="@color/white"
+            app:tabMyTextColor="@color/detail_tab_text"
             app:tabTitleArray="ACG图站,Booru图站,绅士漫画站,真人图站" />
 
         <ml.puredark.hviewer.ui.customs.ExViewPager

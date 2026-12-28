@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark (night) counterparts of the light pica/m3e palette.
+         Light values stay in values/colors.xml; DayNight picks by system. -->
+    <color name="bgcolor">#0E1512</color>
+    <color name="waterfall_bgcolor">#0E1512</color>
+
+    <color name="pica_bg">#0E1512</color>
+    <color name="frosted_overlay">#B3141E19</color>
+    <color name="frosted_divider">#33B5EAD9</color>
+    <color name="switch_track_off">#33413A</color>
+    <color name="switch_thumb_off">#8FA69B</color>
+    <color name="switch_thumb_off_stroke">#8FA69B</color>
+    <color name="value_pill_bg">#24352E</color>
+    <color name="value_pill_text">#B5EAD9</color>
+    <color name="chip_unselected_bg">#1C2A25</color>
+    <color name="pill_btn_pressed">#125C4A</color>
+    <color name="warp_icon_bg_off">#0B4A3C</color>
+    <color name="warp_icon_tint_off">#20E1BB</color>
+    <color name="warp_badge_on_bg">#0B4A3C</color>
+    <color name="warp_badge_on_text">#B5EAD9</color>
+    <color name="warp_badge_off_bg">#24352E</color>
+    <color name="warp_badge_off_text">#9DB4AA</color>
+    <color name="detail_appbar">#16201B</color>
+    <color name="detail_tab_text">#20E1BB</color>
+    <color name="frosted_bar">#E6141E19</color>
+    <color name="oi_selected_text">#B5EAD9</color>
+    <color name="pica_container">#14532D</color>
+    <color name="pica_on_surface">#E2EDE8</color>
+    <color name="pica_muted">#9DB4AA</color>
+    <color name="pica_outline">#4A5D55</color>
+    <color name="pica_placeholder">#1C2A25</color>
+    <color name="pica_placeholder_icon">#5F7A6E</color>
+    <color name="pica_on_container">#B5EAD9</color>
+    <color name="pica_card_stroke">#26362F</color>
+
+    <color name="m3e_surface">#0E1512</color>
+    <color name="m3e_surface_container_lowest">#16201B</color>
+    <color name="m3e_surface_container">#1C2A25</color>
+    <color name="m3e_surface_container_high">#24352E</color>
+    <color name="m3e_on_surface">#E2EDE8</color>
+    <color name="m3e_on_surface_variant">#9DB4AA</color>
+    <color name="m3e_primary">#20E1BB</color>
+    <color name="m3e_primary_container">#0B4A3C</color>
+    <color name="m3e_on_primary_container">#B5EAD9</color>
+    <color name="m3e_outline">#5F7A6E</color>
+
+    <color name="dialog_bg_color_gray">#24352E</color>
+    <color name="dialog_label_color">#9DB4AA</color>
+    <color name="oi_danger_bg">#3A1D1D</color>
+    <color name="oi_danger_pressed">#4A2424</color>
+    <color name="oi_fill">#1C2A25</color>
+    <color name="oi_fill2">#1C2A25</color>
+    <color name="oi_fill3">#24352E</color>
+    <color name="oi_fill_pressed">#2C4036</color>
+    <color name="oi_fill_pressed2">#2C4036</color>
+    <color name="oi_handle">#4A5D55</color>
+    <color name="oi_mint">#0B4A3C</color>
+    <color name="oi_mint2">#123B30</color>
+    <color name="oi_mint3">#123B30</color>
+    <color name="oi_mint4">#0B4A3C</color>
+    <color name="oi_mint5">#0B4A3C</color>
+    <color name="oi_mint6">#125C4A</color>
+    <color name="oi_stroke">#33413A</color>
+    <color name="oi_stroke2">#2C4036</color>
+    <color name="oi_stroke3">#26362F</color>
+    <color name="oi_stroke4">#33413A</color>
+    <color name="oi_surface">#16201B</color>
+    <color name="oi_surface_alpha">#F216201B</color>
+    <color name="oi_surface_alpha2">#E616201B</color>
+    <color name="oi_track">#16201B</color>
+    <color name="segmented_thumb">#33413A</color>
+    <color name="grey">#9DB4AA</color>
+</resources>

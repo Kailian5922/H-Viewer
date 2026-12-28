@@ -89,4 +89,27 @@
             android:thumbTextPadding="0dp"
             android:track="@drawable/switch_hero_track" />
     </LinearLayout>
+
+    <!-- Mode page indicator: WARP / VLESS, swipe the card to switch -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ml.puredark.hviewer.ui.customs.HeroPageIndicatorView
+            android:id="@+id/hero_page_indicator"
+            android:layout_width="30dp"
+            android:layout_height="7dp"
+            android:contentDescription="代理模式指示" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="10dp"
+            android:text="左右滑动切换 WARP / VLESS"
+            android:textColor="@color/m3e_on_surface_variant"
+            android:textSize="11sp" />
+    </LinearLayout>
 </LinearLayout>

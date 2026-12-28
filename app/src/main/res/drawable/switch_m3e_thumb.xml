@@ -25,8 +25,8 @@
             </item>
             <item android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp">
                 <shape android:shape="oval">
-                    <solid android:color="@color/white" />
-                    <stroke android:width="0.75dp" android:color="#C3CEC9" />
+                    <solid android:color="@color/switch_thumb_off" />
+                    <stroke android:width="0.75dp" android:color="@color/switch_thumb_off_stroke" />
                 </shape>
             </item>
         </layer-list>

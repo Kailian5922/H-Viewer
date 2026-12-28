@@ -194,7 +194,7 @@ public class DownloadActivity extends BaseActivity {
         TextView title = new TextView(this);
         title.setText("暂无下载任务");
         title.setTextSize(16);
-        title.setTextColor(0xFF141C19);
+        title.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -286,7 +286,7 @@ public class DownloadActivity extends BaseActivity {
         TextView titleTv = new TextView(this);
         titleTv.setText("删除下载任务");
         titleTv.setTextSize(19);
-        titleTv.setTextColor(0xFF141C19);
+        titleTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -302,7 +302,7 @@ public class DownloadActivity extends BaseActivity {
         final AppCompatCheckBox checkBox = new AppCompatCheckBox(this);
         checkBox.setText("同时删除本地文件");
         checkBox.setTextSize(14.5f);
-        checkBox.setTextColor(0xFF141C19);
+        checkBox.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
         checkRow.addView(checkBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(checkRow, new LinearLayout.LayoutParams(

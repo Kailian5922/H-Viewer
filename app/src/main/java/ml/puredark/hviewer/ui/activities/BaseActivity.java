@@ -71,9 +71,25 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Status bar follows theme surface (Main/Collection manage their own hero bar)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && !(this instanceof MainActivity) && !(this instanceof CollectionActivity)) {
+            boolean night = (getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            getWindow().setStatusBarColor(getResources().getColor(R.color.pica_bg));
+            int flags = getWindow().getDecorView().getSystemUiVisibility();
+            if (night) {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            } else {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+
         /* 返回按钮图标 */
         btnReturnIcon = new DrawerArrowDrawable(this);
-        btnReturnIcon.setColor(getResources().getColor(R.color.white));
+        btnReturnIcon.setColor(getResources().getColor(R.color.m3e_on_surface));
         btnReturnIcon.setProgress(1f);
 
         receiver = new DownloadReceiver();

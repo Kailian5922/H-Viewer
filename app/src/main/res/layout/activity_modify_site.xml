@@ -53,7 +53,8 @@
                     android:layout_height="@dimen/tool_bar_height"
                     android:padding="14dp"
                     android:background="@drawable/bg_button"
-                    app:srcCompat="@drawable/ic_json_white"/>
+                    app:srcCompat="@drawable/ic_json_white"
+                    android:tint="@color/m3e_on_surface"/>
 
                 <ImageView
                     android:id="@+id/btn_site_qr_code"
@@ -61,7 +62,8 @@
                     android:layout_height="@dimen/tool_bar_height"
                     android:padding="16dp"
                     android:background="@drawable/bg_button"
-                    app:srcCompat="@drawable/ic_qrcode_scan_white"/>
+                    app:srcCompat="@drawable/ic_qrcode_scan_white"
+                    android:tint="@color/m3e_on_surface"/>
             </LinearLayout>
         </android.support.v7.widget.Toolbar>
     </android.support.design.widget.AppBarLayout>
@@ -73,7 +75,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginTop="@dimen/tool_bar_height"
-        android:background="@color/white">
+        android:background="@color/oi_surface">
 
         <View
             android:id="@+id/shadowDown"

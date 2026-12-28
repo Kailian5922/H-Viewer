@@ -18,11 +18,11 @@ import ml.puredark.hviewer.helpers.Logger;
  * classes.jar is vendored in app/libs). Returns false when the device
  * WebView does not support PROXY_OVERRIDE; then WebView stays direct.
  */
-final class WebViewProxy {
+public final class WebViewProxy {
     private static final Executor DIRECT = runnable -> runnable.run();
     private static final Runnable NOOP = () -> {};
 
-    static boolean apply(final int socksPort) {
+    public static boolean apply(final int socksPort) {
         // ProxyController.setProxyOverride must run on the UI thread; calling
         // it from the warp worker can throw asynchronously on the main
         // thread and kill the app right after a successful handshake.
@@ -63,7 +63,7 @@ final class WebViewProxy {
         }
     }
 
-    static void clear() {
+    public static void clear() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             new Handler(Looper.getMainLooper()).post(WebViewProxy::clear);
             return;

@@ -1,11 +1,12 @@
 <resources>
 
     <!-- Base application theme. -->
-    <style name="AppTheme" parent="Theme.AppCompat.Light">
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight">
         <!-- Customize your theme here. -->
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
+        <item name="toolbarStyle">@style/FrostedToolbar</item>
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:windowAnimationStyle">@style/ActivityTransition</item>
@@ -46,7 +47,7 @@
         <item name="android:widgetLayout">@layout/pref_widget_checkbox</item>
         <item name="android:selectable">true</item>
     </style>
-    <style name="ActionBarTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+    <style name="ActionBarTheme" parent="Theme.AppCompat.DayNight.DarkActionBar">
         <!-- Customize your theme here. -->
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -57,7 +58,13 @@
         <item name="patternViewStyle">@style/PatternView.Light</item>
     </style>
 
-    <style name="AppTheme.AppBarOverlay" parent="ThemeOverlay.AppCompat.Dark.ActionBar" />
+    <style name="FrostedToolbar" parent="Widget.AppCompat.Toolbar">
+        <item name="android:background">@color/frosted_bar</item>
+        <item name="titleTextColor">@color/m3e_on_surface</item>
+        <item name="subtitleTextColor">@color/m3e_on_surface_variant</item>
+    </style>
+
+    <style name="AppTheme.AppBarOverlay" parent="ThemeOverlay.AppCompat.ActionBar" />
 
     <style name="AppTheme.PopupOverlay" parent="ThemeOverlay.AppCompat.Light" />
 
@@ -88,7 +95,7 @@
         <item name="searchSuggestionBackground">@android:color/white</item>
 
         <!-- Change text color for edit text. This will also be the color of the cursor -->
-        <item name="android:textColor">@color/black_80</item>
+        <item name="android:textColor">@color/m3e_on_surface</item>
 
         <!-- Change hint text color for edit text -->
         <item name="android:textColorHint">@color/black_40</item>
@@ -111,13 +118,13 @@
 
     <style name="MyPatternView">
         <item name="pl_aspect">square</item>
-        <item name="pl_regularColor">@color/white</item>
+        <item name="pl_regularColor">@color/m3e_on_surface</item>
         <item name="pl_errorColor">#fff4511e</item>
         <item name="pl_successColor">@color/colorPrimaryLightest</item>
     </style>
 
     <style name="source_spinner" parent="Widget.AppCompat.DropDownItem.Spinner">
-        <item name="android:textColor">@color/black_80</item>
+        <item name="android:textColor">@color/m3e_on_surface</item>
         <item name="android:textSize">16sp</item>
     </style>
 
@@ -126,7 +133,7 @@
         <item name="android:windowExitAnimation">@anim/sheet_exit</item>
     </style>
 
-    <style name="OpenUiSheetDialog" parent="Theme.AppCompat.Light.Dialog">
+    <style name="OpenUiSheetDialog" parent="Theme.AppCompat.DayNight.Dialog">
         <item name="android:windowIsFloating">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>

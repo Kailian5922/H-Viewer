@@ -38,6 +38,7 @@ import ml.puredark.hviewer.dataholders.SearchSuggestionHolder;
 import ml.puredark.hviewer.download.DownloadService;
 import ml.puredark.hviewer.libraries.swipeback.common.SwipeBackApplication;
 import ml.puredark.hviewer.warp.WarpManager;
+import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
 import ml.puredark.hviewer.warp.WarpProxySelector;
 import okhttp3.OkHttpClient;
 
@@ -104,6 +105,8 @@ public class HViewerApplication extends SwipeBackApplication {
     @Override
     public void onCreate() {
         super.onCreate();
+        // Light/dark follows the system (values / values-night palettes)
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
 
         mContext = this;
 
@@ -151,10 +154,13 @@ public class HViewerApplication extends SwipeBackApplication {
 
         //必须调用初始化
         OkGo.init(this);
-        OkGo.getInstance().getOkHttpClientBuilder().proxySelector(WarpProxySelector.INSTANCE);
+        OkGo.getInstance().getOkHttpClientBuilder()
+                .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+                .proxySelector(WarpProxySelector.INSTANCE);
         // WARP 自动恢复绝不能拖垮启动: 任何异常只降级为未开启
         try {
             WarpManager.init(this);
+            ml.puredark.hviewer.vless.VlessManager.init(this);
         } catch (Throwable t) {
             android.util.Log.e("Warp", "init failed, continuing without WARP", t);
         }

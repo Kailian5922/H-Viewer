@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
 import ml.puredark.hviewer.warp.WarpProxySelector;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -48,6 +49,7 @@ public class HViewerHttpClient {
         dispatcher.setMaxRequests(64);
         dispatcher.setMaxRequestsPerHost(12);
         return new OkHttpClient.Builder()
+                .addInterceptor(WarpAwaitInterceptor.INSTANCE)
                 .proxySelector(WarpProxySelector.INSTANCE)
                 .dispatcher(dispatcher)
                 .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))

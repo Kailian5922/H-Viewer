@@ -78,6 +78,9 @@ public final class WarpManager {
     private final StringBuilder logTail = new StringBuilder();
 
     private volatile State state = State.OFF;
+    /** True between init() scheduling auto-start and start() running, so
+     *  early requests can wait instead of going direct and failing. */
+    private volatile boolean autoStartPending = false;
     private volatile String detail = "未开启";
     private volatile int socksPort = -1;
     private volatile String exitIp = null;
@@ -133,14 +136,29 @@ public final class WarpManager {
             Logger.d("Warp", "init guard failed: " + t);
             return;
         }
+        if (get(context).isEnabledPref()) get(context).autoStartPending = true;
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             try {
                 WarpManager m = get(context);
-                if (m.isEnabledPref()) m.start();
+                // Mutual-exclusion guard: if both prefs somehow ended up on
+                // (stale data / toggle race), KEY_MODE decides the winner
+                // and the loser stays off instead of double-starting.
+                ml.puredark.hviewer.vless.VlessManager v =
+                        ml.puredark.hviewer.vless.VlessManager.get(context);
+                String mode = context.getSharedPreferences("vless_nodes",
+                        Context.MODE_PRIVATE).getString(
+                        ml.puredark.hviewer.vless.VlessManager.KEY_MODE, "warp");
+                if (m.isEnabledPref() && v.isEnabledPref() && "vless".equals(mode)) {
+                    m.prefs().edit().putBoolean(KEY_PREF_WARP_ENABLED, false).apply();
+                    m.autoStartPending = false;
+                    Logger.d("Warp", "auto-restore skipped: VLESS mode wins");
+                } else if (m.isEnabledPref()) m.start();
+                else m.autoStartPending = false;
             } catch (Throwable t) {
+                get(context).autoStartPending = false;
                 Logger.d("Warp", "auto-start failed: " + t);
             }
-        }, 2500);
+        }, 400);
     }
 
     /** MainActivity survived startup (resume + delay, or pause): clear guard. */
@@ -191,6 +209,7 @@ public final class WarpManager {
     private void setState(State s, String d) {
         state = s;
         detail = d;
+        synchronized (this) { notifyAll(); }
         Logger.d("Warp", s + " " + d);
         mainHandler.post(() -> {
             for (Listener l : listeners) l.onWarpStateChanged(s, d);
@@ -214,11 +233,44 @@ public final class WarpManager {
 
     public synchronized void setEnabled(boolean enabled) {
         prefs().edit().putBoolean(KEY_PREF_WARP_ENABLED, enabled).apply();
-        if (enabled) start();
-        else stop();
+        if (enabled) {
+            // Mutually exclusive with built-in VLESS.
+            try {
+                ml.puredark.hviewer.vless.VlessManager v =
+                        ml.puredark.hviewer.vless.VlessManager.get(context);
+                if (v.isEnabledPref()) v.setEnabled(false);
+                context.getSharedPreferences("vless_nodes", Context.MODE_PRIVATE)
+                        .edit().putString(
+                                ml.puredark.hviewer.vless.VlessManager.KEY_MODE, "warp")
+                        .apply();
+            } catch (Throwable ignored) {}
+            start();
+        } else stop();
+    }
+
+    /**
+     * Block (call off the UI thread) until WARP is up or definitively not
+     * coming up, so the first list request at launch does not go direct
+     * and fail with a network error while the tunnel is still connecting.
+     * Returns immediately when the switch is off, already ON, or ERROR.
+     */
+    public void awaitReady(long timeoutMs) {
+        if (!isEnabledPref() || state == State.ON || state == State.ERROR) return;
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        synchronized (this) {
+            while (isEnabledPref() && (state == State.STARTING || autoStartPending)) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) return;
+                try { wait(left); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     public synchronized void start() {
+        autoStartPending = false;
         if (state == State.STARTING || state == State.ON) return;
         final int gen = ++generation;
         setState(State.STARTING, "正在启动…");
@@ -227,6 +279,7 @@ public final class WarpManager {
     }
 
     public synchronized void stop() {
+        autoStartPending = false;
         generation++; // invalidate any in-flight start worker
         if (worker != null) worker.interrupt();
         killProcessLocked();

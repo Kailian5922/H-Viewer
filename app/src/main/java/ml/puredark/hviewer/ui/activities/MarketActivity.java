@@ -203,7 +203,7 @@ public class MarketActivity extends BaseActivity {
         }
 
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(this, R.layout.item_source_spinner, names);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        adapter.setDropDownViewResource(R.layout.item_source_dropdown);
         spinnerSource.setAdapter(adapter);
         spinnerSource.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override

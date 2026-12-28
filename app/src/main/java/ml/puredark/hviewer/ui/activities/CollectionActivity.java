@@ -154,6 +154,8 @@ public class CollectionActivity extends BaseActivity implements AppBarLayout.OnO
         setContentView(R.layout.activity_collection);
         ButterKnife.bind(this);
         MDStatusBarCompat.setCollapsingToolbar(this, coordinatorLayout, appBar, backdrop, toolbar);
+        toolbarLayout.setExpandedTitleColor(android.graphics.Color.WHITE);
+        toolbarLayout.setCollapsedTitleTextColor(getResources().getColor(R.color.m3e_on_surface));
 
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.KITKAT) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) toolbar.getLayoutParams();

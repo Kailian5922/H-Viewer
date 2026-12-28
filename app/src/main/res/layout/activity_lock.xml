@@ -5,135 +5,145 @@
     android:id="@+id/container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/m3e_surface"
     tools:context="ml.puredark.hviewer.ui.activities.LockActivity">
 
     <com.facebook.drawee.view.SimpleDraweeView
         android:id="@+id/dvBackground"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/colorPrimaryDark"
-        android:fitsSystemWindows="true"
-        app:actualImageScaleType="centerCrop"
-        app:placeholderImage="@drawable/backdrop"
-        app:placeholderImageScaleType="centerCrop"
-        app:failureImage="@drawable/backdrop"
-        app:failureImageScaleType="centerCrop"/>
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:visibility="gone" />
 
     <eightbitlab.com.blurview.BlurView
         android:id="@+id/blurView"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:visibility="gone" />
+
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:blurOverlayColor="@color/colorPrimaryMask"
-        android:layout_alignParentTop="true"
-        android:layout_alignParentLeft="true"
-        android:layout_alignParentStart="true">
-        <LinearLayout
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingLeft="24dp"
+        android:paddingRight="24dp">
+
+        <View
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            tools:background="@color/colorPrimaryMask"
-            android:gravity="center_horizontal">
+            android:layout_height="0dp"
+            android:layout_weight="1.1" />
 
-            <TextView
+        <ImageView
+            android:id="@+id/iv_logo"
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:contentDescription="@string/app_name"
+            android:src="@mipmap/ic_launcher" />
+
+        <TextView
+            android:id="@+id/tv_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:gravity="center"
+            android:text="应用已锁定"
+            android:textColor="@color/m3e_on_surface"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_message"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:text="解锁即可继续使用 H-Viewer。"
+            android:textColor="@color/m3e_on_surface_variant"
+            android:textSize="16sp" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp">
+
+            <LinearLayout
+                android:id="@+id/layout_pattern_lock"
+                android:layout_width="288dp"
+                android:layout_height="288dp"
+                android:layout_gravity="center_horizontal"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <me.zhanghai.android.patternlock.PatternView
+                    android:id="@+id/pattern_lock_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/layout_pin_lock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginTop="100dp"
-                android:gravity="center"
-                android:fontFamily="sans-serif-thin"
-                android:maxLines="1"
-                android:text="H-Viewer"
-                android:textColor="@color/white"
-                android:textSize="34sp" />
+                android:layout_gravity="center_horizontal"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:visibility="gone">
 
-            <TextView
-                android:id="@+id/tv_message"
-                android:layout_width="wrap_content"
+                <com.andrognito.pinlockview.IndicatorDots
+                    android:id="@+id/indicator_dots"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+
+                <com.andrognito.pinlockview.PinLockView
+                    android:id="@+id/pin_lock_view"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:keypadButtonSize="72dp"
+                    app:keypadDeleteButtonSize="24dp"
+                    app:keypadShowDeleteButton="true"
+                    app:keypadTextColor="@color/m3e_on_surface"
+                    app:keypadTextSize="24dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/layout_fingerprint_lock"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-thin"
-                android:text="@string/pin_lock_message"
-                android:textColor="@color/white"
-                android:textSize="@dimen/default_text_size" />
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:visibility="gone">
 
-            <FrameLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minHeight="288dp"
-                android:layout_marginTop="36dp">
-                <LinearLayout
-                    android:id="@+id/layout_pattern_lock"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical">
+                <TextView
+                    android:id="@+id/btn_fingerprint_retry"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:background="@drawable/bg_lock_pill_primary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="解锁"
+                    android:textColor="@color/m3e_surface"
+                    android:textSize="17sp" />
 
-                    <me.zhanghai.android.patternlock.PatternView
-                        android:id="@+id/pattern_lock_view"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:layout_marginBottom="36dp"/>
-                </LinearLayout>
-                <LinearLayout
-                    android:id="@+id/layout_pin_lock"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical">
+                <TextView
+                    android:id="@+id/btn_exit"
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_lock_pill_secondary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="退出"
+                    android:textColor="@color/m3e_on_surface"
+                    android:textSize="17sp" />
+            </LinearLayout>
+        </FrameLayout>
 
-                    <com.andrognito.pinlockview.IndicatorDots
-                        android:id="@+id/indicator_dots"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"/>
-
-                    <com.andrognito.pinlockview.PinLockView
-                        android:id="@+id/pin_lock_view"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="36dp"
-                        app:keypadDeleteButtonSize="24dp"
-                        app:keypadButtonSize="72dp"
-                        app:keypadShowDeleteButton="true"
-                        app:keypadTextColor="@color/white"
-                        app:keypadTextSize="24dp" />
-                </LinearLayout>
-                <LinearLayout
-                    android:id="@+id/layout_fingerprint_lock"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical"
-                    android:paddingBottom="48dp"
-                    android:visibility="gone">
-
-                    <FrameLayout
-                        android:id="@+id/btn_fingerprint_retry"
-                        android:layout_width="88dp"
-                        android:layout_height="88dp"
-                        android:background="@drawable/bg_lock_fp_circle"
-                        android:clickable="true"
-                        android:focusable="true">
-
-                        <ImageView
-                            android:layout_width="44dp"
-                            android:layout_height="44dp"
-                            android:layout_gravity="center"
-                            app:srcCompat="@drawable/ic_fingerprint_white" />
-                    </FrameLayout>
-
-                    <TextView
-                        android:id="@+id/tv_fingerprint_hint"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:text="轻触图标验证指纹"
-                        android:textColor="@color/white_80"
-                        android:textSize="14sp" />
-                </LinearLayout>
-            </FrameLayout>
-        </LinearLayout>
-
-    </eightbitlab.com.blurview.BlurView>
-
-
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1.4" />
+    </LinearLayout>
 </RelativeLayout>

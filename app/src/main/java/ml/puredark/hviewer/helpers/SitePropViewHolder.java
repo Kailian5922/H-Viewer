@@ -442,7 +442,7 @@ public class SitePropViewHolder {
             groupTitles[i] = siteGroups.get(i).title;
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(view.getContext(), android.R.layout.simple_spinner_item, groupTitles);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        adapter.setDropDownViewResource(R.layout.item_source_dropdown);
         inputGroup.setAdapter(adapter);
         btnDisableHProxy.setOnClickListener(v -> {
             if (checkBoxDisableHProxy.isChecked()) {

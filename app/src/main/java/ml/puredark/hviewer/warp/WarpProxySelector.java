@@ -25,6 +25,12 @@ public final class WarpProxySelector extends ProxySelector {
     @Override
     public List<Proxy> select(URI uri) {
         try {
+            ml.puredark.hviewer.vless.VlessManager v =
+                    ml.puredark.hviewer.vless.VlessManager.get(HViewerApplication.mContext);
+            if (v.isRunning()) {
+                return Collections.singletonList(new Proxy(Proxy.Type.SOCKS,
+                        new InetSocketAddress("127.0.0.1", v.getSocksPort())));
+            }
             WarpManager m = WarpManager.get(HViewerApplication.mContext);
             if (m.isRunning()) {
                 return Collections.singletonList(new Proxy(Proxy.Type.SOCKS,

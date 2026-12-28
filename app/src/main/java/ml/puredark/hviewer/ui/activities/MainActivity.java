@@ -192,6 +192,8 @@ public class MainActivity extends BaseActivity {
     private int collapsedBarHeight = 0;
     private boolean isBlurActive = false;
     private boolean isLightStatusBar = false;
+    private boolean isNightMode = false;
+    private int frostedIconColor = 0xFF142420;
     private int currentToolbarIconColor = Color.WHITE;
     private final ArgbEvaluator colorEvaluator = new ArgbEvaluator();
 
@@ -338,13 +340,17 @@ public class MainActivity extends BaseActivity {
         collapsingToolbarLayout.setContentScrim(null);
         collapsingToolbarLayout.setStatusBarScrim(null);
         collapsingToolbarLayout.setExpandedTitleColor(Color.WHITE);
-        collapsingToolbarLayout.setCollapsedTitleTextColor(0xFF142420);
+        isNightMode = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        frostedIconColor = ContextCompat.getColor(this, R.color.m3e_on_surface);
+        collapsingToolbarLayout.setCollapsedTitleTextColor(frostedIconColor);
         ViewCompat.setElevation(appBar, 0f);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             appBar.setStateListAnimator(null);
             appBar.setOutlineProvider(null);
             getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.pica_bg));
-            if (Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26 && !isNightMode) {
                 int flags = getWindow().getDecorView().getSystemUiVisibility()
                         | 0x00000010; // View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
                 getWindow().getDecorView().setSystemUiVisibility(flags);
@@ -394,13 +400,13 @@ public class MainActivity extends BaseActivity {
                 backdropScrim.setAlpha(photoFade);
             }
 
-            int iconColor = (int) colorEvaluator.evaluate(glassAlpha, Color.WHITE, 0xFF142420);
+            int iconColor = (int) colorEvaluator.evaluate(glassAlpha, Color.WHITE, frostedIconColor);
             if (iconColor != currentToolbarIconColor) {
                 currentToolbarIconColor = iconColor;
                 applyToolbarIconTint(iconColor);
             }
 
-            boolean wantLightStatus = glassAlpha >= 0.55f;
+            boolean wantLightStatus = !isNightMode && glassAlpha >= 0.55f;
             if (wantLightStatus != isLightStatusBar) {
                 isLightStatusBar = wantLightStatus;
                 updateStatusBarIconTone(wantLightStatus);

@@ -19,6 +19,18 @@ ext {
 
 android {
     signingConfigs {
+        debug {
+            // Pin debug signing to the persistent shared keystore; the default
+            // ~/.android/debug.keystore resolves to /root/.android on this VM
+            // and is regenerated (new cert) whenever the VM is replaced.
+            def ks = file('/home/hatch/.android/debug.keystore')
+            if (ks.exists()) {
+                storeFile ks
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
         release{
             Properties properties = new Properties()
             InputStream inputStream = project.rootProject.file('local.properties').newDataInputStream() ;
@@ -53,6 +65,9 @@ android {
     }
     buildTypes {
         debug {
+            if (file('/home/hatch/.android/debug.keystore').exists()) {
+                signingConfig signingConfigs.debug
+            }
             ndk {
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
