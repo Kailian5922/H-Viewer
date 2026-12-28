@@ -7,7 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
@@ -55,7 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.isCanceled
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -94,6 +94,7 @@ object PictureViewerComposeHost {
         val isVertical = mutableStateOf(false)
         val reverseLayout = mutableStateOf(false)
         val highResEnabled = mutableStateOf(false)
+        val oneHandMode = mutableStateOf(false)
         val infoLines = mutableStateOf<String?>(null)
 
         /** (target logical index, sequence) page jump request, e.g. volume keys. */
@@ -162,7 +163,11 @@ private fun PictureViewerScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
 
     val pagerState = rememberPagerState(
-        initialPage = controller.currentIndex.intValue.coerceIn(0, (total - 1).coerceAtLeast(0)),
+        initialPage = if (reverse && total > 0) {
+            (total - 1 - controller.currentIndex.intValue.coerceIn(0, total - 1))
+        } else {
+            controller.currentIndex.intValue.coerceIn(0, (total - 1).coerceAtLeast(0))
+        },
         pageCount = { total.coerceAtLeast(1) },
     )
     val listState = rememberLazyListState(
@@ -231,10 +236,22 @@ private fun PictureViewerScreen(
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .combinedClickable(
-                                onClick = { showBars = !showBars },
-                                onLongClick = { longPressIndex = idx },
-                            ),
+                            .pointerInput(idx) {
+                                detectTapGestures(
+                                    onTap = { pos ->
+                                        val h = size.height
+                                        when {
+                                            pos.y < h / 3f -> controller.requestRelativePage(
+                                                if (controller.oneHandMode.value) 1 else -1,
+                                            )
+                                            pos.y > h * 2 / 3f ->
+                                                controller.requestRelativePage(1)
+                                            else -> showBars = !showBars
+                                        }
+                                    },
+                                    onLongPress = { longPressIndex = idx },
+                                )
+                            },
                     )
                 }
             }
@@ -253,10 +270,24 @@ private fun PictureViewerScreen(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .combinedClickable(
-                            onClick = { showBars = !showBars },
-                            onLongClick = { longPressIndex = logical },
-                        ),
+                        .pointerInput(logical, reverse) {
+                            detectTapGestures(
+                                onTap = { pos ->
+                                    val w = size.width
+                                    val oneHand = controller.oneHandMode.value
+                                    when {
+                                        pos.x < w / 3f -> controller.requestRelativePage(
+                                            if (oneHand || reverse) 1 else -1,
+                                        )
+                                        pos.x > w * 2 / 3f -> controller.requestRelativePage(
+                                            if (oneHand || !reverse) 1 else -1,
+                                        )
+                                        else -> showBars = !showBars
+                                    }
+                                },
+                                onLongPress = { longPressIndex = logical },
+                            )
+                        },
                 )
             }
         }
@@ -462,7 +493,7 @@ private fun ZoomablePicture(
                     val touchSlop = viewConfiguration.touchSlop
                     do {
                         val event = awaitPointerEvent()
-                        val canceled = event.changes.any { it.isCanceled }
+                        val canceled = event.changes.any { it.changedToUpOrCanceled() }
                         if (!canceled) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()

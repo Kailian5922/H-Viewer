@@ -104,6 +104,8 @@ public class PictureViewerActivity extends BaseActivity {
         composeController.isVertical().setValue(DIREACTION_TOP_TO_BOTTOM.equals(viewDirection));
         composeController.getReverseLayout().setValue(DIREACTION_RIGHT_TO_LEFT.equals(viewDirection));
         composeController.getHighResEnabled().setValue(viewHighRes);
+        composeController.getOneHandMode().setValue((boolean) SharedPreferencesUtil.getData(
+                this, SettingFragment.KEY_PREF_VIEW_ONE_HAND, false));
         composeController.setPictures(pictures);
 
         composeController.attach(currPos, new PictureViewerComposeHost.Callbacks() {
