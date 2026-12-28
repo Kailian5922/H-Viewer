@@ -391,6 +391,10 @@ object SettingsMainHost {
                                 }
 
                                 override fun onOpenAbout() = onOpenAbout.run()
+
+                                override fun onSendLog() {
+                                    ml.puredark.hviewer.helpers.AppLog.upload(activity, null)
+                                }
                             },
                         )
                     }

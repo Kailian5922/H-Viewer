@@ -109,6 +109,7 @@ public class HViewerApplication extends SwipeBackApplication {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
 
         mContext = this;
+        ml.puredark.hviewer.helpers.AppLog.init(this);
         ml.puredark.hviewer.ui.PrivacyGuard.install(this);
 
         Fresco.initialize(this, ImagePipelineConfigBuilder.getDefaultImagePipelineConfig(this));
@@ -163,6 +164,7 @@ public class HViewerApplication extends SwipeBackApplication {
         OkGo.init(this);
         OkGo.getInstance().getOkHttpClientBuilder()
                 .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+                .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("http"))
                 .proxySelector(WarpProxySelector.INSTANCE);
         // WARP 自动恢复绝不能拖垮启动: 任何异常只降级为未开启
         try {

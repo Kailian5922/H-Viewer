@@ -125,6 +125,8 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     @Override
     public void uncaughtException(Thread thread, Throwable ex) {
         writeCrashLogSync(thread, ex);
+        try { ml.puredark.hviewer.helpers.AppLog.append("crash",
+                thread.getName() + " " + ex); } catch (Throwable ignored) {}
         // 后台线程异常 (WARP/下载/网络等) 只记录不杀进程:
         // 以前任何后台线程未捕获异常都会把整个 App 带走, 启动期表现为白屏后退出。
         if (thread != Looper.getMainLooper().getThread()) {

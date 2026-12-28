@@ -106,6 +106,7 @@ public class ImagePipelineConfigBuilder {
         dispatcher.setMaxRequestsPerHost(16);
         OkHttpClient okHttpClient = new OkHttpClient.Builder()
                 .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+                .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("img"))
                 .proxySelector(WarpProxySelector.INSTANCE)
                 .dispatcher(dispatcher)
                 .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))

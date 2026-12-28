@@ -44,6 +44,7 @@ object CoilSetup {
         val client = OkHttpClient.Builder()
             .addInterceptor(WarpAwaitInterceptor.INSTANCE)
             .addInterceptor(headerInterceptor(context))
+            .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("img"))
             .proxySelector(WarpProxySelector.INSTANCE)
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))

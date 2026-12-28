@@ -52,6 +52,7 @@ public class HViewerHttpClient {
         dispatcher.setMaxRequestsPerHost(12);
         return new OkHttpClient.Builder()
                 .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+                .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("http"))
                 .addNetworkInterceptor(cookieSyncInterceptor())
                 .proxySelector(WarpProxySelector.INSTANCE)
                 .dispatcher(dispatcher)

@@ -84,6 +84,7 @@ interface SettingsMainCallbacks {
     fun onOpenLicense()
     fun onOpenPrivacy()
     fun onOpenAbout()
+    fun onSendLog()
 }
 
 /**
@@ -289,6 +290,14 @@ fun SettingsMainScreen(
             title = "应用解锁",
             pillText = state.lockSummary,
             onClick = callbacks::onOpenLockMethods,
+            shape = segmentedCardShape(0, 1),
+        )
+
+        SectionLabel("诊断")
+        SettingsRow(
+            title = "发送日志",
+            summary = "详细日志一键上传，含闪退记录，已脱敏",
+            onClick = callbacks::onSendLog,
             shape = segmentedCardShape(0, 1),
         )
 
