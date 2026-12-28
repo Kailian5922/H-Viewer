@@ -22,6 +22,7 @@ import ml.puredark.hviewer.dataholders.FavouriteHolder
 import ml.puredark.hviewer.download.DownloadManager
 import ml.puredark.hviewer.helpers.DataBackup
 import ml.puredark.hviewer.helpers.DataRestore
+import ml.puredark.hviewer.helpers.WebDavBackup
 import ml.puredark.hviewer.helpers.FileHelper
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.activities.LicenseActivity
@@ -44,6 +45,7 @@ object SettingsMainHost {
     class Controller(private val activity: BaseActivity) {
         val uiState = mutableStateOf(SettingsMainUiState())
         private val prefs = activity.getSharedPreferences(SharedPreferencesUtil.FILE_NAME, Context.MODE_PRIVATE)
+        private val webDavPrefs = activity.getSharedPreferences("webdav_backup", Context.MODE_PRIVATE)
         private val directionEntries = activity.resources.getStringArray(R.array.settings_view_direction_option).toList()
         private val directionValues = activity.resources.getStringArray(R.array.settings_view_direction_values).toList()
         private val playerEntries = activity.resources.getStringArray(R.array.settings_view_video_player_option).toList()
@@ -122,6 +124,11 @@ object SettingsMainHost {
                 cacheUsedLabel = cacheUsed,
                 lockSummary = lockSummary,
                 proxySummary = proxySummary,
+                webDavSummary = webDavPrefs.getString("url", "")?.takeIf { it.isNotEmpty() }
+                    ?: "请绑定 WebDAV",
+                webDavUrl = webDavPrefs.getString("url", "") ?: "",
+                webDavUser = webDavPrefs.getString("user", "") ?: "",
+                restoreStrategyIndex = webDavPrefs.getInt("strategy", 0),
             )
         }
 
@@ -265,6 +272,62 @@ object SettingsMainHost {
                                     activity.setResult(Activity.RESULT_OK, Intent())
                                     Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                                     activity.finish()
+                                }
+
+                                override fun onWebDavConfig(url: String, user: String, pass: String) {
+                                    val e = webDavPrefs.edit().putString("url", url).putString("user", user)
+                                    if (pass.isNotEmpty()) e.putString("pass", pass)
+                                    e.apply()
+                                    Toast.makeText(activity, "WebDAV 已绑定", Toast.LENGTH_SHORT).show()
+                                    refresh()
+                                }
+
+                                override fun onWebDavBackup() {
+                                    val url = webDavPrefs.getString("url", "") ?: ""
+                                    if (url.isEmpty()) {
+                                        Toast.makeText(activity, "请先绑定 WebDAV", Toast.LENGTH_SHORT).show()
+                                        return
+                                    }
+                                    Toast.makeText(activity, "正在备份到 WebDAV…", Toast.LENGTH_SHORT).show()
+                                    Thread {
+                                        val msg = WebDavBackup.upload(
+                                            url,
+                                            webDavPrefs.getString("user", "") ?: "",
+                                            webDavPrefs.getString("pass", "") ?: "",
+                                        )
+                                        activity.runOnUiThread {
+                                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }.start()
+                                }
+
+                                override fun onWebDavRestore() {
+                                    val url = webDavPrefs.getString("url", "") ?: ""
+                                    if (url.isEmpty()) {
+                                        Toast.makeText(activity, "请先绑定 WebDAV", Toast.LENGTH_SHORT).show()
+                                        return
+                                    }
+                                    Toast.makeText(activity, "正在从 WebDAV 恢复…", Toast.LENGTH_SHORT).show()
+                                    Thread {
+                                        val msg = WebDavBackup.downloadAndRestore(
+                                            url,
+                                            webDavPrefs.getString("user", "") ?: "",
+                                            webDavPrefs.getString("pass", "") ?: "",
+                                            webDavPrefs.getInt("strategy", 0) == 1,
+                                        )
+                                        activity.runOnUiThread {
+                                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                            if (msg == "恢复成功") {
+                                                activity.setResult(Activity.RESULT_OK, Intent())
+                                                activity.finish()
+                                            }
+                                        }
+                                    }.start()
+                                }
+
+                                override fun onRestoreStrategyChange(index: Int) {
+                                    webDavPrefs.edit().putInt("strategy", index).apply()
+                                    refresh()
                                 }
 
                                 override fun onOpenLockMethods() = onOpenLockMethods.run()

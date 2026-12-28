@@ -7,6 +7,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import ml.puredark.hviewer.ui.compose.components.FloatingSheetDialog
+import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +51,10 @@ data class SettingsMainUiState(
     val cacheSizeMb: Int = 300,
     val cacheUsedLabel: String = "0.00 MB",
     val lockSummary: String = "未设置",
+    val webDavSummary: String = "请绑定 WebDAV",
+    val webDavUrl: String = "",
+    val webDavUser: String = "",
+    val restoreStrategyIndex: Int = 0,
     val proxySummary: String = "未启用",
 )
 
@@ -66,6 +77,10 @@ interface SettingsMainCallbacks {
     fun onOpenProxy()
     fun onBackup()
     fun onRestore()
+    fun onWebDavConfig(url: String, user: String, pass: String)
+    fun onWebDavBackup()
+    fun onWebDavRestore()
+    fun onRestoreStrategyChange(index: Int)
     fun onOpenLockMethods()
     fun onCheckUpdate()
     fun onOpenLicense()
@@ -92,6 +107,9 @@ fun SettingsMainScreen(
     var showImportDownloadDialog by remember { mutableStateOf(false) }
     var showExportFavDialog by remember { mutableStateOf(false) }
     var showImportFavDialog by remember { mutableStateOf(false) }
+    var showWebDavDialog by remember { mutableStateOf(false) }
+    var showStrategyDialog by remember { mutableStateOf(false) }
+    var showWebDavRestoreDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -235,18 +253,45 @@ fun SettingsMainScreen(
             shape = segmentedCardShape(0, 1),
         )
 
-        SectionLabel("备份与还原")
+        SectionLabel("备份与恢复 · 远程")
         SettingsRow(
-            title = "备份数据",
-            summary = "导出站点规则与设置到下载目录",
+            title = "WebDAV",
+            summary = state.webDavSummary,
+            pillText = if (state.webDavUrl.isEmpty()) "绑定" else "已绑定",
+            onClick = { showWebDavDialog = true },
+            shape = segmentedCardShape(0, 3),
+        )
+        SettingsRow(
+            title = "备份到 WebDAV",
+            summary = "站点 / 收藏 / 订阅 / WARP / 偏好",
+            onClick = callbacks::onWebDavBackup,
+            shape = segmentedCardShape(1, 3),
+        )
+        SettingsRow(
+            title = "从 WebDAV 恢复",
+            summary = "按恢复策略合并或覆盖",
+            onClick = { showWebDavRestoreDialog = true },
+            shape = segmentedCardShape(2, 3),
+        )
+        SectionLabel("备份与恢复 · 本地")
+        SettingsRow(
+            title = "备份",
+            summary = "导出到下载目录",
             onClick = { showBackupDialog = true },
             shape = segmentedCardShape(0, 2),
         )
         SettingsRow(
-            title = "还原数据",
-            summary = "从备份恢复站点与设置",
+            title = "恢复",
+            summary = "从下载目录恢复",
             onClick = { showRestoreDialog = true },
             shape = segmentedCardShape(1, 2),
+        )
+        SectionLabel("选项")
+        SettingsRow(
+            title = "恢复策略",
+            pillText = if (state.restoreStrategyIndex == 1) "覆盖" else "兼容",
+            onClick = { showStrategyDialog = true },
+            shape = segmentedCardShape(0, 1),
         )
 
         SectionLabel("安全")
@@ -378,5 +423,58 @@ fun SettingsMainScreen(
             onConfirm = callbacks::onFavouriteImport,
             onDismiss = { showImportFavDialog = false },
         )
+    }
+
+    if (showStrategyDialog) {
+        OptionSheetDialog(
+            title = "恢复策略",
+            entries = listOf("兼容（合并，同名不覆盖）", "覆盖（清空后恢复）"),
+            selectedIndex = state.restoreStrategyIndex,
+            onSelected = callbacks::onRestoreStrategyChange,
+            onDismiss = { showStrategyDialog = false },
+        )
+    }
+    if (showWebDavRestoreDialog) {
+        ConfirmSheetDialog(
+            title = "从 WebDAV 恢复",
+            message = "将从 WebDAV 下载备份并按恢复策略恢复站点、收藏、订阅与设置。",
+            confirmText = "开始恢复",
+            onConfirm = callbacks::onWebDavRestore,
+            onDismiss = { showWebDavRestoreDialog = false },
+        )
+    }
+    if (showWebDavDialog) {
+        var url by remember { mutableStateOf(state.webDavUrl) }
+        var user by remember { mutableStateOf(state.webDavUser) }
+        var pass by remember { mutableStateOf("") }
+        FloatingSheetDialog(title = "WebDAV 配置", onDismiss = { showWebDavDialog = false }) {
+            OutlinedTextField(
+                value = url, onValueChange = { url = it },
+                label = { androidx.compose.material3.Text("地址") },
+                placeholder = { androidx.compose.material3.Text("https://dav.example.com/dav/") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = user, onValueChange = { user = it },
+                label = { androidx.compose.material3.Text("账号") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = pass, onValueChange = { pass = it },
+                label = { androidx.compose.material3.Text("密码") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            SheetFooterButtons(
+                confirmText = "绑定",
+                onCancel = { showWebDavDialog = false },
+                onConfirm = {
+                    callbacks.onWebDavConfig(url.trim(), user.trim(), pass)
+                    showWebDavDialog = false
+                },
+            )
+        }
     }
 }
