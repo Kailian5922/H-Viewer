@@ -128,7 +128,7 @@ public class ModifySiteActivity extends BaseActivity {
                 new Thread(() -> {
                     FileHelper.createFileIfNotExist("temp", DownloadManager.getDownloadPath());
                     final boolean success = QRCodeUtil.createQRImage(url, 300, 300,
-                            BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher),
+                            BitmapFactory.decodeResource(getResources(), R.drawable.ic_app_logo),
                             FileHelper.getFileOutputSteam("temp", DownloadManager.getDownloadPath()));
                     if (success) {
                         final Bitmap bmp = BitmapFactory.decodeStream(

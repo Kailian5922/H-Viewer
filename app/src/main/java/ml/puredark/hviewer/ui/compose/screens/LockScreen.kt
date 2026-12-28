@@ -82,7 +82,7 @@ fun LockScreen(
             Spacer(Modifier.weight(1.1f))
 
             Image(
-                painter = painterResource(R.mipmap.ic_launcher),
+                painter = painterResource(R.drawable.ic_app_logo),
                 contentDescription = "H-Viewer",
                 modifier = Modifier.size(84.dp),
             )
