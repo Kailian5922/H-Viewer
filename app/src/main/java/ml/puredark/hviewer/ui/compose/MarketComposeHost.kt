@@ -63,7 +63,17 @@ import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
  */
 object MarketComposeHost {
 
+    class ConfirmRequest(
+        val title: String,
+        val message: String,
+        val confirmText: String,
+        val cancelText: String,
+        val onConfirm: Runnable,
+        val onCancel: Runnable?,
+    )
+
     class MarketState {
+        val confirmRequest = mutableStateOf<ConfirmRequest?>(null)
         val sources = mutableStateOf<List<MarketSource>>(emptyList())
         val selectedSourceIndex = mutableIntStateOf(0)
         val categories = mutableStateOf<List<MarketSiteCategory>>(emptyList())
@@ -149,12 +159,42 @@ object MarketComposeHost {
                                 DropdownMenu(
                                     expanded = sourceMenuExpanded,
                                     onDismissRequest = { sourceMenuExpanded = false },
+                                    shape = RoundedCornerShape(20.dp),
+                                    containerColor = HViewerTheme.extendedColors.oiSurface,
+                                    modifier = Modifier.width(232.dp),
                                 ) {
                                     sources.forEachIndexed { idx, src ->
+                                        val selected = idx == selectedSourceIdx && src.msid >= 0
                                         DropdownMenuItem(
                                             text = {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(src.name ?: "未命名", modifier = Modifier.weight(1f))
+                                                    if (src.msid < 0) {
+                                                        Icon(
+                                                            imageVector = HViewerIcons.Add,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                    }
+                                                    Text(
+                                                        src.name ?: "未命名",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = if (selected) {
+                                                            HViewerTheme.extendedColors.oiSelectedText
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (selected) {
+                                                        Icon(
+                                                            imageVector = HViewerIcons.Check,
+                                                            contentDescription = null,
+                                                            tint = HViewerTheme.extendedColors.oiSelectedText,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
                                                     if (src.msid > 0) {
                                                         Spacer(Modifier.width(8.dp))
                                                         Icon(
@@ -180,6 +220,16 @@ object MarketComposeHost {
                                                     onSourceSelected.onValue(idx)
                                                 }
                                             },
+                                            modifier = Modifier
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(
+                                                    if (selected) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        androidx.compose.ui.graphics.Color.Transparent
+                                                    },
+                                                ),
                                         )
                                     }
                                 }
@@ -360,6 +410,18 @@ object MarketComposeHost {
                         },
                     )
                 }
+            }
+
+            state.confirmRequest.value?.let { req ->
+                ConfirmSheetDialog(
+                    title = req.title,
+                    message = req.message,
+                    confirmText = req.confirmText,
+                    cancelText = req.cancelText,
+                    onConfirm = { req.onConfirm.run() },
+                    onCancel = req.onCancel?.let { { it.run() } },
+                    onDismiss = { state.confirmRequest.value = null },
+                )
             }
 
             deleteSourceTarget?.let { target ->

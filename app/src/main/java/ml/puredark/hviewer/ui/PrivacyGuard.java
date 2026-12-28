@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 
@@ -15,8 +16,9 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil;
  * Privacy switches (both default on, toggled in 应用解锁 settings):
  * - 回前台验证: when the whole app went to background and comes back,
  *   LockActivity is shown again on top of the current page.
- * - 后台卡片模糊: FLAG_SECURE on every activity window, so the recents
- *   card is blank/blurred and screenshots/recording are blocked.
+ * - 后台卡片模糊: setRecentsScreenshotEnabled(false) (API 33+), so the
+ *   recents card is blank/blurred while foreground screenshots and
+ *   recording stay allowed (FLAG_SECURE would block those too).
  */
 public final class PrivacyGuard {
 
@@ -39,10 +41,10 @@ public final class PrivacyGuard {
 
     public static void applySecureFlag(Activity activity) {
         if (activity == null || activity.getWindow() == null) return;
-        if (isSecureScreenEnabled(activity)) {
-            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        } else {
-            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // Never FLAG_SECURE: it also blocks foreground screenshots.
+        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.setRecentsScreenshotEnabled(!isSecureScreenEnabled(activity));
         }
     }
 

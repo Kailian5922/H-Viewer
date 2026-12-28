@@ -228,8 +228,10 @@ fun ConfirmSheetDialog(
     title: String,
     message: String,
     confirmText: String = "确认",
+    cancelText: String = "取消",
     destructive: Boolean = false,
     onConfirm: () -> Unit,
+    onCancel: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     FloatingSheetDialog(title = title, onDismiss = onDismiss) {
@@ -248,9 +250,13 @@ fun ConfirmSheetDialog(
             }
         }
         SheetFooterButtons(
+            cancelText = cancelText,
             confirmText = confirmText,
             destructive = destructive,
-            onCancel = onDismiss,
+            onCancel = {
+                onDismiss()
+                onCancel?.invoke()
+            },
             onConfirm = {
                 onDismiss()
                 onConfirm()

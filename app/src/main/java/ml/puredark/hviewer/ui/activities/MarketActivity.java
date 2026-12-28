@@ -4,8 +4,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
-
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
@@ -209,30 +207,34 @@ public class MarketActivity extends BaseActivity {
     }
 
     public void showReplaceDialog(final Site currSite, final Site newSite, final int versionCode) {
-        new AlertDialog.Builder(this).setTitle(currSite.title + "：是否直接覆盖同名站点？")
-                .setMessage("选否则添加为新站点")
-                .setPositiveButton("是", (dialog, which) -> {
-                    currSite.replace(newSite);
-                    currSite.versionCode = versionCode;
-                    siteHolder.updateSite(currSite);
-                    toast("站点更新成功！");
-                    setResult(RESULT_OK, new Intent());
-                    marketState.notifySitesChanged();
-                })
-                .setNegativeButton("否", (dialog, which) -> {
-                    newSite.gid = currSite.gid;
-                    int sid = siteHolder.addSite(newSite);
-                    if (sid < 0) {
-                        toast("插入数据库失败");
-                        return;
-                    }
-                    newSite.sid = sid;
-                    newSite.index = sid;
-                    siteHolder.updateSiteIndex(newSite);
-                    toast("站点添加成功！");
-                    setResult(RESULT_OK, new Intent());
-                    marketState.notifySitesChanged();
-                }).show();
+        runOnUiThread(() -> marketState.getConfirmRequest().setValue(
+                new MarketComposeHost.ConfirmRequest(
+                        currSite.title + "：是否直接覆盖同名站点？",
+                        "选「添加为新站点」则保留旧站点，另加一个。",
+                        "直接覆盖",
+                        "添加为新站点",
+                        () -> {
+                            currSite.replace(newSite);
+                            currSite.versionCode = versionCode;
+                            siteHolder.updateSite(currSite);
+                            toast("站点更新成功！");
+                            setResult(RESULT_OK, new Intent());
+                            marketState.notifySitesChanged();
+                        },
+                        () -> {
+                            newSite.gid = currSite.gid;
+                            int sid = siteHolder.addSite(newSite);
+                            if (sid < 0) {
+                                toast("插入数据库失败");
+                                return;
+                            }
+                            newSite.sid = sid;
+                            newSite.index = sid;
+                            siteHolder.updateSiteIndex(newSite);
+                            toast("站点添加成功！");
+                            setResult(RESULT_OK, new Intent());
+                            marketState.notifySitesChanged();
+                        })));
     }
 
     public void updateSite(MarketSiteCategory.MarketSite marketSite, String categoryTitle, final boolean silent, final int flatPos) {
@@ -318,10 +320,13 @@ public class MarketActivity extends BaseActivity {
             toast("请等待站点加载完毕");
             return;
         }
-        new AlertDialog.Builder(this).setTitle("全部更新？")
-                .setMessage("直接覆盖首个同名站点")
-                .setPositiveButton("是", (dialog, which) -> updateSite(null, null, true, 0))
-                .setNegativeButton("否", null).show();
+        marketState.getConfirmRequest().setValue(new MarketComposeHost.ConfirmRequest(
+                "全部更新？",
+                "将直接覆盖首个同名站点，收藏与分组保留。",
+                "全部更新",
+                "取消",
+                () -> updateSite(null, null, true, 0),
+                null));
     }
 
     @Override

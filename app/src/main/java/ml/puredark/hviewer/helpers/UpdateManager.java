@@ -1,19 +1,13 @@
 package ml.puredark.hviewer.helpers;
 
-import android.app.AlertDialog;
-import android.app.AlertDialog.Builder;
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Message;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.widget.ProgressBar;
-import android.widget.TextView;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -36,6 +30,7 @@ import ml.puredark.hviewer.configs.UrlConfig;
 import ml.puredark.hviewer.http.DownloadUtil;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.activities.BaseActivity;
+import ml.puredark.hviewer.ui.compose.UpdateDialogHost;
 
 public class UpdateManager {
 
@@ -45,8 +40,7 @@ public class UpdateManager {
     private String apkUrl = null;
     private Dialog noticeDialog;
     private Dialog downloadDialog;
-    private ProgressBar barProgress;
-    private TextView tvFileSize;
+    private final UpdateDialogHost.ProgressState progressState = new UpdateDialogHost.ProgressState();
     private boolean interceptFlag = false;
 
     private String getCacheDirPath() {
@@ -124,47 +118,17 @@ public class UpdateManager {
     }
 
     private void showNoticeDialog() {
-        AlertDialog.Builder builder = new Builder(mContext);
-        builder.setTitle(title);
-        builder.setMessage(updateMsg);
-        builder.setPositiveButton("下载", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                dialog.dismiss();
-                showDownloadDialog();
-            }
-        });
-        builder.setNegativeButton("以后再说", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                dialog.dismiss();
-            }
-        });
-        noticeDialog = builder.create();
-        noticeDialog.show();
+        if (!(mContext instanceof Activity)) return;
+        noticeDialog = UpdateDialogHost.showNotice(
+                (Activity) mContext, title, updateMsg, this::showDownloadDialog);
     }
 
     private void showDownloadDialog() {
-        AlertDialog.Builder builder = new Builder(mContext);
-        builder.setTitle("软件版本更新");
-        builder.setMessage("正在下载");
-
-        final LayoutInflater inflater = LayoutInflater.from(mContext);
-        View v = inflater.inflate(R.layout.dialog_update, null);
-        barProgress = (ProgressBar) v.findViewById(R.id.progress);
-        tvFileSize = (TextView) v.findViewById(R.id.fileSize);
-
-        builder.setView(v);
-        builder.setNegativeButton("取消", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                dialog.dismiss();
-                interceptFlag = true;
-            }
-        });
-        downloadDialog = builder.create();
-        downloadDialog.show();
-
+        if (!(mContext instanceof Activity)) return;
+        interceptFlag = false;
+        progressState.update(0, "");
+        downloadDialog = UpdateDialogHost.showDownload(
+                (Activity) mContext, progressState, () -> interceptFlag = true);
         downloadApk();
     }
 
@@ -176,6 +140,7 @@ public class UpdateManager {
         HViewerHttpClient.getDownloadUtil().download(apkUrl, getCacheDirPath(), new DownloadUtil.OnDownloadListener() {
             @Override
             public void onDownloadSuccess(File file) {
+                if (downloadDialog != null) downloadDialog.dismiss();
                 Logger.d("UpdateManager", "file.getAbsolutePath():" + file.getAbsolutePath());
                 installApk(file);
             }
@@ -186,8 +151,7 @@ public class UpdateManager {
                     @Override
                     public void run() {
                         String downloadedSize = (downloadedBytes / (1024)) + "KB/" + (totalBytes / (1024)) + "KB";
-                        tvFileSize.setText(downloadedSize);
-                        barProgress.setProgress(progress);
+                        progressState.update(progress, downloadedSize);
                     }
                 });
                 return !interceptFlag;
@@ -196,7 +160,7 @@ public class UpdateManager {
             @Override
             public void onDownloadFailed(Exception e) {
                 e.printStackTrace();
-                downloadDialog.dismiss();
+                if (downloadDialog != null) downloadDialog.dismiss();
                 new Handler(mContext.getMainLooper()).post(new Runnable() {
                     @Override
                     public void run() {

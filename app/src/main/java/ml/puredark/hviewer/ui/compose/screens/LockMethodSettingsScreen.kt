@@ -104,7 +104,7 @@ fun LockMethodSettingsScreen(
             )
             SettingsSwitchRow(
                 title = "后台卡片模糊",
-                summary = "最近任务卡片不显示内容，并禁止截图录屏",
+                summary = "最近任务卡片不显示内容，截图录屏不受影响",
                 checked = secureScreen,
                 shape = segmentedCardShape(1, 2),
                 onCheckedChange = onToggleSecureScreen,
