@@ -843,6 +843,45 @@ object HViewerIcons {
         }
     }
 
+    val GridView: ImageVector by lazy {
+        simpleVector("GridView") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(4f, 4f); horizontalLineTo(11f); verticalLineTo(11f); horizontalLineTo(4f); close()
+                moveTo(13f, 4f); horizontalLineTo(20f); verticalLineTo(11f); horizontalLineTo(13f); close()
+                moveTo(4f, 13f); horizontalLineTo(11f); verticalLineTo(20f); horizontalLineTo(4f); close()
+                moveTo(13f, 13f); horizontalLineTo(20f); verticalLineTo(20f); horizontalLineTo(13f); close()
+            }
+        }
+    }
+
+    val Logout: ImageVector by lazy {
+        simpleVector("Logout", autoMirror = true) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(17f, 7f)
+                lineToRelative(-1.41f, 1.41f)
+                lineTo(18.17f, 11f)
+                horizontalLineTo(8f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(10.17f)
+                lineToRelative(-2.58f, 2.58f)
+                lineTo(17f, 17f)
+                lineToRelative(5f, -5f)
+                close()
+                moveTo(4f, 5f)
+                horizontalLineToRelative(8f)
+                verticalLineTo(3f)
+                horizontalLineTo(4f)
+                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+                verticalLineToRelative(14f)
+                curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
+                horizontalLineToRelative(8f)
+                verticalLineToRelative(-2f)
+                horizontalLineTo(4f)
+                close()
+            }
+        }
+    }
+
     private inline fun simpleVector(
         name: String,
         autoMirror: Boolean = false,

@@ -456,56 +456,50 @@ private fun MainScreen(
                             DropdownMenu(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false },
+                                modifier = Modifier.width(212.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                tonalElevation = 3.dp,
+                                shadowElevation = 8.dp,
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("布局：${controller.gridColumns.value} 列（点按切换）") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onToggleGrid()
-                                    },
+                                OverflowItem(
+                                    HViewerIcons.GridView, "布局",
+                                    trailing = { ColumnIndicator(controller.gridColumns.value) },
+                                ) {
+                                    showOverflowMenu = false
+                                    callbacks.onToggleGrid()
+                                }
+                                OverflowItem(HViewerIcons.Search, "多源搜索") {
+                                    showOverflowMenu = false
+                                    callbacks.onOpenMultiSearch()
+                                }
+                                OverflowItem(HViewerIcons.Favorite, "我的收藏") {
+                                    showOverflowMenu = false
+                                    callbacks.onOpenFavourite()
+                                }
+                                OverflowItem(HViewerIcons.History, "浏览历史") {
+                                    showOverflowMenu = false
+                                    callbacks.onOpenHistory()
+                                }
+                                OverflowItem(HViewerIcons.Download, "下载管理") {
+                                    showOverflowMenu = false
+                                    callbacks.onOpenDownload()
+                                }
+                                OverflowItem(HViewerIcons.Settings, "设置") {
+                                    showOverflowMenu = false
+                                    callbacks.onOpenSetting()
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("多源搜索") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onOpenMultiSearch()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("我的收藏") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onOpenFavourite()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("浏览历史") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onOpenHistory()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("下载管理") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onOpenDownload()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("设置") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onOpenSetting()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("退出") },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        callbacks.onExit()
-                                    },
-                                )
+                                OverflowItem(
+                                    HViewerIcons.Logout, "退出",
+                                    tint = MaterialTheme.colorScheme.error,
+                                ) {
+                                    showOverflowMenu = false
+                                    callbacks.onExit()
+                                }
                             }
                         }
                     }
@@ -891,5 +885,64 @@ private fun GridCollectionCard(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 7.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun OverflowItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (tint == MaterialTheme.colorScheme.error) tint
+                        else MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        trailingIcon = trailing,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+        modifier = Modifier.height(44.dp),
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun ColumnIndicator(columns: Int) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in 1..3) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(if (i == columns) 14.dp else 10.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        if (i == columns) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+            )
+        }
+        Spacer(Modifier.width(2.dp))
+        Text(
+            text = "$columns 列",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
