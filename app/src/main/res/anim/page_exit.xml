@@ -1,20 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Push exit: the page underneath parallaxes left to -28% of the
+     window width, same duration/curve as page_enter so the two stay
+     in sync. No dimming (measured: underlying page brightness is
+     unchanged), no fade, no scale. -->
 <set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:interpolator="@android:interpolator/fast_out_slow_in">
+    android:interpolator="@anim/push_ease_out_cubic">
     <translate
-        android:duration="380"
+        android:duration="300"
         android:fromXDelta="0%p"
-        android:toXDelta="-14%p" />
-    <alpha
-        android:duration="320"
-        android:fromAlpha="1.0"
-        android:toAlpha="0.35" />
-    <scale
-        android:duration="380"
-        android:fromXScale="1.0"
-        android:fromYScale="1.0"
-        android:pivotX="50%"
-        android:pivotY="50%"
-        android:toXScale="0.97"
-        android:toYScale="0.97" />
+        android:toXDelta="-28%p" />
 </set>

@@ -1,20 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Pop exit: mirror of page_enter, top page slides back out to
+     the right edge. -->
 <set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:interpolator="@android:interpolator/fast_out_slow_in">
+    android:interpolator="@anim/push_ease_out_cubic">
     <translate
-        android:duration="340"
+        android:duration="290"
         android:fromXDelta="0%p"
-        android:toXDelta="26%p" />
-    <alpha
-        android:duration="300"
-        android:fromAlpha="1.0"
-        android:toAlpha="0.0" />
-    <scale
-        android:duration="340"
-        android:fromXScale="1.0"
-        android:fromYScale="1.0"
-        android:pivotX="50%"
-        android:pivotY="50%"
-        android:toXScale="0.96"
-        android:toYScale="0.96" />
+        android:toXDelta="100%p" />
 </set>

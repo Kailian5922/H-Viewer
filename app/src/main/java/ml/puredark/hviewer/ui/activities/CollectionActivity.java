@@ -52,9 +52,6 @@ import static android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK;
  */
 public class CollectionActivity extends BaseActivity {
 
-    /** Opened by tapping a cover in the main list: fade in/out smoothly. */
-    public static final String EXTRA_SMOOTH_FADE = "extra_smooth_fade";
-
     private Site site;
     private Collection collection;
     private LocalCollection myCollection;
@@ -81,14 +78,6 @@ public class CollectionActivity extends BaseActivity {
     private FavouriteHolder favouriteHolder;
     private SiteTagHolder siteTagHolder;
     private String currGalleryUrl;
-
-    @Override
-    public void finish() {
-        super.finish();
-        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SMOOTH_FADE, false)) {
-            overridePendingTransition(R.anim.detail_fade_hold, R.anim.detail_fade_pop_exit);
-        }
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

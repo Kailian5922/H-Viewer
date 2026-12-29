@@ -1,20 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Pop enter: mirror of page_exit, underlying page returns from
+     -28% parallax offset to rest. -->
 <set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:interpolator="@android:interpolator/fast_out_slow_in">
+    android:interpolator="@anim/push_ease_out_cubic">
     <translate
-        android:duration="340"
-        android:fromXDelta="-14%p"
+        android:duration="290"
+        android:fromXDelta="-28%p"
         android:toXDelta="0%p" />
-    <alpha
-        android:duration="280"
-        android:fromAlpha="0.35"
-        android:toAlpha="1.0" />
-    <scale
-        android:duration="340"
-        android:fromXScale="0.97"
-        android:fromYScale="0.97"
-        android:pivotX="50%"
-        android:pivotY="50%"
-        android:toXScale="1.0"
-        android:toYScale="1.0" />
 </set>

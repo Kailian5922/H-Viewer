@@ -276,12 +276,10 @@ public class MainActivity extends BaseActivity {
                 HViewerApplication.temp = currSite;
                 HViewerApplication.temp2 = collection;
                 Intent intent = new Intent(MainActivity.this, CollectionActivity.class);
-                // Smooth appear only (no cover scale/expand): detail
-                // fades in with a slight rise, list holds underneath;
-                // the extra makes the return trip mirror it.
-                intent.putExtra(CollectionActivity.EXTRA_SMOOTH_FADE, true);
+                // Theme push transition (page_enter/page_exit), same as
+                // every other page: detail slides in from the right
+                // while the list parallaxes left underneath.
                 startActivity(intent);
-                overridePendingTransition(R.anim.detail_fade_enter, R.anim.detail_fade_hold);
             }
 
             @Override

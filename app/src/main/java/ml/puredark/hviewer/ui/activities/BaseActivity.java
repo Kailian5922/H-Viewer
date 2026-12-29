@@ -19,9 +19,13 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.graphics.drawable.DrawerArrowDrawable;
 import androidx.appcompat.widget.Toolbar;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import com.github.clans.fab.FloatingActionMenu;
@@ -68,6 +72,12 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     private boolean analyze = true;
     private int lastOffset;
 
+    // Thin shadow line on the entering/exiting page's left edge during
+    // the push transition (window animations cannot draw one). Shown
+    // while the page slides in, faded out once it lands, shown again
+    // in finish() so the pop-out carries it too.
+    private View pushEdgeShadow;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -108,6 +118,52 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
         btnReturnIcon.setProgress(1f);
 
         receiver = new DownloadReceiver();
+    }
+
+    @Override
+    protected void onPostCreate(Bundle savedInstanceState) {
+        super.onPostCreate(savedInstanceState);
+        showPushEdgeShadow(true);
+    }
+
+    @Override
+    public void finish() {
+        showPushEdgeShadow(false);
+        super.finish();
+    }
+
+    private void showPushEdgeShadow(boolean fadeOutAfterEnter) {
+        try {
+            View decor = getWindow().getDecorView();
+            if (!(decor instanceof ViewGroup)) return;
+            if (pushEdgeShadow == null) {
+                float density = getResources().getDisplayMetrics().density;
+                View shadow = new View(this);
+                shadow.setBackground(new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{0x33000000, 0x00000000}));
+                shadow.setClickable(false);
+                shadow.setFocusable(false);
+                shadow.setImportantForAccessibility(
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        Math.round(3 * density),
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+                lp.gravity = Gravity.LEFT;
+                ((ViewGroup) decor).addView(shadow, lp);
+                pushEdgeShadow = shadow;
+            }
+            pushEdgeShadow.animate().cancel();
+            pushEdgeShadow.setAlpha(1f);
+            if (fadeOutAfterEnter) {
+                // Page lands at ~300ms; fade the line out right after so
+                // it never sits on the settled page.
+                pushEdgeShadow.animate().alpha(0f)
+                        .setStartDelay(300).setDuration(120).start();
+            }
+        } catch (Exception ignored) {
+            // Shadow is decoration only; never block navigation for it.
+        }
     }
 
     protected void setReturnButton(ImageView btnReturn) {
