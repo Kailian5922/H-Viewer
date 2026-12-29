@@ -285,12 +285,237 @@ public class MainActivity extends BaseActivity {
                 if (site == null) return;
                 dbExecutor.execute(() -> {
                     if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
                     siteHolder.deleteSite(site);
                     final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
                     mainHandler.post(() -> {
                         if (!activityDestroyed && !isFinishing() && !isDestroyed()) {
                             applyLoadedSites(groups);
                         }
+                    });
+                });
+            }
+
+            @Override
+            public void onSiteMoveToGroup(Site site, SiteGroup targetGroup) {
+                if (site == null || targetGroup == null) return;
+                final int sid = site.sid;
+                final int targetGid = targetGroup.gid;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
+                    siteHolder.beginTransaction();
+                    try {
+                        List<Pair<SiteGroup, List<Site>>> currentGroups = siteHolder.getSites();
+                        Site dbSite = null;
+                        int maxIndex = 0;
+                        for (Pair<SiteGroup, List<Site>> pair : currentGroups) {
+                            if (pair.first != null && pair.first.gid == targetGid && pair.second != null) {
+                                for (Site s : pair.second) {
+                                    if (s != null && s.index > maxIndex) maxIndex = s.index;
+                                }
+                                if (pair.second.size() > maxIndex) maxIndex = pair.second.size();
+                            }
+                            if (dbSite == null && pair.second != null) {
+                                for (Site s : pair.second) {
+                                    if (s != null && s.sid == sid) {
+                                        dbSite = s;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (dbSite != null && dbSite.gid != targetGid) {
+                            dbSite.gid = targetGid;
+                            dbSite.index = maxIndex + 1;
+                            siteHolder.updateSite(dbSite);
+                        }
+                        siteHolder.setTransactionSuccessful();
+                    } finally {
+                        siteHolder.endTransaction();
+                    }
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        syncCurrSiteMetadata(groups);
+                        composeController.setSites(groups);
+                        composeController.requestExpandGroup(targetGid);
+                    });
+                });
+            }
+
+            @Override
+            public void onSiteCreateGroupAndMove(Site site, String groupTitle) {
+                if (site == null || groupTitle == null) return;
+                final String trimmedTitle = groupTitle.trim();
+                if (trimmedTitle.isEmpty()) return;
+                final int sid = site.sid;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
+                    int createdGid = -1;
+                    siteHolder.beginTransaction();
+                    try {
+                        List<Pair<SiteGroup, List<Site>>> currentGroups = siteHolder.getSites();
+                        int maxGroupIndex = 0;
+                        Site dbSite = null;
+                        for (Pair<SiteGroup, List<Site>> pair : currentGroups) {
+                            if (pair.first != null && pair.first.index > maxGroupIndex) {
+                                maxGroupIndex = pair.first.index;
+                            }
+                            if (dbSite == null && pair.second != null) {
+                                for (Site s : pair.second) {
+                                    if (s != null && s.sid == sid) {
+                                        dbSite = s;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (currentGroups.size() > maxGroupIndex) {
+                            maxGroupIndex = currentGroups.size();
+                        }
+                        SiteGroup newGroup = new SiteGroup(0, trimmedTitle);
+                        newGroup.index = maxGroupIndex + 1;
+                        createdGid = siteHolder.addSiteGroup(newGroup);
+                        if (createdGid > 0 && dbSite != null) {
+                            dbSite.gid = createdGid;
+                            dbSite.index = 1;
+                            siteHolder.updateSite(dbSite);
+                        }
+                        siteHolder.setTransactionSuccessful();
+                    } finally {
+                        siteHolder.endTransaction();
+                    }
+                    final int targetGid = createdGid;
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        syncCurrSiteMetadata(groups);
+                        composeController.setSites(groups);
+                        if (targetGid > 0) {
+                            composeController.requestExpandGroup(targetGid);
+                        }
+                    });
+                });
+            }
+
+            @Override
+            public void onSiteMoveOrder(Site site, int delta) {
+                if (site == null || delta == 0) return;
+                final int sid = site.sid;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
+                    siteHolder.beginTransaction();
+                    try {
+                        List<Pair<SiteGroup, List<Site>>> currentGroups = siteHolder.getSites();
+                        List<Site> siblings = null;
+                        int pos = -1;
+                        for (Pair<SiteGroup, List<Site>> pair : currentGroups) {
+                            if (pair.second == null) continue;
+                            for (int i = 0; i < pair.second.size(); i++) {
+                                Site s = pair.second.get(i);
+                                if (s != null && s.sid == sid) {
+                                    siblings = new ArrayList<>(pair.second);
+                                    pos = i;
+                                    break;
+                                }
+                            }
+                            if (siblings != null) break;
+                        }
+                        if (siblings != null && pos >= 0) {
+                            int targetPos = pos + delta;
+                            if (targetPos >= 0 && targetPos < siblings.size()) {
+                                java.util.Collections.swap(siblings, pos, targetPos);
+                                for (int i = 0; i < siblings.size(); i++) {
+                                    Site s = siblings.get(i);
+                                    s.index = i + 1;
+                                    siteHolder.updateSiteIndex(s);
+                                }
+                            }
+                        }
+                        siteHolder.setTransactionSuccessful();
+                    } finally {
+                        siteHolder.endTransaction();
+                    }
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        syncCurrSiteMetadata(groups);
+                        composeController.setSites(groups);
+                    });
+                });
+            }
+
+            @Override
+            public void onSiteGroupRename(SiteGroup group, String newTitle) {
+                if (group == null || newTitle == null) return;
+                final String trimmedTitle = newTitle.trim();
+                if (trimmedTitle.isEmpty()) return;
+                final int gid = group.gid;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
+                    siteHolder.beginTransaction();
+                    try {
+                        List<SiteGroup> dbGroups = siteHolder.getGroups();
+                        for (SiteGroup g : dbGroups) {
+                            if (g != null && g.gid == gid) {
+                                g.title = trimmedTitle;
+                                siteHolder.updateSiteGroup(g);
+                                break;
+                            }
+                        }
+                        siteHolder.setTransactionSuccessful();
+                    } finally {
+                        siteHolder.endTransaction();
+                    }
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        composeController.setSites(groups);
+                    });
+                });
+            }
+
+            @Override
+            public void onSiteGroupMoveOrder(SiteGroup group, int delta) {
+                if (group == null || delta == 0) return;
+                final int gid = group.gid;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
+                    siteHolder.beginTransaction();
+                    try {
+                        List<SiteGroup> dbGroups = siteHolder.getGroups();
+                        int pos = -1;
+                        for (int i = 0; i < dbGroups.size(); i++) {
+                            SiteGroup g = dbGroups.get(i);
+                            if (g != null && g.gid == gid) {
+                                pos = i;
+                                break;
+                            }
+                        }
+                        if (pos >= 0) {
+                            int targetPos = pos + delta;
+                            if (targetPos >= 0 && targetPos < dbGroups.size()) {
+                                java.util.Collections.swap(dbGroups, pos, targetPos);
+                                for (int i = 0; i < dbGroups.size(); i++) {
+                                    SiteGroup g = dbGroups.get(i);
+                                    g.index = i + 1;
+                                    siteHolder.updateSiteGroupIndex(g);
+                                }
+                            }
+                        }
+                        siteHolder.setTransactionSuccessful();
+                    } finally {
+                        siteHolder.endTransaction();
+                    }
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        composeController.setSites(groups);
                     });
                 });
             }
@@ -316,6 +541,7 @@ public class MainActivity extends BaseActivity {
                 final boolean needReselect = currentDeleted;
                 dbExecutor.execute(() -> {
                     if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
                     siteHolder.deleteSiteGroup(group);
                     final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
                     mainHandler.post(() -> {
@@ -539,6 +765,20 @@ public class MainActivity extends BaseActivity {
         }
         if (siteTagHolder == null) {
             siteTagHolder = new SiteTagHolder(getApplicationContext());
+        }
+    }
+
+    private void syncCurrSiteMetadata(List<Pair<SiteGroup, List<Site>>> groups) {
+        if (currSite == null || groups == null) return;
+        for (Pair<SiteGroup, List<Site>> pair : groups) {
+            if (pair.second == null) continue;
+            for (Site s : pair.second) {
+                if (s != null && s.sid == currSite.sid) {
+                    currSite.gid = s.gid;
+                    currSite.index = s.index;
+                    return;
+                }
+            }
         }
     }
 

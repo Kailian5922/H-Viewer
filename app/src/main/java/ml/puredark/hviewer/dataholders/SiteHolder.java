@@ -113,6 +113,9 @@ public class SiteHolder {
         if (item == null) return;
         ContentValues contentValues = new ContentValues();
         contentValues.put("`index`", item.index);
+        if (item.gid > 0) {
+            contentValues.put("`gid`", item.gid);
+        }
         dbHelper.update(dbName, contentValues, "sid = ?",
                 new String[]{item.sid + ""});
     }
@@ -140,24 +143,29 @@ public class SiteHolder {
     public List<Pair<SiteGroup, List<Site>>> getSites() {
         List<Pair<SiteGroup, List<Site>>> siteGroups = new ArrayList<>();
 
-        Cursor groupCursor = dbHelper.query("SELECT * FROM " + groupDbName + " ORDER BY `index` ASC");
+        Cursor groupCursor = dbHelper.query("SELECT * FROM " + groupDbName + " ORDER BY `index` ASC, `gid` ASC");
         if (groupCursor == null) return siteGroups;
 
         try {
             Gson gson = gson();
+            int groupTitleCol = groupCursor.getColumnIndex("title");
+            int groupIdxCol = groupCursor.getColumnIndex("index");
             while (groupCursor.moveToNext()) {
-                int i = groupCursor.getColumnIndex("title");
                 int gid = groupCursor.getInt(0);
-                if (i >= 0) {
-                    String title = groupCursor.getString(i);
+                if (groupTitleCol >= 0) {
+                    String title = groupCursor.getString(groupTitleCol);
                     SiteGroup group = new SiteGroup(gid, title);
+                    if (groupIdxCol >= 0) {
+                        group.index = groupCursor.getInt(groupIdxCol);
+                    }
 
                     List<Site> sites = new ArrayList<>();
-                    Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `gid` = ? ORDER BY `index` ASC",
+                    Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `gid` = ? ORDER BY `index` ASC, `sid` ASC",
                             String.valueOf(gid));
                     if (cursor != null) {
                         try {
                             int j = cursor.getColumnIndex("json");
+                            int siteIdxCol = cursor.getColumnIndex("index");
                             while (cursor.moveToNext()) {
                                 int id = cursor.getInt(0);
                                 if (j >= 0) {
@@ -165,6 +173,10 @@ public class SiteHolder {
                                     Site site = (json != null) ? gson.fromJson(json, Site.class) : null;
                                     if (site != null) {
                                         site.sid = id;
+                                        site.gid = gid;
+                                        if (siteIdxCol >= 0) {
+                                            site.index = cursor.getInt(siteIdxCol);
+                                        }
                                         ml.puredark.hviewer.http.ImageHeaderRegistry.register(site);
                                         sites.add(site);
                                     }
@@ -187,16 +199,20 @@ public class SiteHolder {
     public List<SiteGroup> getGroups() {
         List<SiteGroup> siteGroups = new ArrayList<>();
 
-        Cursor groupCursor = dbHelper.query("SELECT * FROM " + groupDbName + " ORDER BY `index` ASC");
+        Cursor groupCursor = dbHelper.query("SELECT * FROM " + groupDbName + " ORDER BY `index` ASC, `gid` ASC");
         if (groupCursor == null) return siteGroups;
 
         try {
             int i = groupCursor.getColumnIndex("title");
+            int idxCol = groupCursor.getColumnIndex("index");
             while (groupCursor.moveToNext()) {
                 int gid = groupCursor.getInt(0);
                 if (i >= 0) {
                     String title = groupCursor.getString(i);
                     SiteGroup group = new SiteGroup(gid, title);
+                    if (idxCol >= 0) {
+                        group.index = groupCursor.getInt(idxCol);
+                    }
                     siteGroups.add(group);
                 }
             }
@@ -224,12 +240,17 @@ public class SiteHolder {
 
     public SiteGroup getGroupByTitle(String title) {
         if (title == null) return null;
-        Cursor cursor = dbHelper.query("SELECT * FROM " + groupDbName + " WHERE `title` = ? ORDER BY `index` ASC LIMIT 1", title);
+        Cursor cursor = dbHelper.query("SELECT * FROM " + groupDbName + " WHERE `title` = ? ORDER BY `index` ASC, `gid` ASC LIMIT 1", title);
         if (cursor == null) return null;
         try {
             if (cursor.moveToNext()) {
                 int gid = cursor.getInt(0);
-                return new SiteGroup(gid, title);
+                SiteGroup group = new SiteGroup(gid, title);
+                int idxCol = cursor.getColumnIndex("index");
+                if (idxCol >= 0) {
+                    group.index = cursor.getInt(idxCol);
+                }
+                return group;
             }
             return null;
         } finally {
@@ -238,13 +259,18 @@ public class SiteHolder {
     }
 
     public SiteGroup getGroupById(int gid) {
-        Cursor cursor = dbHelper.query("SELECT * FROM " + groupDbName + " WHERE `gid` = ? ORDER BY `index` ASC LIMIT 1",
+        Cursor cursor = dbHelper.query("SELECT * FROM " + groupDbName + " WHERE `gid` = ? ORDER BY `index` ASC, `gid` ASC LIMIT 1",
                 String.valueOf(gid));
         if (cursor == null) return null;
         try {
             if (cursor.moveToNext()) {
                 String title = cursor.getString(1);
-                return new SiteGroup(gid, title);
+                SiteGroup group = new SiteGroup(gid, title);
+                int idxCol = cursor.getColumnIndex("index");
+                if (idxCol >= 0) {
+                    group.index = cursor.getInt(idxCol);
+                }
+                return group;
             }
             return null;
         } finally {
@@ -261,17 +287,21 @@ public class SiteHolder {
 
     public Site getSiteByTitle(String title) {
         if (title == null) return null;
-        Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `title` = ? ORDER BY `index` ASC LIMIT 1", title);
+        Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `title` = ? ORDER BY `index` ASC, `sid` ASC LIMIT 1", title);
         if (cursor == null) return null;
         try {
             if (cursor.moveToNext()) {
                 int j = cursor.getColumnIndex("json");
+                int gidCol = cursor.getColumnIndex("gid");
+                int idxCol = cursor.getColumnIndex("index");
                 int id = cursor.getInt(0);
                 if (j >= 0) {
                     String json = cursor.getString(j);
                     Site site = (json != null) ? gson().fromJson(json, Site.class) : null;
                     if (site != null) {
                         site.sid = id;
+                        if (gidCol >= 0) site.gid = cursor.getInt(gidCol);
+                        if (idxCol >= 0) site.index = cursor.getInt(idxCol);
                     }
                     return site;
                 }

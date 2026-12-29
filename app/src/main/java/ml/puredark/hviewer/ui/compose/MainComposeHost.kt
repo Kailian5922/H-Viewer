@@ -41,6 +41,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,8 +56,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +73,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -104,6 +112,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,11 +144,18 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil
  */
 object MainComposeHost {
 
+    data class ExpandGroupEvent(val gid: Int, val seq: Long)
+
     interface Callbacks {
         fun onSelectSite(site: Site)
         fun onSiteLogin(site: Site)
         fun onSiteEdit(site: Site)
         fun onSiteDelete(site: Site)
+        fun onSiteMoveToGroup(site: Site, targetGroup: SiteGroup)
+        fun onSiteCreateGroupAndMove(site: Site, groupTitle: String)
+        fun onSiteMoveOrder(site: Site, delta: Int)
+        fun onSiteGroupRename(group: SiteGroup, newTitle: String)
+        fun onSiteGroupMoveOrder(group: SiteGroup, delta: Int)
         fun onSiteGroupDelete(group: SiteGroup)
         fun onSelectCategory(category: Category)
         fun onCollectionClick(collection: Collection)
@@ -180,6 +196,14 @@ object MainComposeHost {
         val collections = mutableStateListOf<Collection>()
         val coverOverrides = mutableStateMapOf<Int, String>()
         val headlessWebView = mutableStateOf<WebView?>(null)
+        val expandGroupEvent = mutableStateOf<ExpandGroupEvent?>(null)
+        private var expandGroupSeq = 0L
+
+        fun requestExpandGroup(gid: Int) {
+            if (gid <= 0) return
+            expandGroupSeq++
+            expandGroupEvent.value = ExpandGroupEvent(gid, expandGroupSeq)
+        }
 
         fun setSites(groups: List<Pair<SiteGroup, List<Site>>>) {
             siteGroups.clear()
@@ -375,9 +399,9 @@ private fun MainScreen(
     // trips PrivacyGuard's blur cover and blacks out the page behind.
     var siteActionsTarget by remember { mutableStateOf<Site?>(null) }
     var siteDeleteTarget by remember { mutableStateOf<Site?>(null) }
-    // Long-press a drawer group header to delete the group together
-    // with its sites; carries the site count for the confirm message.
-    var groupDeleteTarget by remember { mutableStateOf<Pair<SiteGroup, Int>?>(null) }
+    // Long-press a drawer group header for rename / reorder / delete
+    // inside the same in-window sheet.
+    var groupActionsTarget by remember { mutableStateOf<SiteGroup?>(null) }
     var lastGroupLongClickAt by remember { mutableStateOf(0L) }
     // A long press must never also select the site (that reloads its home
     // page and kicks the user out of the current category/scroll).
@@ -406,6 +430,22 @@ private fun MainScreen(
             )
         }
     }
+    val ensureGroupExpanded: (Int) -> Unit = remember(context) {
+        { gid ->
+            if (collapsedGroups.remove(gid) != null) {
+                SharedPreferencesUtil.saveData(
+                    context,
+                    KEY_DRAWER_COLLAPSED_GROUPS,
+                    collapsedGroups.keys.joinToString(","),
+                )
+            }
+        }
+    }
+    LaunchedEffect(controller.expandGroupEvent.value) {
+        controller.expandGroupEvent.value?.let { ev ->
+            ensureGroupExpanded(ev.gid)
+        }
+    }
 
     val isSiteDrawerVisible by remember { derivedStateOf { drawerState.offset.value > 0f } }
     Box(
@@ -416,7 +456,7 @@ private fun MainScreen(
                 enabled = {
                     !categoryDrawerState.isOpen &&
                         siteActionsTarget == null && siteDeleteTarget == null &&
-                        groupDeleteTarget == null
+                        groupActionsTarget == null
                 },
                 scope = scope,
             ),
@@ -853,9 +893,9 @@ private fun MainScreen(
             collapsedGroups = collapsedGroups,
             onToggleGroup = toggleGroupCollapsed,
             onGroupLongClick = remember {
-                { group, count ->
+                { group ->
                     lastGroupLongClickAt = System.currentTimeMillis()
-                    groupDeleteTarget = Pair(group, count)
+                    groupActionsTarget = group
                 }
             },
             canGroupClick = remember { { System.currentTimeMillis() - lastGroupLongClickAt > 800 } },
@@ -888,8 +928,25 @@ private fun MainScreen(
     // scope used for the right-edge category drawer, which mirrored
     // the sheet layout) and keep the sidebar open behind them.
     siteActionsTarget?.let { site ->
+        var currentGroupGid = site.gid
+        var canMoveUp = false
+        var canMoveDown = false
+        for (pair in controller.siteGroups) {
+            val sites = pair.second ?: continue
+            val idx = sites.indexOfFirst { it.sid == site.sid }
+            if (idx >= 0) {
+                currentGroupGid = pair.first.gid
+                canMoveUp = idx > 0
+                canMoveDown = idx < sites.size - 1
+                break
+            }
+        }
         SiteActionsSheet(
             site = site,
+            siteGroups = controller.siteGroups,
+            currentGroupGid = currentGroupGid,
+            canMoveUp = canMoveUp,
+            canMoveDown = canMoveDown,
             onDismiss = { siteActionsTarget = null },
             onLogin = {
                 siteActionsTarget = null
@@ -898,6 +955,23 @@ private fun MainScreen(
             onEdit = {
                 siteActionsTarget = null
                 scope.launch { drawerState.close(); callbacks.onSiteEdit(site) }
+            },
+            onMoveToGroup = { targetGroup ->
+                siteActionsTarget = null
+                ensureGroupExpanded(targetGroup.gid)
+                callbacks.onSiteMoveToGroup(site, targetGroup)
+            },
+            onCreateGroupAndMove = { title ->
+                siteActionsTarget = null
+                callbacks.onSiteCreateGroupAndMove(site, title)
+            },
+            onMoveUp = {
+                siteActionsTarget = null
+                callbacks.onSiteMoveOrder(site, -1)
+            },
+            onMoveDown = {
+                siteActionsTarget = null
+                callbacks.onSiteMoveOrder(site, 1)
             },
             onDelete = {
                 siteActionsTarget = null
@@ -916,14 +990,33 @@ private fun MainScreen(
             },
         )
     }
-    groupDeleteTarget?.let { target ->
-        GroupDeleteConfirmSheet(
-            group = target.first,
-            siteCount = target.second,
-            onDismiss = { groupDeleteTarget = null },
-            onConfirm = {
-                groupDeleteTarget = null
-                callbacks.onSiteGroupDelete(target.first)
+    groupActionsTarget?.let { group ->
+        val groupIdx = controller.siteGroups.indexOfFirst { it.first.gid == group.gid }
+        val resolvedGroup = if (groupIdx >= 0) controller.siteGroups[groupIdx].first else group
+        val siteCount = if (groupIdx >= 0) controller.siteGroups[groupIdx].second?.size ?: 0 else 0
+        val canMoveUp = groupIdx > 0
+        val canMoveDown = groupIdx >= 0 && groupIdx < controller.siteGroups.size - 1
+        GroupActionsSheet(
+            group = resolvedGroup,
+            siteCount = siteCount,
+            canMoveUp = canMoveUp,
+            canMoveDown = canMoveDown,
+            onDismiss = { groupActionsTarget = null },
+            onRename = { newTitle ->
+                groupActionsTarget = null
+                callbacks.onSiteGroupRename(resolvedGroup, newTitle)
+            },
+            onMoveUp = {
+                groupActionsTarget = null
+                callbacks.onSiteGroupMoveOrder(resolvedGroup, -1)
+            },
+            onMoveDown = {
+                groupActionsTarget = null
+                callbacks.onSiteGroupMoveOrder(resolvedGroup, 1)
+            },
+            onDelete = {
+                groupActionsTarget = null
+                callbacks.onSiteGroupDelete(resolvedGroup)
             },
         )
     }
@@ -938,7 +1031,7 @@ private fun SiteDrawerContent(
     currentSiteId: Int,
     collapsedGroups: Map<Int, Boolean>,
     onToggleGroup: (Int) -> Unit,
-    onGroupLongClick: (SiteGroup, Int) -> Unit,
+    onGroupLongClick: (SiteGroup) -> Unit,
     canGroupClick: () -> Boolean,
     onSelectSite: (Site) -> Unit,
     onSiteLongClick: (Site) -> Unit,
@@ -968,11 +1061,11 @@ private fun SiteDrawerContent(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
-                siteGroups.forEachIndexed { groupIdx, pair ->
+                siteGroups.forEach { pair ->
                     val group = pair.first
                     val sites = pair.second ?: emptyList()
                     val collapsed = collapsedGroups[group.gid] == true
-                    item(key = "sg_${groupIdx}_${group.gid}", contentType = "site_group") {
+                    item(key = "sg_${group.gid}", contentType = "site_group") {
                         Column {
                             val chevronState = animateFloatAsState(
                                 targetValue = if (collapsed) -90f else 0f,
@@ -989,7 +1082,7 @@ private fun SiteDrawerContent(
                                             if (canGroupClick()) onToggleGroup(group.gid)
                                         },
                                         onLongClick = {
-                                            onGroupLongClick(group, sites.size)
+                                            onGroupLongClick(group)
                                         },
                                     )
                                     .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -1088,8 +1181,12 @@ private fun SiteDrawerContent(
  * window focus never leaves (no PrivacyGuard blur cover).
  */
 @Composable
-private fun SiteSheetScrim(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    BackHandler(onBack = onDismiss)
+private fun SiteSheetScrim(
+    onDismiss: () -> Unit,
+    onBack: () -> Unit = onDismiss,
+    content: @Composable () -> Unit,
+) {
+    BackHandler(onBack = onBack)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Box(
         modifier = Modifier
@@ -1101,6 +1198,7 @@ private fun SiteSheetScrim(onDismiss: () -> Unit, content: @Composable () -> Uni
                 onClick = onDismiss,
             )
             .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 12.dp, vertical = 16.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -1116,16 +1214,114 @@ private fun SiteSheetScrim(onDismiss: () -> Unit, content: @Composable () -> Uni
     }
 }
 
+private enum class SiteSheetMode {
+    Actions,
+    MoveGroupPicker,
+    CreateGroupAndMove,
+}
+
+private enum class GroupSheetMode {
+    Actions,
+    Rename,
+    ConfirmDelete,
+}
+
+@Composable
+private fun SheetHeaderRow(
+    title: String,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
+    val ext = HViewerTheme.extendedColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(ext.oiFill)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = HViewerIcons.ArrowBack,
+                    contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(ext.oiFill)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = HViewerIcons.Close,
+                contentDescription = "关闭",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun SiteActionsSheet(
     site: Site,
+    siteGroups: List<Pair<SiteGroup, List<Site>>>,
+    currentGroupGid: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onDismiss: () -> Unit,
     onLogin: () -> Unit,
     onEdit: () -> Unit,
+    onMoveToGroup: (SiteGroup) -> Unit,
+    onCreateGroupAndMove: (String) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val ext = HViewerTheme.extendedColors
-    SiteSheetScrim(onDismiss = onDismiss) {
+    var mode by remember(site.sid) { mutableStateOf(SiteSheetMode.Actions) }
+    var newGroupTitle by remember(site.sid) { mutableStateOf("") }
+    var inputError by remember(site.sid) { mutableStateOf<String?>(null) }
+
+    val handleBack: () -> Unit = {
+        when (mode) {
+            SiteSheetMode.Actions -> onDismiss()
+            SiteSheetMode.MoveGroupPicker -> mode = SiteSheetMode.Actions
+            SiteSheetMode.CreateGroupAndMove -> mode = SiteSheetMode.MoveGroupPicker
+        }
+    }
+
+    val submitNewGroup: () -> Unit = {
+        val trimmed = newGroupTitle.trim()
+        if (trimmed.isEmpty()) {
+            inputError = "请输入分组名称"
+        } else {
+            onCreateGroupAndMove(trimmed)
+        }
+    }
+
+    SiteSheetScrim(onDismiss = onDismiss, onBack = handleBack) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = ext.oiSurface,
@@ -1137,43 +1333,153 @@ private fun SiteActionsSheet(
                     .fillMaxWidth()
                     .padding(20.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = site.title ?: "站点",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(ext.oiFill)
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = HViewerIcons.Close,
-                            contentDescription = "关闭",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                when (mode) {
+                    SiteSheetMode.Actions -> {
+                        SheetHeaderRow(
+                            title = site.title ?: "站点",
+                            onDismiss = onDismiss,
+                        )
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SiteActionRow(HViewerIcons.Fingerprint, "登录", onLogin)
+                            SiteActionRow(HViewerIcons.Code, "编辑站点", onEdit)
+                            SiteActionRow(
+                                HViewerIcons.Folder, "移动到分组",
+                                onClick = { mode = SiteSheetMode.MoveGroupPicker },
+                            )
+                            if (canMoveUp) {
+                                SiteActionRow(HViewerIcons.ExpandLess, "上移", onMoveUp)
+                            }
+                            if (canMoveDown) {
+                                SiteActionRow(HViewerIcons.ExpandMore, "下移", onMoveDown)
+                            }
+                            SiteActionRow(
+                                HViewerIcons.DeleteOutline, "删除站点", onDelete,
+                                danger = true,
+                            )
+                        }
+                    }
+                    SiteSheetMode.MoveGroupPicker -> {
+                        SheetHeaderRow(
+                            title = "移动到分组",
+                            onDismiss = onDismiss,
+                            onBack = { mode = SiteSheetMode.Actions },
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            siteGroups.forEach { pair ->
+                                val g = pair.first
+                                val count = pair.second?.size ?: 0
+                                val isCurrent = g.gid == currentGroupGid
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else ext.oiFill,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            if (isCurrent) onDismiss()
+                                            else onMoveToGroup(g)
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = HViewerIcons.Folder,
+                                            contentDescription = null,
+                                            tint = if (isCurrent) ext.oiSelectedText else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            text = g.title ?: "未分组",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (isCurrent) ext.oiSelectedText else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isCurrent) ext.oiSelectedText.copy(alpha = 0.8f)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (isCurrent) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Icon(
+                                                imageVector = HViewerIcons.Check,
+                                                contentDescription = "当前分组",
+                                                tint = ext.oiSelectedText,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        SiteActionRow(
+                            icon = HViewerIcons.Add,
+                            label = "+ 新建分组并移入",
+                            onClick = {
+                                newGroupTitle = ""
+                                inputError = null
+                                mode = SiteSheetMode.CreateGroupAndMove
+                            },
                         )
                     }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SiteActionRow(HViewerIcons.Fingerprint, "登录", onLogin)
-                    SiteActionRow(HViewerIcons.Code, "编辑站点", onEdit)
-                    SiteActionRow(
-                        HViewerIcons.DeleteOutline, "删除站点", onDelete,
-                        danger = true,
-                    )
+                    SiteSheetMode.CreateGroupAndMove -> {
+                        SheetHeaderRow(
+                            title = "新建分组并移入",
+                            onDismiss = onDismiss,
+                            onBack = { mode = SiteSheetMode.MoveGroupPicker },
+                        )
+                        Text(
+                            text = "将「${site.title ?: "站点"}」移入新建分组",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                        OutlinedTextField(
+                            value = newGroupTitle,
+                            onValueChange = {
+                                newGroupTitle = it
+                                if (inputError != null) inputError = null
+                            },
+                            placeholder = { Text("输入分组名称") },
+                            singleLine = true,
+                            isError = inputError != null,
+                            supportingText = inputError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitNewGroup() }),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = ext.oiFill,
+                                unfocusedContainerColor = ext.oiFill,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SheetFooterButtons(
+                            cancelText = "返回",
+                            confirmText = "创建并移入",
+                            onCancel = { mode = SiteSheetMode.MoveGroupPicker },
+                            onConfirm = submitNewGroup,
+                        )
+                    }
                 }
             }
         }
@@ -1269,16 +1575,42 @@ private fun SiteDeleteConfirmSheet(
 }
 
 @Composable
-private fun GroupDeleteConfirmSheet(
+private fun GroupActionsSheet(
     group: SiteGroup,
     siteCount: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onRename: (String) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDelete: () -> Unit,
 ) {
-    SiteSheetScrim(onDismiss = onDismiss) {
+    val ext = HViewerTheme.extendedColors
+    var mode by remember(group.gid) { mutableStateOf(GroupSheetMode.Actions) }
+    var renameText by remember(group.gid) { mutableStateOf(group.title ?: "") }
+    var renameError by remember(group.gid) { mutableStateOf<String?>(null) }
+
+    val handleBack: () -> Unit = {
+        if (mode == GroupSheetMode.Actions) onDismiss()
+        else mode = GroupSheetMode.Actions
+    }
+
+    val submitRename: () -> Unit = {
+        val trimmed = renameText.trim()
+        if (trimmed.isEmpty()) {
+            renameError = "请输入分组名称"
+        } else if (trimmed == (group.title ?: "")) {
+            onDismiss()
+        } else {
+            onRename(trimmed)
+        }
+    }
+
+    SiteSheetScrim(onDismiss = onDismiss, onBack = handleBack) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = HViewerTheme.extendedColors.oiSurface,
+            color = ext.oiSurface,
             tonalElevation = 2.dp,
             modifier = Modifier.sheetEnter().fillMaxWidth(),
         ) {
@@ -1287,38 +1619,102 @@ private fun GroupDeleteConfirmSheet(
                     .fillMaxWidth()
                     .padding(20.dp),
             ) {
-                Text(
-                    text = "删除分类",
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = 16.dp),
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = HViewerTheme.extendedColors.oiFill,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = if (siteCount > 0) {
-                            "确定要删除分类「${group.title ?: "未分组"}」吗？" +
-                                "里面的 $siteCount 个站点也会一起删除，删除后无法恢复。"
-                        } else {
-                            "确定要删除空分类「${group.title ?: "未分组"}」吗？删除后无法恢复。"
-                        },
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp, lineHeight = 20.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
+                when (mode) {
+                    GroupSheetMode.Actions -> {
+                        SheetHeaderRow(
+                            title = group.title ?: "未分组",
+                            onDismiss = onDismiss,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SiteActionRow(
+                                HViewerIcons.Code, "重命名分组",
+                                onClick = {
+                                    renameText = group.title ?: ""
+                                    renameError = null
+                                    mode = GroupSheetMode.Rename
+                                },
+                            )
+                            if (canMoveUp) {
+                                SiteActionRow(HViewerIcons.ExpandLess, "上移分组", onMoveUp)
+                            }
+                            if (canMoveDown) {
+                                SiteActionRow(HViewerIcons.ExpandMore, "下移分组", onMoveDown)
+                            }
+                            SiteActionRow(
+                                HViewerIcons.DeleteOutline, "删除分组",
+                                onClick = { mode = GroupSheetMode.ConfirmDelete },
+                                danger = true,
+                            )
+                        }
+                    }
+                    GroupSheetMode.Rename -> {
+                        SheetHeaderRow(
+                            title = "重命名分组",
+                            onDismiss = onDismiss,
+                            onBack = { mode = GroupSheetMode.Actions },
+                        )
+                        OutlinedTextField(
+                            value = renameText,
+                            onValueChange = {
+                                renameText = it
+                                if (renameError != null) renameError = null
+                            },
+                            placeholder = { Text("输入分组名称") },
+                            singleLine = true,
+                            isError = renameError != null,
+                            supportingText = renameError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitRename() }),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = ext.oiFill,
+                                unfocusedContainerColor = ext.oiFill,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SheetFooterButtons(
+                            cancelText = "取消",
+                            confirmText = "保存",
+                            onCancel = { mode = GroupSheetMode.Actions },
+                            onConfirm = submitRename,
+                        )
+                    }
+                    GroupSheetMode.ConfirmDelete -> {
+                        SheetHeaderRow(
+                            title = "删除分组",
+                            onDismiss = onDismiss,
+                            onBack = { mode = GroupSheetMode.Actions },
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ext.oiFill,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (siteCount > 0) {
+                                    "确定要删除分组「${group.title ?: "未分组"}」吗？" +
+                                        "里面的 $siteCount 个站点也会一起删除，删除后无法恢复。"
+                                } else {
+                                    "确定要删除空分组「${group.title ?: "未分组"}」吗？删除后无法恢复。"
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp, lineHeight = 20.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            )
+                        }
+                        SheetFooterButtons(
+                            cancelText = "取消",
+                            confirmText = "删除",
+                            destructive = true,
+                            onCancel = { mode = GroupSheetMode.Actions },
+                            onConfirm = onDelete,
+                        )
+                    }
                 }
-                SheetFooterButtons(
-                    cancelText = "取消",
-                    confirmText = "删除",
-                    destructive = true,
-                    onCancel = onDismiss,
-                    onConfirm = onConfirm,
-                )
             }
         }
     }
