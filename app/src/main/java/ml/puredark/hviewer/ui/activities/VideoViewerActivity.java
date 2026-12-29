@@ -7,8 +7,8 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
-import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,9 +20,9 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import com.gc.materialdesign.views.ProgressBarCircularIndeterminate;
 import com.shuyu.gsyvideoplayer.GSYPreViewManager;
 import com.shuyu.gsyvideoplayer.GSYVideoPlayer;
 import com.shuyu.gsyvideoplayer.utils.OrientationUtils;
@@ -55,13 +55,15 @@ import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_OTHERPLAYER
 
 public class VideoViewerActivity extends BaseActivity {
 
-    android.widget.FrameLayout coordinatorLayout;
     WebView webView;
-    View progressBar;
     private ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller composeController;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean activityDestroyed = false;
 
     private OrientationUtils orientationUtils;
     private StandardGSYVideoPlayer videoPlayer;
+    private View customView = null;
+    private WebChromeClient.CustomViewCallback customViewCallback = null;
 
     private Video video;
 
@@ -81,9 +83,7 @@ public class VideoViewerActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        coordinatorLayout = new android.widget.FrameLayout(this);
         webView = new WebView(this);
-        progressBar = new View(this);
         composeController = new ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller(this);
         composeController.attach(webView, null);
         MDStatusBarCompat.setImageTransparent(this);
@@ -138,7 +138,6 @@ public class VideoViewerActivity extends BaseActivity {
             String path = android.net.Uri.parse(localVideo).getPath();
             if (videoPlayer != null && path != null) {
                 webView.setVisibility(View.GONE);
-                coordinatorLayout.setBackgroundColor(0xFF000000);
                 composeController.getShowPlayer().setValue(true);
                 videoPlayer.setVisibility(View.VISIBLE);
                 videoPlayer.setUp(path, false, null, "");
@@ -206,7 +205,6 @@ public class VideoViewerActivity extends BaseActivity {
         settings.setSupportMultipleWindows(true);
         if (embedVideo) {
             webView.setBackgroundColor(0xFF000000);
-            coordinatorLayout.setBackgroundColor(0xFF000000);
         } else {
             webView.setBackgroundColor(0); // 设置背景色
             webView.getBackground().setAlpha(0); // 设置填充透明度 范围：0-255
@@ -228,7 +226,7 @@ public class VideoViewerActivity extends BaseActivity {
                 }
                 if (!mLoaded || url.contains(".mp4") || url.contains(".webm") || url.contains(".m3u8") || url.contains(".sdp")) {
                     Logger.d("VideoViewerActivity", "shouldOverrideUrlLoading: true");
-                    webView.loadUrl(url);
+                    view.loadUrl(url);
                 } else {
                     Logger.d("VideoViewerActivity", "shouldOverrideUrlLoading: false");
                 }
@@ -243,24 +241,24 @@ public class VideoViewerActivity extends BaseActivity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                composeController.getLoading().setValue(true);
+                if (composeController != null) composeController.getLoading().setValue(true);
                 super.onPageStarted(view, url, favicon);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                composeController.getLoading().setValue(false);
+                if (composeController != null) composeController.getLoading().setValue(false);
                 mLoaded = true;
-                Logger.d("VideoViewerActivity", "onPageFinished: "+url);
-                new Handler().postDelayed(()->{
-                    Logger.d("VideoViewerActivity", "onPageFinished: "+url);
-                }, 5000);
+                Logger.d("VideoViewerActivity", "onPageFinished: " + url);
                 super.onPageFinished(view, url);
             }
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
                 Logger.d("VideoViewerActivity", "shouldInterceptRequest:" + url);
+                if (activityDestroyed) {
+                    return super.shouldInterceptRequest(view, url);
+                }
                 if (embedVideo && isEmbedDocument(url)) {
                     // 跨域 iframe 无法从壳页面注入 CSS，拦截 embed 文档注入样式：
                     // 黑底、缩小 JWPlayer 大播放按钮、预览图不偏移。失败返回 null 走正常加载。
@@ -272,7 +270,10 @@ public class VideoViewerActivity extends BaseActivity {
                     Logger.d("VideoViewerActivity", "Intercepted video");
                     if (VIDEO_IJKPLAYER.equals(videoPlayerType) && DynamicIjkLibLoader.isLibrariesDownloaded()) {
                         try {
-                            runOnUiThread(() -> {
+                            mainHandler.post(() -> {
+                                if (activityDestroyed || isFinishing() || isDestroyed() || videoPlayer == null) {
+                                    return;
+                                }
                                 composeController.getShowPlayer().setValue(true);
                                 videoPlayer.setVisibility(View.VISIBLE);
                                 boolean isCache = !(url.contains(".m3u8") || url.contains(".sdp"));
@@ -287,29 +288,30 @@ public class VideoViewerActivity extends BaseActivity {
                             e.printStackTrace();
                         }
                     } else if (VIDEO_OTHERPLAYER.equals(videoPlayerType)) {
-                        try {
-                            Intent intent = new Intent(Intent.ACTION_VIEW);
-                            intent.setDataAndType(Uri.parse(url), "video/*");
-                            startActivity(intent);
-                            finish();
-                            return new WebResourceResponse(null, null, null);
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
+                        mainHandler.post(() -> {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) {
+                                return;
+                            }
+                            try {
+                                Intent intent = new Intent(Intent.ACTION_VIEW);
+                                intent.setDataAndType(Uri.parse(url), "video/*");
+                                startActivity(intent);
+                                finish();
+                            } catch (Exception e) {
+                                e.printStackTrace();
+                            }
+                        });
+                        return new WebResourceResponse(null, null, null);
                     }
                 }
                 return super.shouldInterceptRequest(view, url);//正常加载
             }
         });
         webView.setWebChromeClient(new WebChromeClient() {
-            private View myView = null;
-            private CustomViewCallback myCallback = null;
-
             @Override
             public void onCloseWindow(WebView window) {
                 super.onCloseWindow(window);
             }
-
 
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog,
@@ -324,47 +326,77 @@ public class VideoViewerActivity extends BaseActivity {
 
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (myCallback != null) {
-                    myCallback.onCustomViewHidden();
-                    myCallback = null;
+                if (customView != null) {
+                    if (callback != null) callback.onCustomViewHidden();
                     return;
                 }
-                ViewGroup parent = (ViewGroup) webView.getParent();
-                parent.removeView(webView);
-                parent.addView(view);
-                myView = view;
-                view.getLayoutParams().width = ViewGroup.LayoutParams.MATCH_PARENT;
-                view.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
-                myCallback = callback;
+                View decor = getWindow().getDecorView();
+                if (!(decor instanceof ViewGroup) || view == null) {
+                    if (callback != null) callback.onCustomViewHidden();
+                    return;
+                }
+                customView = view;
+                customViewCallback = callback;
+                ((ViewGroup) decor).addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
                 showStatus(false);
                 //设置横屏
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
             }
 
+            @Override
             public void onHideCustomView() {
-                if (myView != null) {
-                    if (myCallback != null) {
-                        myCallback.onCustomViewHidden();
-                        myCallback = null;
-                    }
-                    ViewGroup parent = (ViewGroup) myView.getParent();
-                    parent.removeView(myView);
-                    parent.addView(webView);
-                    myView = null;
-                }
-                showStatus(true);
-                // 设置竖屏
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                hideCustomView();
             }
         });
+    }
+
+    private boolean hideCustomView() {
+        if (customView == null) return false;
+        if (customViewCallback != null) {
+            try {
+                customViewCallback.onCustomViewHidden();
+            } catch (Throwable ignored) {}
+            customViewCallback = null;
+        }
+        android.view.ViewParent parent = customView.getParent();
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(customView);
+        }
+        customView = null;
+        showStatus(true);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        return true;
+    }
+
+    private void destroyWebView() {
+        if (composeController != null) {
+            composeController.getWebViewRef().setValue(null);
+        }
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.loadUrl("about:blank");
+                webView.setWebViewClient(null);
+                webView.setWebChromeClient(null);
+                android.view.ViewParent parent = webView.getParent();
+                if (parent instanceof ViewGroup) {
+                    ((ViewGroup) parent).removeView(webView);
+                }
+                webView.removeAllViews();
+                webView.destroy();
+            } catch (Throwable ignored) {}
+            webView = null;
+        }
     }
 
     private void initVideoPlayer() {
         if (VIDEO_IJKPLAYER.equals(videoPlayerType) && DynamicIjkLibLoader.isLibrariesDownloaded()) {
             videoPlayer = new StandardGSYVideoPlayer(this);
-            CoordinatorLayout.LayoutParams layoutParams = new CoordinatorLayout.LayoutParams(
-                    CoordinatorLayout.LayoutParams.MATCH_PARENT,
-                    CoordinatorLayout.LayoutParams.MATCH_PARENT);
+            FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT);
             videoPlayer.setLayoutParams(layoutParams);
             composeController.getPlayerRef().setValue(videoPlayer);
             videoPlayer.setVisibility(View.GONE);
@@ -399,12 +431,8 @@ public class VideoViewerActivity extends BaseActivity {
                 public void onPrepared(String url, Object... objects) {
                     super.onPrepared(url, objects);
                     //开始播放了才能旋转和全屏
-                    orientationUtils.setEnable(true);
-                    if (webView != null) {
-                        webView.removeAllViews();
-                        webView.destroy();
-                        webView = null;
-                    }
+                    if (orientationUtils != null) orientationUtils.setEnable(true);
+                    destroyWebView();
                 }
 
                 @Override
@@ -415,7 +443,7 @@ public class VideoViewerActivity extends BaseActivity {
                         return;
                     }
                     composeController.getShowPlayer().setValue(false);
-                    videoPlayer.setVisibility(View.GONE);
+                    if (videoPlayer != null) videoPlayer.setVisibility(View.GONE);
                     shouldInterceptVideo = false;
                     if (webView != null) {
                         webView.reload();
@@ -453,6 +481,7 @@ public class VideoViewerActivity extends BaseActivity {
     // Set-Cookie 写回 CookieManager。任何异常返回 null，WebView 自行正常加载（不弄坏播放）。
     private WebResourceResponse fetchStyledEmbed(String url) {
         HttpURLConnection conn = null;
+        InputStream in = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(10000);
@@ -477,7 +506,7 @@ public class VideoViewerActivity extends BaseActivity {
                     }
                 }
             }
-            InputStream in = conn.getInputStream();
+            in = conn.getInputStream();
             if ("gzip".equalsIgnoreCase(conn.getContentEncoding()))
                 in = new GZIPInputStream(in);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -485,7 +514,6 @@ public class VideoViewerActivity extends BaseActivity {
             int n;
             while ((n = in.read(buf)) != -1)
                 out.write(buf, 0, n);
-            in.close();
             String html = new String(out.toByteArray(), "UTF-8");
             // 不同视频初始界面不一（有的 idle 大按钮+封面、有的 Resume 弹窗、有的直接播），
             // 统一处理：idle 时隐藏大按钮/封面/标题黑底等待，隐藏 Resume 弹窗，
@@ -530,6 +558,11 @@ public class VideoViewerActivity extends BaseActivity {
             Logger.d("VideoViewerActivity", "fetchStyledEmbed failed: " + e);
             return null;
         } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {}
+            }
             if (conn != null)
                 conn.disconnect();
         }
@@ -571,11 +604,14 @@ public class VideoViewerActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
+        if (hideCustomView()) {
+            return;
+        }
         if (orientationUtils != null) {
             orientationUtils.backToProtVideo();
         }
 
-        if (videoPlayer!=null && StandardGSYVideoPlayer.backFromWindowFull(this)) {
+        if (videoPlayer != null && StandardGSYVideoPlayer.backFromWindowFull(this)) {
             return;
         }
         super.onBackPressed();
@@ -583,10 +619,14 @@ public class VideoViewerActivity extends BaseActivity {
 
     @Override
     public void onResume() {
+        super.onResume();
         if (webView != null) {
             webView.onResume();
         }
-        super.onResume();
+        if (videoPlayer != null && composeController != null
+                && Boolean.TRUE.equals(composeController.getShowPlayer().getValue())) {
+            videoPlayer.onVideoResume();
+        }
     }
 
     @Override
@@ -594,21 +634,32 @@ public class VideoViewerActivity extends BaseActivity {
         if (webView != null) {
             webView.onPause();
         }
+        if (videoPlayer != null && composeController != null
+                && Boolean.TRUE.equals(composeController.getShowPlayer().getValue())) {
+            videoPlayer.onVideoPause();
+        }
         super.onPause();
     }
 
     @Override
     public void onDestroy() {
-        if (webView != null) {
-            webView.loadUrl("");
-            webView.removeAllViews();
-            webView.destroy();
-        }
-        if(videoPlayer!=null) {
+        activityDestroyed = true;
+        mainHandler.removeCallbacksAndMessages(null);
+        hideCustomView();
+        destroyWebView();
+        if (videoPlayer != null) {
+            videoPlayer.setStandardVideoAllCallBack(null);
+            videoPlayer.setLockClickListener(null);
             GSYVideoPlayer.releaseAllVideos();
             GSYPreViewManager.instance().releaseMediaPlayer();
-            if (orientationUtils != null)
+            if (orientationUtils != null) {
                 orientationUtils.releaseListener();
+                orientationUtils = null;
+            }
+            videoPlayer = null;
+        }
+        if (composeController != null) {
+            composeController.getPlayerRef().setValue(null);
         }
         super.onDestroy();
     }

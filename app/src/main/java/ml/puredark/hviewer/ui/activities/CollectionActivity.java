@@ -9,8 +9,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
-import android.util.Log;
+import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -19,8 +21,12 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.umeng.analytics.MobclickAgent;
 
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
@@ -43,7 +49,6 @@ import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.CollectionComposeHost;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
-import ml.puredark.hviewer.utils.SimpleFileUtil;
 
 import static android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK;
 
@@ -71,6 +76,8 @@ public class CollectionActivity extends BaseActivity {
 
     private boolean isIndexComplete = false;
     private boolean refreshing = true;
+    private boolean secondLevelEntered = false;
+    private int fetchGeneration = 0;
 
     private WebView mWebView;
     private DownloadManager manager;
@@ -78,6 +85,14 @@ public class CollectionActivity extends BaseActivity {
     private FavouriteHolder favouriteHolder;
     private SiteTagHolder siteTagHolder;
     private String currGalleryUrl;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean activityDestroyed = false;
+    private Runnable jsFinishRunnable;
+    private Runnable webTimeoutRunnable;
+    private boolean favorInFlight = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -132,6 +147,12 @@ public class CollectionActivity extends BaseActivity {
 
             @Override
             public void onRefresh() {
+                fetchGeneration++;
+                secondLevelEntered = false;
+                currGalleryUrl = site.galleryUrl;
+                parseUrl(currGalleryUrl);
+                onePage &= !site.hasFlag(Site.FLAG_SECOND_LEVEL_GALLERY);
+                cancelJsPending();
                 currPage = startPage;
                 isIndexComplete = false;
                 refreshing = true;
@@ -189,16 +210,62 @@ public class CollectionActivity extends BaseActivity {
             }
         });
 
-        getCollectionDetail(startPage);
+        final LocalCollection initialSnapshot = myCollection;
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            historyHolder = new HistoryHolder(getApplicationContext());
+            favouriteHolder = new FavouriteHolder(getApplicationContext());
+            siteTagHolder = new SiteTagHolder(getApplicationContext());
+            final boolean isFav = favouriteHolder.isFavourite(initialSnapshot);
+            historyHolder.addHistory(initialSnapshot);
+            mainHandler.post(() -> {
+                if (!activityDestroyed && !isFinishing() && !isDestroyed() && composeController != null) {
+                    composeController.getFavored().setValue(isFav);
+                }
+            });
+        });
 
-        historyHolder = new HistoryHolder(this);
-        favouriteHolder = new FavouriteHolder(this);
-        composeController.getFavored().setValue(favouriteHolder.isFavourite(myCollection));
-        siteTagHolder = new SiteTagHolder(this);
-        historyHolder.addHistory(myCollection);
+        getCollectionDetail(startPage);
 
         if (onePic && site.hasFlag(Site.FLAG_ONE_PIC_GALLERY)) {
             openPictureViewerActivity(0);
+        }
+    }
+
+    private void cancelJsPending() {
+        if (jsFinishRunnable != null) {
+            mainHandler.removeCallbacks(jsFinishRunnable);
+            jsFinishRunnable = null;
+        }
+        if (webTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(webTimeoutRunnable);
+            webTimeoutRunnable = null;
+        }
+        if (mWebView != null) {
+            try {
+                mWebView.stopLoading();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void destroyWebView() {
+        cancelJsPending();
+        if (composeController != null) {
+            composeController.getHeadlessWebView().setValue(null);
+        }
+        if (mWebView != null) {
+            try {
+                mWebView.loadUrl("about:blank");
+                mWebView.setWebViewClient(null);
+                mWebView.removeJavascriptInterface("HtmlParser");
+                android.view.ViewParent parent = mWebView.getParent();
+                if (parent instanceof ViewGroup) {
+                    ((ViewGroup) parent).removeView(mWebView);
+                }
+                mWebView.removeAllViews();
+                mWebView.destroy();
+            } catch (Throwable ignored) {}
+            mWebView = null;
         }
     }
 
@@ -278,18 +345,41 @@ public class CollectionActivity extends BaseActivity {
     }
 
     private void getCollectionDetail(final int page) {
-        if (site.galleryRule == null || (onePage && page > startPage) || (onePage && collection.pictures != null && !collection.pictures.isEmpty() && page > startPage)) {
+        if (activityDestroyed || site.galleryRule == null || (onePage && page > startPage)) {
             isIndexComplete = true;
             refreshing = false;
             composeController.getLoading().setValue(false);
             return;
         }
+        final int generation = fetchGeneration;
         final String url = site.getGalleryUrl(currGalleryUrl, myCollection.idCode, page, myCollection.pictures);
         Logger.d("CollectionActivity", "site.getGalleryUrl:" + url);
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_GALLERY)) {
+            if (mWebView == null) {
+                refreshing = false;
+                composeController.getLoading().setValue(false);
+                return;
+            }
+            cancelJsPending();
+            final boolean[] delivered = {false};
+            webTimeoutRunnable = () -> {
+                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                if (generation != fetchGeneration || delivered[0]) return;
+                delivered[0] = true;
+                if (mWebView != null) mWebView.stopLoading();
+                refreshing = false;
+                composeController.getLoading().setValue(false);
+            };
+            mainHandler.postDelayed(webTimeoutRunnable, 30000);
             mWebView.setWebViewClient(new WebViewClient() {
+                private boolean pageFinishedDispatched = false;
+
                 @Override
                 public void onPageFinished(WebView view, String loadedUrl) {
+                    if (activityDestroyed || generation != fetchGeneration || delivered[0] || pageFinishedDispatched) {
+                        return;
+                    }
+                    pageFinishedDispatched = true;
                     if (site.hasFlag(Site.FLAG_IFRAME_GALLERY)) {
                         String js = "javascript:" +
                                 "var iframes =document.querySelectorAll(\"iframe\");" +
@@ -301,40 +391,69 @@ public class CollectionActivity extends BaseActivity {
                                 "} ";
                         mWebView.loadUrl(js);
                     }
+                    final String quotedUrl = JSONObject.quote(loadedUrl != null ? loadedUrl : "");
                     if (!TextUtils.isEmpty(site.galleryRule.js)) {
                         mWebView.loadUrl("javascript:" + site.galleryRule.js);
-                        new Handler(Looper.getMainLooper()).postDelayed(() ->
-                                mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + loadedUrl + "', " + page + ");"), 1000);
+                        jsFinishRunnable = () -> {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                            if (generation != fetchGeneration || delivered[0] || mWebView == null) return;
+                            delivered[0] = true;
+                            mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                                    + quotedUrl + ", " + page + ", " + generation + ");");
+                        };
+                        mainHandler.postDelayed(jsFinishRunnable, 1000);
                     } else {
-                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + loadedUrl + "', " + page + ");");
+                        delivered[0] = true;
+                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                                + quotedUrl + ", " + page + ", " + generation + ");");
                     }
+                }
+
+                @Override
+                public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                    if (activityDestroyed || generation != fetchGeneration || delivered[0]) return;
+                    delivered[0] = true;
+                    cancelJsPending();
+                    refreshing = false;
+                    composeController.getLoading().setValue(false);
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    if (request != null && !request.isForMainFrame()) return;
+                    if (activityDestroyed || generation != fetchGeneration || delivered[0]) return;
+                    delivered[0] = true;
+                    cancelJsPending();
+                    refreshing = false;
+                    composeController.getLoading().setValue(false);
                 }
             });
             mWebView.loadUrl(url);
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                if (mWebView != null) mWebView.stopLoading();
-            }, 30000);
         } else {
             HViewerHttpClient.get(url, site.getHeaders(), site.hasFlag(Site.FLAG_POST_GALLERY),
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, final Object result) {
-                            if (result == null) {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                            if (generation != fetchGeneration) return;
+                            if (!(result instanceof String)) {
                                 onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                                 return;
                             }
-                            onResultGot((String) result, url, page);
+                            processResultOnUi((String) result, url, page, generation);
                             if (flagSetNull)
-                                new Handler(Looper.getMainLooper()).postDelayed(() -> pictureViewerActivity = null, 500);
+                                mainHandler.postDelayed(() -> pictureViewerActivity = null, 500);
                         }
 
                         @Override
                         public void onFailure(HViewerHttpClient.HttpError error) {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                            if (generation != fetchGeneration) return;
                             refreshing = false;
                             composeController.getLoading().setValue(false);
-                            showSnackBar(error.getErrorString());
+                            if (error != null) showSnackBar(error.getErrorString());
                             if (flagSetNull)
-                                new Handler(Looper.getMainLooper()).postDelayed(() -> pictureViewerActivity = null, 500);
+                                mainHandler.postDelayed(() -> pictureViewerActivity = null, 500);
                         }
                     });
         }
@@ -342,102 +461,155 @@ public class CollectionActivity extends BaseActivity {
 
     @JavascriptInterface
     public void onResultGot(String html, String url, int page) {
-        new Handler(Looper.getMainLooper()).post(() -> {
-            boolean flagNextPage = false, emptyPicture = false, emptyVideo = false;
-            if (HViewerApplication.DEBUG)
-                SimpleFileUtil.writeString("/sdcard/html.txt", html, "utf-8");
-            Rule applyRule = (currGalleryUrl != null && currGalleryUrl.equals(site.galleryUrl)) ? site.galleryRule : site.extraRule;
-            myCollection = new LocalCollection(RuleParser.getCollectionDetail(myCollection, html, applyRule, url), site);
+        onResultGotForGen(html, url, page, fetchGeneration);
+    }
 
-            if (myCollection.tags != null) {
-                for (Tag tag : myCollection.tags) {
-                    HViewerApplication.searchSuggestionHolder.addSearchSuggestion(tag.title);
-                    siteTagHolder.addTag(site.sid, tag);
+    @JavascriptInterface
+    public void onResultGotForGen(final String html, final String url, final int page, final int generation) {
+        mainHandler.post(() -> {
+            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+            if (generation != fetchGeneration) return;
+            cancelJsPending();
+            processResultOnUi(html, url, page, generation);
+        });
+    }
+
+    private void processResultOnUi(final String html, final String url, final int page, final int generation) {
+        if (activityDestroyed || isFinishing() || isDestroyed() || generation != fetchGeneration) return;
+        final String galleryUrlSnapshot = currGalleryUrl;
+        final Rule applyRule = (galleryUrlSnapshot != null && galleryUrlSnapshot.equals(site.galleryUrl))
+                ? site.galleryRule : site.extraRule;
+        final int cidSnapshot = myCollection.cid;
+        final String idCodeSnapshot = myCollection.idCode;
+        final String titleSnapshot = myCollection.title;
+        final String coverSnapshot = myCollection.cover;
+
+        bgExecutor.execute(() -> {
+            if (activityDestroyed || generation != fetchGeneration) return;
+            final Collection parsed = new Collection(cidSnapshot);
+            parsed.idCode = idCodeSnapshot;
+            parsed.title = titleSnapshot;
+            parsed.cover = coverSnapshot;
+            RuleParser.getCollectionDetail(parsed, html, applyRule, url);
+
+            if (parsed.tags != null && !parsed.tags.isEmpty()) {
+                for (Tag tag : parsed.tags) {
+                    if (tag != null && HViewerApplication.searchSuggestionHolder != null) {
+                        HViewerApplication.searchSuggestionHolder.addSearchSuggestion(tag.title);
+                    }
                 }
+                final List<Tag> tagsSnapshot = new ArrayList<>(parsed.tags);
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    if (siteTagHolder == null) siteTagHolder = new SiteTagHolder(getApplicationContext());
+                    siteTagHolder.addTags(site.sid, tagsSnapshot);
+                });
             }
 
-            if (myCollection.pictures != null && !myCollection.pictures.isEmpty()) {
-                final Picture firstPic = myCollection.pictures.get(0);
-                if (site.isFirstLoadSecondLevelGallery(myCollection.pictures)) {
-                    currGalleryUrl = firstPic.url;
-                    parseUrl(currGalleryUrl);
-                    getCollectionDetail(currPage);
-                    return;
-                } else if (page == startPage) {
-                    pictureList.clear();
-                    pictureList.addAll(myCollection.pictures);
-                    currPage = page;
-                    refreshing = true;
-                    flagNextPage = true;
-                } else if (!pictureList.contains(firstPic)) {
-                    int currPid = pictureList.size() + videoList.size() + 1;
-                    for (int i = 0; i < myCollection.pictures.size(); i++) {
-                        if (myCollection.pictures.get(i).pid < currPid + i)
-                            myCollection.pictures.get(i).pid = currPid + i;
-                    }
-                    pictureList.addAll(myCollection.pictures);
-                    currPage = page;
-                    refreshing = true;
-                    flagNextPage = true;
-                } else {
-                    emptyPicture = true;
+            mainHandler.post(() -> {
+                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                if (generation != fetchGeneration) return;
+                applyParsedResult(parsed, page);
+            });
+        });
+    }
+
+    private void applyParsedResult(Collection parsed, int page) {
+        boolean flagNextPage = false, emptyPicture = false, emptyVideo = false;
+        if (!TextUtils.isEmpty(parsed.idCode)) myCollection.idCode = parsed.idCode;
+        if (!TextUtils.isEmpty(parsed.title)) myCollection.title = parsed.title;
+        if (!TextUtils.isEmpty(parsed.uploader)) myCollection.uploader = parsed.uploader;
+        if (!TextUtils.isEmpty(parsed.cover)) myCollection.cover = parsed.cover;
+        if (!TextUtils.isEmpty(parsed.category)) myCollection.category = parsed.category;
+        if (!TextUtils.isEmpty(parsed.datetime)) myCollection.datetime = parsed.datetime;
+        if (!TextUtils.isEmpty(parsed.description)) myCollection.description = parsed.description;
+        if (parsed.rating > 0) myCollection.rating = parsed.rating;
+        if (!TextUtils.isEmpty(parsed.referer)) myCollection.referer = parsed.referer;
+        if (parsed.tags != null && !parsed.tags.isEmpty()) myCollection.tags = parsed.tags;
+
+        if (parsed.pictures != null && !parsed.pictures.isEmpty()) {
+            final Picture firstPic = parsed.pictures.get(0);
+            if (!secondLevelEntered && site.isFirstLoadSecondLevelGallery(parsed.pictures)) {
+                secondLevelEntered = true;
+                currGalleryUrl = firstPic.url;
+                parseUrl(currGalleryUrl);
+                getCollectionDetail(currPage);
+                return;
+            } else if (page == startPage) {
+                pictureList.clear();
+                pictureList.addAll(parsed.pictures);
+                currPage = page;
+                refreshing = true;
+                flagNextPage = true;
+            } else if (!pictureList.contains(firstPic)) {
+                int currPid = pictureList.size() + videoList.size() + 1;
+                for (int i = 0; i < parsed.pictures.size(); i++) {
+                    if (parsed.pictures.get(i).pid < currPid + i)
+                        parsed.pictures.get(i).pid = currPid + i;
                 }
+                pictureList.addAll(parsed.pictures);
+                currPage = page;
+                refreshing = true;
+                flagNextPage = true;
             } else {
                 emptyPicture = true;
             }
+        } else {
+            emptyPicture = true;
+        }
 
-            if (myCollection.videos != null && !myCollection.videos.isEmpty()) {
-                final Video firstVideo = myCollection.videos.get(0);
-                if (page == startPage) {
-                    videoList.clear();
-                    videoList.addAll(myCollection.videos);
-                    currPage = page;
-                    refreshing = true;
-                    flagNextPage = true;
-                } else if (!videoList.contains(firstVideo)) {
-                    videoList.addAll(myCollection.videos);
-                    currPage = page;
-                    refreshing = true;
-                    flagNextPage = true;
-                } else {
-                    emptyVideo = true;
-                }
+        if (parsed.videos != null && !parsed.videos.isEmpty()) {
+            final Video firstVideo = parsed.videos.get(0);
+            if (page == startPage) {
+                videoList.clear();
+                videoList.addAll(parsed.videos);
+                currPage = page;
+                refreshing = true;
+                flagNextPage = true;
+            } else if (!videoList.contains(firstVideo)) {
+                videoList.addAll(parsed.videos);
+                currPage = page;
+                refreshing = true;
+                flagNextPage = true;
             } else {
                 emptyVideo = true;
             }
+        } else {
+            emptyVideo = true;
+        }
 
-            composeController.updatePictures(pictureList);
-            composeController.updateVideos(videoList);
-            composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
+        composeController.updatePictures(pictureList);
+        composeController.updateVideos(videoList);
+        composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
 
-            if (myCollection.comments != null && !myCollection.comments.isEmpty()) {
-                final Comment firstComment = myCollection.comments.get(0);
-                if (!commentList.contains(firstComment)) {
-                    commentList.addAll(myCollection.comments);
-                }
+        if (parsed.comments != null && !parsed.comments.isEmpty()) {
+            final Comment firstComment = parsed.comments.get(0);
+            if (!commentList.contains(firstComment)) {
+                commentList.addAll(parsed.comments);
             }
+        }
 
-            if (emptyPicture && emptyVideo) {
-                isIndexComplete = true;
-                refreshing = false;
-                myCollection.pictures = new ArrayList<>(pictureList);
-                myCollection.videos = new ArrayList<>(videoList);
-                myCollection.comments = new ArrayList<>(commentList);
-            }
-            composeController.getLoading().setValue(refreshing);
-            syncDescription();
+        myCollection.pictures = new ArrayList<>(pictureList);
+        myCollection.videos = new ArrayList<>(videoList);
+        myCollection.comments = new ArrayList<>(commentList);
 
-            if (pictureViewerActivity != null) {
-                pictureViewerActivity.notifyDataSetChanged(new ArrayList<>(pictureList));
-            }
-            if (flagNextPage && !onePage) {
-                getCollectionDetail(currPage + 1);
-            } else {
-                isIndexComplete = true;
-                refreshing = false;
-                composeController.getLoading().setValue(false);
-            }
-        });
+        if (emptyPicture && emptyVideo) {
+            isIndexComplete = true;
+            refreshing = false;
+        }
+        composeController.getLoading().setValue(refreshing);
+        syncDescription();
+
+        if (pictureViewerActivity != null) {
+            pictureViewerActivity.notifyDataSetChanged(new ArrayList<>(pictureList));
+        }
+        if (flagNextPage && !onePage) {
+            getCollectionDetail(currPage + 1);
+        } else {
+            isIndexComplete = true;
+            refreshing = false;
+            composeController.getLoading().setValue(false);
+        }
     }
 
     private void viewInBrowser() {
@@ -460,19 +632,37 @@ public class CollectionActivity extends BaseActivity {
     }
 
     private void favor() {
-        if (favouriteHolder.isFavourite(myCollection)) {
-            favouriteHolder.removeFavourite(myCollection);
-            showSnackBar("已取消收藏");
-            if (composeController != null) composeController.getFavored().setValue(false);
-        } else {
-            int cid = favouriteHolder.addFavourite(new LocalCollection(collection, site));
-            if (cid >= 0) {
-                collection.cid = cid;
-                myCollection.cid = cid;
-                showSnackBar("收藏成功！");
+        if (favorInFlight || myCollection == null) return;
+        favorInFlight = true;
+        final LocalCollection favSnapshot = new LocalCollection(collection, site);
+        final LocalCollection checkTarget = myCollection;
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            if (favouriteHolder == null) {
+                favouriteHolder = new FavouriteHolder(getApplicationContext());
             }
-            if (composeController != null) composeController.getFavored().setValue(true);
-        }
+            if (favouriteHolder.isFavourite(checkTarget)) {
+                favouriteHolder.removeFavourite(checkTarget);
+                mainHandler.post(() -> {
+                    favorInFlight = false;
+                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                    showSnackBar("已取消收藏");
+                    if (composeController != null) composeController.getFavored().setValue(false);
+                });
+            } else {
+                final int cid = favouriteHolder.addFavourite(favSnapshot);
+                mainHandler.post(() -> {
+                    favorInFlight = false;
+                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                    if (cid >= 0) {
+                        collection.cid = cid;
+                        myCollection.cid = cid;
+                        showSnackBar("收藏成功！");
+                    }
+                    if (composeController != null) composeController.getFavored().setValue(true);
+                });
+            }
+        });
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
@@ -525,11 +715,19 @@ public class CollectionActivity extends BaseActivity {
 
     @Override
     public void onDestroy() {
-        super.onDestroy();
+        activityDestroyed = true;
+        fetchGeneration++;
+        mainHandler.removeCallbacksAndMessages(null);
+        destroyWebView();
+        bgExecutor.shutdownNow();
+        dbExecutor.execute(() -> {
+            if (historyHolder != null) historyHolder.onDestroy();
+            if (favouriteHolder != null) favouriteHolder.onDestroy();
+            if (siteTagHolder != null) siteTagHolder.onDestroy();
+        });
+        dbExecutor.shutdown();
         if (manager != null) manager.unbindService(this);
-        if (historyHolder != null) historyHolder.onDestroy();
-        if (favouriteHolder != null) favouriteHolder.onDestroy();
-        if (siteTagHolder != null) siteTagHolder.onDestroy();
         pictureViewerActivity = null;
+        super.onDestroy();
     }
 }

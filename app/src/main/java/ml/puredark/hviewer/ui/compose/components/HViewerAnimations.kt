@@ -56,8 +56,8 @@ fun Modifier.staggerEnter(
         )
     }
     val risePx = with(LocalDensity.current) { 72.dp.toPx() }
-    val p = progress.value
     return this.graphicsLayer {
+        val p = progress.value
         alpha = p.coerceIn(0f, 1f)
         translationY = (1f - p) * risePx
         val s = 0.90f + 0.10f * p
@@ -91,8 +91,8 @@ fun EnterAnim(
     // Latch the first activation: staggerEnter restarts from 0 whenever
     // `active` flips, so once a pager page has activated an item it must
     // stay "active" or returning to the tab would replay the entrance.
-    var activated by remember(replayKey) { mutableStateOf(false) }
-    SideEffect { if (active) activated = true }
+    var activated by remember(replayKey) { mutableStateOf(active) }
+    SideEffect { if (active && !activated) activated = true }
     Box(
         modifier = modifier
             .staggerEnter(
@@ -119,8 +119,8 @@ fun Modifier.popEnter(delayMillis: Long = 220): Modifier {
         )
     }
     val risePx = with(LocalDensity.current) { 36.dp.toPx() }
-    val p = progress.value
     return this.graphicsLayer {
+        val p = progress.value
         alpha = p.coerceIn(0f, 1f)
         translationY = (1f - p) * risePx
         val s = 0.4f + 0.6f * p
@@ -144,8 +144,8 @@ fun Modifier.sheetEnter(): Modifier {
         )
     }
     val risePx = with(LocalDensity.current) { 140.dp.toPx() }
-    val p = progress.value
     return this.graphicsLayer {
+        val p = progress.value
         alpha = p.coerceIn(0f, 1f)
         translationY = (1f - p) * risePx
         val s = 0.92f + 0.08f * p
@@ -161,7 +161,7 @@ fun Modifier.pressScale(
     pressedScale: Float = 0.94f,
 ): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = if (pressed) 0.9f else 0.45f,
@@ -170,6 +170,7 @@ fun Modifier.pressScale(
         label = "pressScale",
     )
     return this.graphicsLayer {
+        val scale = scaleState.value
         scaleX = scale
         scaleY = scale
     }

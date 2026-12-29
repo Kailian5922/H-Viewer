@@ -6,11 +6,16 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 
 import com.umeng.analytics.MobclickAgent;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Collection;
@@ -36,6 +41,10 @@ public class DownloadTaskActivity extends BaseActivity {
     private int startPage;
     private boolean reparsingVideos = false;
     private int pendingVideoIndex = -1;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean activityDestroyed = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,7 +58,6 @@ public class DownloadTaskActivity extends BaseActivity {
             return;
         }
 
-        favouriteHolder = new FavouriteHolder(this);
         if (task.collection.site != null) {
             parseUrl(task.collection.site.galleryUrl);
         }
@@ -59,10 +67,21 @@ public class DownloadTaskActivity extends BaseActivity {
         composeController = new CollectionComposeHost.Controller(this, false, false);
         composeController.updateCollection(task.collection,
                 task.collection.site != null ? task.collection.site.title : "");
-        composeController.getFavored().setValue(favouriteHolder.isFavourite(task.collection));
         composeController.updatePictures(task.collection.pictures);
         composeController.updateVideos(task.collection.videos);
         composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !task.collection.videos.isEmpty());
+
+        final LocalCollection initialCollection = task.collection;
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            favouriteHolder = new FavouriteHolder(getApplicationContext());
+            final boolean isFav = favouriteHolder.isFavourite(initialCollection);
+            mainHandler.post(() -> {
+                if (!activityDestroyed && !isFinishing() && !isDestroyed() && composeController != null) {
+                    composeController.getFavored().setValue(isFav);
+                }
+            });
+        });
 
         composeController.attach(new CollectionComposeHost.Callbacks() {
             @Override
@@ -176,42 +195,58 @@ public class DownloadTaskActivity extends BaseActivity {
         composeController.getLoading().setValue(true);
         final Site site = task.collection.site;
         final String url = galleryUrl();
+        final int cid = task.collection.cid;
+        final String idCode = task.collection.idCode;
+        final String title = task.collection.title;
         HViewerHttpClient.get(url, site.getHeaders(),
                 site.hasFlag(Site.FLAG_POST_GALLERY), new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {
-                        reparsingVideos = false;
-                        runOnUiThread(() -> composeController.getLoading().setValue(false));
-                        if (result == null || isFinishing()) {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) {
+                            reparsingVideos = false;
+                            return;
+                        }
+                        if (!(result instanceof String)) {
+                            reparsingVideos = false;
+                            composeController.getLoading().setValue(false);
                             onReparseFailed();
                             return;
                         }
-                        Collection temp = new Collection(task.collection.cid);
-                        temp.idCode = task.collection.idCode;
-                        temp.title = task.collection.title;
-                        RuleParser.getCollectionDetail(temp, (String) result, site.galleryRule, url);
-                        if (temp.videos == null || temp.videos.isEmpty()) {
-                            onReparseFailed();
-                            return;
-                        }
-                        task.collection.videos.clear();
-                        task.collection.videos.addAll(temp.videos);
-                        runOnUiThread(() -> {
-                            composeController.updateVideos(task.collection.videos);
-                            composeController.getShowVideoTab().setValue(true);
+                        final String html = (String) result;
+                        bgExecutor.execute(() -> {
+                            if (activityDestroyed) return;
+                            Collection temp = new Collection(cid);
+                            temp.idCode = idCode;
+                            temp.title = title;
+                            RuleParser.getCollectionDetail(temp, html, site.galleryRule, url);
+                            final List<Video> parsedVideos = temp.videos;
+                            mainHandler.post(() -> {
+                                reparsingVideos = false;
+                                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                                composeController.getLoading().setValue(false);
+                                if (parsedVideos == null || parsedVideos.isEmpty()) {
+                                    onReparseFailed();
+                                    return;
+                                }
+                                task.collection.videos.clear();
+                                task.collection.videos.addAll(parsedVideos);
+                                composeController.updateVideos(task.collection.videos);
+                                composeController.getShowVideoTab().setValue(true);
+                                persistTaskAsync();
+                                if (pendingVideoIndex >= 0) {
+                                    int idx = pendingVideoIndex;
+                                    pendingVideoIndex = -1;
+                                    openVideoViewerByIndex(idx);
+                                }
+                            });
                         });
-                        persistTask();
-                        if (pendingVideoIndex >= 0) {
-                            int idx = pendingVideoIndex;
-                            pendingVideoIndex = -1;
-                            runOnUiThread(() -> openVideoViewerByIndex(idx));
-                        }
                     }
 
                     @Override
                     public void onFailure(HViewerHttpClient.HttpError error) {
                         reparsingVideos = false;
-                        runOnUiThread(() -> composeController.getLoading().setValue(false));
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        composeController.getLoading().setValue(false);
                         onReparseFailed();
                     }
                 });
@@ -220,17 +255,27 @@ public class DownloadTaskActivity extends BaseActivity {
     private void onReparseFailed() {
         if (pendingVideoIndex >= 0) {
             pendingVideoIndex = -1;
-            showSnackBar("视频地址解析失败，请稍后重试");
+            mainHandler.post(() -> {
+                if (!activityDestroyed && !isFinishing() && !isDestroyed()) {
+                    showSnackBar("视频地址解析失败，请稍后重试");
+                }
+            });
         }
     }
 
-    private void persistTask() {
-        try {
-            DownloadTaskHolder holder = new DownloadTaskHolder(this);
-            holder.updateDownloadTasks(task);
-            holder.onDestroy();
-        } catch (Exception ignored) {
-        }
+    private void persistTaskAsync() {
+        final DownloadTask snapshot = task;
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            DownloadTaskHolder holder = null;
+            try {
+                holder = new DownloadTaskHolder(getApplicationContext());
+                holder.updateDownloadTasks(snapshot);
+            } catch (Exception ignored) {
+            } finally {
+                if (holder != null) holder.onDestroy();
+            }
+        });
     }
 
     private void openVideoViewerByIndex(int videoIndex) {
@@ -276,24 +321,44 @@ public class DownloadTaskActivity extends BaseActivity {
     }
 
     private void favor() {
-        if (favouriteHolder.isFavourite(task.collection)) {
-            favouriteHolder.removeFavourite(task.collection);
-            showSnackBar("已取消收藏");
-            if (composeController != null) composeController.getFavored().setValue(false);
-        } else {
-            int cid = favouriteHolder.addFavourite(new LocalCollection(task.collection, task.collection.site));
-            if (cid >= 0) {
-                task.collection.cid = cid;
-                showSnackBar("收藏成功！");
+        final LocalCollection target = task != null ? task.collection : null;
+        if (target == null) return;
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            if (favouriteHolder == null) {
+                favouriteHolder = new FavouriteHolder(getApplicationContext());
             }
-            if (composeController != null) composeController.getFavored().setValue(true);
-        }
+            if (favouriteHolder.isFavourite(target)) {
+                favouriteHolder.removeFavourite(target);
+                mainHandler.post(() -> {
+                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                    showSnackBar("已取消收藏");
+                    if (composeController != null) composeController.getFavored().setValue(false);
+                });
+            } else {
+                final int cid = favouriteHolder.addFavourite(new LocalCollection(target, target.site));
+                mainHandler.post(() -> {
+                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                    if (cid >= 0) {
+                        target.cid = cid;
+                        showSnackBar("收藏成功！");
+                    }
+                    if (composeController != null) composeController.getFavored().setValue(true);
+                });
+            }
+        });
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     @Override
     public void onDestroy() {
+        activityDestroyed = true;
+        mainHandler.removeCallbacksAndMessages(null);
+        bgExecutor.shutdownNow();
+        dbExecutor.execute(() -> {
+            if (favouriteHolder != null) favouriteHolder.onDestroy();
+        });
+        dbExecutor.shutdown();
         super.onDestroy();
-        if (favouriteHolder != null) favouriteHolder.onDestroy();
     }
 }

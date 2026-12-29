@@ -10,9 +10,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.KeyEvent;
-import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 
+import androidx.core.util.Pair;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.facebook.common.references.CloseableReference;
@@ -23,8 +23,11 @@ import com.facebook.imagepipeline.image.CloseableImage;
 import com.facebook.common.memory.PooledByteBuffer;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Collection;
@@ -57,8 +60,12 @@ public class PictureViewerActivity extends BaseActivity {
     private Collection collection = null;
     private List<Picture> pictures = null;
     private int currPos = 0;
+    private int preloadPages = 2;
     private boolean viewHighRes = false;
     private final Set<Integer> resolving = new HashSet<>();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newFixedThreadPool(2);
+    private volatile boolean activityDestroyed = false;
 
     private PictureViewerComposeHost.Controller composeController;
 
@@ -91,6 +98,8 @@ public class PictureViewerActivity extends BaseActivity {
 
         volumeKeyEnabled = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_VOLUME_FLICK, true);
         viewHighRes = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_HIGH_RES, false);
+        Object preloadObj = SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_PRELOAD_PAGES, 2);
+        preloadPages = (preloadObj instanceof Integer) ? Math.max(0, Math.min(10, (Integer) preloadObj)) : 2;
         currPos = getIntent().getIntExtra("position", 0);
 
         viewDirection = (String) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PREF_VIEW_DIRECTION, DIREACTION_LEFT_TO_RIGHT);
@@ -100,12 +109,24 @@ public class PictureViewerActivity extends BaseActivity {
             viewDirection = DIREACTION_LEFT_TO_RIGHT;
         }
 
+        LinkedHashMap<String, String> headerMap = new LinkedHashMap<>();
+        List<Pair<String, String>> siteHeaders = site.getHeaders();
+        if (siteHeaders != null) {
+            for (Pair<String, String> h : siteHeaders) {
+                if (h != null && !TextUtils.isEmpty(h.first) && h.second != null) {
+                    headerMap.put(h.first.trim(), h.second.trim());
+                }
+            }
+        }
+
         composeController = new PictureViewerComposeHost.Controller(this);
         composeController.isVertical().setValue(DIREACTION_TOP_TO_BOTTOM.equals(viewDirection));
         composeController.getReverseLayout().setValue(DIREACTION_RIGHT_TO_LEFT.equals(viewDirection));
         composeController.getHighResEnabled().setValue(viewHighRes);
         composeController.getOneHandMode().setValue((boolean) SharedPreferencesUtil.getData(
                 this, SettingFragment.KEY_PREF_VIEW_ONE_HAND, false));
+        composeController.getPreloadPages().setValue(preloadPages);
+        composeController.getDefaultHeaders().setValue(headerMap);
         composeController.setPictures(pictures);
 
         composeController.attach(currPos, new PictureViewerComposeHost.Callbacks() {
@@ -117,12 +138,21 @@ public class PictureViewerActivity extends BaseActivity {
             @Override
             public void onPageChanged(int index) {
                 currPos = index;
+                preloadAdjacentPages(index);
             }
 
             @Override
             public void onToggleHighRes() {
                 viewHighRes = !viewHighRes;
                 composeController.getHighResEnabled().setValue(viewHighRes);
+                if (pictures != null) {
+                    for (int i = 0; i < pictures.size(); i++) {
+                        Picture pic = pictures.get(i);
+                        if (pic != null && !TextUtils.isEmpty(pic.pic)) {
+                            resolvePictureUrl(i, true);
+                        }
+                    }
+                }
                 resolvePictureUrl(currPos, true);
             }
 
@@ -156,16 +186,32 @@ public class PictureViewerActivity extends BaseActivity {
                 showInfo(index);
             }
         });
+        preloadAdjacentPages(currPos);
     }
 
     public void notifyDataSetChanged(List<Picture> newPictures) {
-        if (newPictures == null || composeController == null) return;
-        this.pictures = newPictures;
-        runOnUiThread(() -> composeController.setPictures(newPictures));
+        if (activityDestroyed || newPictures == null || composeController == null) return;
+        mainHandler.post(() -> {
+            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+            this.pictures = newPictures;
+            composeController.setPictures(newPictures);
+            preloadAdjacentPages(currPos);
+        });
+    }
+
+    private void preloadAdjacentPages(int center) {
+        if (activityDestroyed || pictures == null || pictures.isEmpty()) return;
+        int max = Math.min(pictures.size() - 1, center + preloadPages);
+        for (int i = center + 1; i <= max; i++) {
+            resolvePictureUrl(i, true);
+        }
+        if (center - 1 >= 0) {
+            resolvePictureUrl(center - 1, true);
+        }
     }
 
     private void resolvePictureUrl(final int index, boolean forceHighRes) {
-        if (pictures == null || index < 0 || index >= pictures.size()) return;
+        if (activityDestroyed || pictures == null || index < 0 || index >= pictures.size()) return;
         final Picture picture = pictures.get(index);
         if (picture == null) return;
 
@@ -180,7 +226,7 @@ public class PictureViewerActivity extends BaseActivity {
         if (TextUtils.isEmpty(picture.url) || resolving.contains(index)) return;
         resolving.add(index);
 
-        String url = picture.url;
+        final String url = picture.url;
         if (site.hasFlag(Site.FLAG_SINGLE_PAGE_BIG_PICTURE)) {
             picture.pic = url;
             resolving.remove(index);
@@ -190,23 +236,38 @@ public class PictureViewerActivity extends BaseActivity {
             return;
         }
 
-        HViewerHttpClient.get(url, site.getHeaders(), site.hasFlag(Site.FLAG_POST_PICTURE),
+        final Site siteSnapshot = site;
+        HViewerHttpClient.get(url, siteSnapshot.getHeaders(), siteSnapshot.hasFlag(Site.FLAG_POST_PICTURE),
                 new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {
-                        resolving.remove(index);
-                        if (!(result instanceof String)) return;
-                        String html = (String) result;
-                        String picUrl = RuleParser.getPictureUrl(html, site.picUrlSelector, url);
-                        if (TextUtils.isEmpty(picUrl) && site.extraRule != null && site.extraRule.pictureUrl != null) {
-                            picUrl = RuleParser.getPictureUrl(html, site.extraRule.pictureUrl, url);
+                        if (activityDestroyed || isFinishing() || isDestroyed()) {
+                            resolving.remove(index);
+                            return;
                         }
-                        if (!TextUtils.isEmpty(picUrl)) {
-                            picture.pic = picUrl;
-                            final String finalUrl = picUrl;
-                            new Handler(Looper.getMainLooper()).post(() ->
-                                    composeController.updateResolvedUrl(index, finalUrl));
+                        if (!(result instanceof String)) {
+                            resolving.remove(index);
+                            return;
                         }
+                        final String html = (String) result;
+                        bgExecutor.execute(() -> {
+                            if (activityDestroyed) return;
+                            String picUrl = RuleParser.getPictureUrl(html, siteSnapshot.picUrlSelector, url);
+                            if (TextUtils.isEmpty(picUrl) && siteSnapshot.extraRule != null && siteSnapshot.extraRule.pictureUrl != null) {
+                                picUrl = RuleParser.getPictureUrl(html, siteSnapshot.extraRule.pictureUrl, url);
+                            }
+                            final String parsedUrl = picUrl;
+                            mainHandler.post(() -> {
+                                resolving.remove(index);
+                                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                                if (!TextUtils.isEmpty(parsedUrl)) {
+                                    picture.pic = parsedUrl;
+                                    final String finalUrl = (viewHighRes && !TextUtils.isEmpty(picture.highRes))
+                                            ? picture.highRes : parsedUrl;
+                                    composeController.updateResolvedUrl(index, finalUrl);
+                                }
+                            });
+                        });
                     }
 
                     @Override
@@ -214,6 +275,14 @@ public class PictureViewerActivity extends BaseActivity {
                         resolving.remove(index);
                     }
                 });
+    }
+
+    private void showSnackBarOnUi(final String msg) {
+        mainHandler.post(() -> {
+            if (!activityDestroyed && !isFinishing() && !isDestroyed()) {
+                showSnackBar(msg);
+            }
+        });
     }
 
     private void savePicture(int index) {
@@ -241,13 +310,13 @@ public class PictureViewerActivity extends BaseActivity {
                             DocumentFile doc = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "Pictures");
                             if (doc != null) {
                                 FileHelper.writeBytes(bytes, doc);
-                                showSnackBar("已保存到 " + Uri.decode(doc.getUri().toString()));
+                                showSnackBarOnUi("已保存到 " + Uri.decode(doc.getUri().toString()));
                             } else {
-                                showSnackBar("保存失败，请检查下载目录");
+                                showSnackBarOnUi("保存失败，请检查下载目录");
                             }
                         } catch (Exception e) {
                             e.printStackTrace();
-                            showSnackBar("保存失败");
+                            showSnackBarOnUi("保存失败");
                         } finally {
                             CloseableReference.closeSafely(ref);
                         }
@@ -255,7 +324,7 @@ public class PictureViewerActivity extends BaseActivity {
 
                     @Override
                     protected void onFailureImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
-                        showSnackBar("图片下载失败");
+                        showSnackBarOnUi("图片下载失败");
                     }
                 });
     }
@@ -263,7 +332,8 @@ public class PictureViewerActivity extends BaseActivity {
     private void sharePicture(int index) {
         if (pictures == null || index < 0 || index >= pictures.size()) return;
         Picture picture = pictures.get(index);
-        final String url = !TextUtils.isEmpty(picture.pic) ? picture.pic : picture.url;
+        final String url = (viewHighRes && !TextUtils.isEmpty(picture.highRes)) ? picture.highRes
+                : (!TextUtils.isEmpty(picture.pic) ? picture.pic : picture.url);
         if (TextUtils.isEmpty(url)) return;
         ImageLoader.loadBitmapFromUrl(this, url, site.cookie, picture.referer,
                 new BaseBitmapDataSubscriber() {
@@ -275,19 +345,32 @@ public class PictureViewerActivity extends BaseActivity {
                             DocumentFile doc = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "temp");
                             if (doc != null) {
                                 FileHelper.saveBitmapToFile(bitmap, doc);
-                                Intent intent = new Intent(Intent.ACTION_SEND);
-                                intent.setType("image/*");
-                                intent.putExtra(Intent.EXTRA_STREAM, doc.getUri());
-                                startActivity(Intent.createChooser(intent, "分享图片"));
+                                final Uri shareUri = doc.getUri();
+                                mainHandler.post(() -> {
+                                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                                    try {
+                                        Intent intent = new Intent(Intent.ACTION_SEND);
+                                        intent.setType("image/*");
+                                        intent.putExtra(Intent.EXTRA_STREAM, shareUri);
+                                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                        startActivity(Intent.createChooser(intent, "分享图片"));
+                                    } catch (Exception e) {
+                                        e.printStackTrace();
+                                        showSnackBar("分享失败");
+                                    }
+                                });
+                            } else {
+                                showSnackBarOnUi("分享失败");
                             }
                         } catch (Exception e) {
                             e.printStackTrace();
+                            showSnackBarOnUi("分享失败");
                         }
                     }
 
                     @Override
                     protected void onFailureImpl(DataSource<CloseableReference<CloseableImage>> dataSource) {
-                        showSnackBar("分享失败");
+                        showSnackBarOnUi("分享失败");
                     }
                 });
     }
@@ -319,11 +402,22 @@ public class PictureViewerActivity extends BaseActivity {
     }
 
     @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (volumeKeyEnabled && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override
     public void onDestroy() {
-        super.onDestroy();
+        activityDestroyed = true;
+        mainHandler.removeCallbacksAndMessages(null);
+        bgExecutor.shutdownNow();
         if (collectionActivity != null) {
             collectionActivity.setPictureViewerActivity(null);
             collectionActivity = null;
         }
+        super.onDestroy();
     }
 }

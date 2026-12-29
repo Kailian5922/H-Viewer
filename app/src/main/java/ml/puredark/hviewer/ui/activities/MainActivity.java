@@ -5,7 +5,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -14,12 +17,16 @@ import androidx.core.util.Pair;
 
 import com.umeng.analytics.MobclickAgent;
 
+import org.json.JSONObject;
+
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
@@ -71,6 +78,13 @@ public class MainActivity extends BaseActivity {
     private final java.util.Set<String> coverRequests = new java.util.HashSet<>();
     private WebView mWebView;
 
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newFixedThreadPool(2);
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean activityDestroyed = false;
+    private Runnable jsTimeoutRunnable;
+    private boolean jsResultDelivered = false;
+
     // Back stack of list pages (site / category / tag / search), so the
     // back gesture returns to the previous page instead of exiting.
     private static class NavState {
@@ -103,6 +117,39 @@ public class MainActivity extends BaseActivity {
 
     private void updateHasMore() {
         composeController.getHasMore().setValue(!onePage && !isEndReached);
+    }
+
+    private void cancelJsPending() {
+        if (jsTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(jsTimeoutRunnable);
+            jsTimeoutRunnable = null;
+        }
+        if (mWebView != null) {
+            try {
+                mWebView.stopLoading();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void destroyWebView() {
+        cancelJsPending();
+        if (composeController != null) {
+            composeController.getHeadlessWebView().setValue(null);
+        }
+        if (mWebView != null) {
+            try {
+                mWebView.loadUrl("about:blank");
+                mWebView.setWebViewClient(null);
+                mWebView.removeJavascriptInterface("HtmlParser");
+                android.view.ViewParent parent = mWebView.getParent();
+                if (parent instanceof ViewGroup) {
+                    ((ViewGroup) parent).removeView(mWebView);
+                }
+                mWebView.removeAllViews();
+                mWebView.destroy();
+            } catch (Throwable ignored) {}
+            mWebView = null;
+        }
     }
 
     private void pushCurrentNavState() {
@@ -155,6 +202,7 @@ public class MainActivity extends BaseActivity {
 
     private void applyNavState(NavState st) {
         fetchGeneration++; // drop in-flight results for the page we leave
+        cancelJsPending();
         coverRequests.clear();
         currSite = st.site;
         currCategory = st.category;
@@ -198,18 +246,18 @@ public class MainActivity extends BaseActivity {
         setDoubleBackExitEnabled(true);
 
         // 上次闪退还没发过日志: 提示一键发送 (含闪退记录)
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+        mainHandler.postDelayed(() -> {
             try {
-                if (ml.puredark.hviewer.helpers.AppLog.hasUnuploadedCrash(this)
-                        && !isFinishing() && !isDestroyed()) {
+                if (!activityDestroyed && !isFinishing() && !isDestroyed()
+                        && ml.puredark.hviewer.helpers.AppLog.hasUnuploadedCrash(this)) {
                     ml.puredark.hviewer.helpers.AppLog.markCrashPrompted(this);
                     ml.puredark.hviewer.helpers.AppLog.showCrashPrompt(this);
                 }
             } catch (Throwable ignored) {}
         }, 1500);
 
-        siteHolder = new SiteHolder(this);
-        siteTagHolder = new SiteTagHolder(this);
+        siteHolder = new SiteHolder(getApplicationContext());
+        siteTagHolder = new SiteTagHolder(getApplicationContext());
 
         composeController = new MainComposeHost.Controller(this);
         composeController.attach(new MainComposeHost.Callbacks() {
@@ -234,19 +282,29 @@ public class MainActivity extends BaseActivity {
 
             @Override
             public void onSiteDelete(Site site) {
-                siteHolder.deleteSite(site);
-                loadSitesAndSelectInitial();
+                if (site == null) return;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    siteHolder.deleteSite(site);
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (!activityDestroyed && !isFinishing() && !isDestroyed()) {
+                            applyLoadedSites(groups);
+                        }
+                    });
+                });
             }
 
             @Override
             public void onSiteGroupDelete(SiteGroup group) {
+                if (group == null) return;
                 // Delete the group together with its sites (confirmed in
                 // the sheet). Only reselect a site when the current one
                 // was inside the deleted group; otherwise just refresh
                 // the drawer list so browsing is not interrupted.
                 boolean currentDeleted = false;
                 if (currSite != null) {
-                    for (Pair<SiteGroup, List<Site>> pair : siteHolder.getSites()) {
+                    for (Pair<SiteGroup, List<Site>> pair : composeController.getSiteGroups()) {
                         if (pair.first != null && pair.first.gid == group.gid
                                 && pair.second != null) {
                             for (Site s : pair.second) {
@@ -255,13 +313,21 @@ public class MainActivity extends BaseActivity {
                         }
                     }
                 }
-                siteHolder.deleteSiteGroup(group);
-                if (currentDeleted) {
-                    currSite = null;
-                    loadSitesAndSelectInitial();
-                } else {
-                    composeController.setSites(siteHolder.getSites());
-                }
+                final boolean needReselect = currentDeleted;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    siteHolder.deleteSiteGroup(group);
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        if (needReselect) {
+                            currSite = null;
+                            applyLoadedSites(groups);
+                        } else {
+                            composeController.setSites(groups);
+                        }
+                    });
+                });
             }
 
             @Override
@@ -327,7 +393,11 @@ public class MainActivity extends BaseActivity {
                 composeController.getSelectedCategoryKey().setValue(null);
                 currKeyword = keyword;
                 currUrl = currSite.searchUrl;
-                HViewerApplication.searchHistoryHolder.addSearchHistory(keyword);
+                dbExecutor.execute(() -> {
+                    if (HViewerApplication.searchHistoryHolder != null) {
+                        HViewerApplication.searchHistoryHolder.addSearchHistory(keyword);
+                    }
+                });
                 composeController.getCurrentTitle().setValue(currSite.title + " · " + keyword);
                 resetAndFetch();
             }
@@ -348,7 +418,12 @@ public class MainActivity extends BaseActivity {
                 SharedPreferencesUtil.saveData(MainActivity.this, "main_grid_columns", next);
                 if (currSite != null) {
                     currSite.isGrid = next > 1;
-                    siteHolder.updateSite(currSite);
+                    final Site siteSnapshot = currSite;
+                    dbExecutor.execute(() -> {
+                        if (!activityDestroyed && siteHolder != null) {
+                            siteHolder.updateSite(siteSnapshot);
+                        }
+                    });
                 }
             }
 
@@ -396,9 +471,11 @@ public class MainActivity extends BaseActivity {
         }
 
         // Silent update check
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        mainHandler.postDelayed(() -> {
             try {
-                UpdateManager.checkUpdate(this);
+                if (!activityDestroyed && !isFinishing() && !isDestroyed()) {
+                    UpdateManager.checkUpdate(this);
+                }
             } catch (Throwable ignored) {
             }
         }, 1200);
@@ -454,6 +531,10 @@ public class MainActivity extends BaseActivity {
 
     private void loadSitesAndSelectInitial() {
         List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+        applyLoadedSites(groups);
+    }
+
+    private void applyLoadedSites(List<Pair<SiteGroup, List<Site>>> groups) {
         composeController.setSites(groups);
 
         boolean remLast = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PRER_VIEW_REMLASTSITE, false);
@@ -538,6 +619,8 @@ public class MainActivity extends BaseActivity {
                 mWebView.addJavascriptInterface(this, "HtmlParser");
                 composeController.getHeadlessWebView().setValue(mWebView);
             }
+        } else {
+            destroyWebView();
         }
 
         resetAndFetch();
@@ -575,7 +658,7 @@ public class MainActivity extends BaseActivity {
      * use its first picture thumbnail as the cover.
      */
     private void requestCover(final Collection collection) {
-        if (currSite == null || collection == null || TextUtils.isEmpty(collection.idCode)) return;
+        if (activityDestroyed || currSite == null || collection == null || TextUtils.isEmpty(collection.idCode)) return;
         if (!TextUtils.isEmpty(collection.cover)) return;
         final Site site = currSite;
         if (!site.hasFlag(Site.FLAG_PRELOAD_GALLERY) || site.galleryRule == null) return;
@@ -587,12 +670,14 @@ public class MainActivity extends BaseActivity {
         HViewerHttpClient.get(url, site.getHeaders(), post, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
+                if (activityDestroyed || generation != fetchGeneration) return;
                 if (!(result instanceof String)) {
-                    runOnUiThread(() -> coverRequests.remove(key));
+                    mainHandler.post(() -> coverRequests.remove(key));
                     return;
                 }
                 final String html = (String) result;
-                new Thread(() -> {
+                bgExecutor.execute(() -> {
+                    if (activityDestroyed || generation != fetchGeneration) return;
                     final Collection parsed = new Collection(0);
                     try {
                         RuleParser.getCollectionDetail(parsed, html, site.galleryRule, url);
@@ -602,24 +687,33 @@ public class MainActivity extends BaseActivity {
                     final String loadedCover = parsed.cover;
                     final List<Picture> loadedPictures = parsed.pictures;
                     final List<Tag> loadedTags = parsed.tags;
-                    runOnUiThread(() -> {
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
                         if (generation != fetchGeneration || currSite == null || currSite.sid != site.sid) return;
                         coverRequests.remove(key);
-                        if (TextUtils.isEmpty(loadedCover) || !collectionList.contains(collection)) return;
+                        if (TextUtils.isEmpty(loadedCover)) return;
+                        boolean stillPresent = false;
+                        for (Collection c : collectionList) {
+                            if (c == collection) {
+                                stillPresent = true;
+                                break;
+                            }
+                        }
+                        if (!stillPresent) return;
                         if (TextUtils.isEmpty(collection.cover)) collection.cover = loadedCover;
                         if ((collection.pictures == null || collection.pictures.isEmpty()) && loadedPictures != null)
                             collection.pictures = loadedPictures;
                         if ((collection.tags == null || collection.tags.isEmpty()) && loadedTags != null)
                             collection.tags = loadedTags;
                         collection.preloaded = true;
-                        composeController.setCollections(collectionList);
+                        composeController.updateCollectionCover(collection);
                     });
-                }).start();
+                });
             }
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
-                runOnUiThread(() -> coverRequests.remove(key));
+                mainHandler.post(() -> coverRequests.remove(key));
             }
         });
     }
@@ -627,6 +721,7 @@ public class MainActivity extends BaseActivity {
     private void resetAndFetch() {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
         fetchGeneration++;
+        cancelJsPending();
         isEndReached = false;
         setLoadingMore(false);
         composeController.getLoadMoreFailed().setValue(false);
@@ -640,8 +735,8 @@ public class MainActivity extends BaseActivity {
     }
 
     private void fetchCollections(final int page) {
-        if (currSite == null || TextUtils.isEmpty(currUrl)) {
-            composeController.getLoading().setValue(false);
+        if (activityDestroyed || currSite == null || TextUtils.isEmpty(currUrl)) {
+            if (composeController != null) composeController.getLoading().setValue(false);
             setLoadingMore(false);
             return;
         }
@@ -653,36 +748,89 @@ public class MainActivity extends BaseActivity {
             }
         }
         final int generation = fetchGeneration;
-        final String targetUrl = currSite.getListUrl(currUrl, page, encodedKeyword, collectionList);
+        final Site site = currSite;
+        final boolean searchMode = isSearchMode;
+        final int firstPage = startPage;
+        final String targetUrl = site.getListUrl(currUrl, page, encodedKeyword, collectionList);
         Logger.d("MainActivity", "fetchCollections: " + targetUrl);
 
-        if (currSite.hasFlag(Site.FLAG_JS_NEEDED_ALL) || currSite.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
+        if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
             if (mWebView == null) {
                 composeController.getLoading().setValue(false);
                 setLoadingMore(false);
-                if (page > startPage)
+                if (page > firstPage)
                     composeController.getLoadMoreFailed().setValue(true);
                 return;
             }
-            final boolean isScroll = currSite.hasFlag(Site.FLAG_JS_SCROLL);
+            cancelJsPending();
+            jsResultDelivered = false;
+            final boolean isScroll = site.hasFlag(Site.FLAG_JS_SCROLL);
+            jsTimeoutRunnable = () -> {
+                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                if (generation != fetchGeneration || jsResultDelivered) return;
+                jsResultDelivered = true;
+                if (mWebView != null) mWebView.stopLoading();
+                composeController.getLoading().setValue(false);
+                setLoadingMore(false);
+                if (page > firstPage) {
+                    composeController.getLoadMoreFailed().setValue(true);
+                }
+            };
+            mainHandler.postDelayed(jsTimeoutRunnable, 30000);
             mWebView.setWebViewClient(new WebViewClient() {
+                private boolean pageFinishedDispatched = false;
+
                 @Override
                 public void onPageFinished(WebView view, String loadedUrl) {
-                    new Handler(Looper.getMainLooper()).postDelayed(() ->
-                            mWebView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, '" + loadedUrl + "', " + page + ");"),
-                            isScroll ? 1500 : 500);
+                    if (activityDestroyed || generation != fetchGeneration || jsResultDelivered || pageFinishedDispatched) {
+                        return;
+                    }
+                    pageFinishedDispatched = true;
+                    final String quotedUrl = JSONObject.quote(loadedUrl != null ? loadedUrl : "");
+                    mainHandler.postDelayed(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        if (generation != fetchGeneration || jsResultDelivered || mWebView == null) return;
+                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                                + quotedUrl + ", " + page + ", " + generation + ");");
+                    }, isScroll ? 1500 : 500);
+                }
+
+                @Override
+                public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                    if (activityDestroyed || generation != fetchGeneration || jsResultDelivered) return;
+                    jsResultDelivered = true;
+                    cancelJsPending();
+                    composeController.getLoading().setValue(false);
+                    setLoadingMore(false);
+                    if (page > firstPage) {
+                        composeController.getLoadMoreFailed().setValue(true);
+                    }
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    if (request != null && !request.isForMainFrame()) return;
+                    if (activityDestroyed || generation != fetchGeneration || jsResultDelivered) return;
+                    jsResultDelivered = true;
+                    cancelJsPending();
+                    composeController.getLoading().setValue(false);
+                    setLoadingMore(false);
+                    if (page > firstPage) {
+                        composeController.getLoadMoreFailed().setValue(true);
+                    }
                 }
             });
             mWebView.loadUrl(targetUrl);
         } else {
-            boolean post = currSite.hasFlag(Site.FLAG_POST_INDEX) || currSite.hasFlag(Site.FLAG_POST_ALL);
-            HViewerHttpClient.get(targetUrl, currSite.getHeaders(), post,
+            boolean post = site.hasFlag(Site.FLAG_POST_INDEX) || site.hasFlag(Site.FLAG_POST_ALL);
+            HViewerHttpClient.get(targetUrl, site.getHeaders(), post,
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, Object result) {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
                             if (generation != fetchGeneration) return;
                             if (result instanceof String) {
-                                onResultGot((String) result, targetUrl, page);
+                                processResultOnUi((String) result, targetUrl, page, generation, site, searchMode, firstPage);
                             } else {
                                 onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                             }
@@ -690,11 +838,14 @@ public class MainActivity extends BaseActivity {
 
                         @Override
                         public void onFailure(HViewerHttpClient.HttpError error) {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
                             if (generation != fetchGeneration) return;
-                            runOnUiThread(() -> {
+                            mainHandler.post(() -> {
+                                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                                if (generation != fetchGeneration) return;
                                 composeController.getLoading().setValue(false);
                                 setLoadingMore(false);
-                                if (page > startPage)
+                                if (page > firstPage)
                                     composeController.getLoadMoreFailed().setValue(true);
                                 if (error != null) showSnackBar(error.getErrorString());
                             });
@@ -705,33 +856,69 @@ public class MainActivity extends BaseActivity {
 
     @JavascriptInterface
     public void onResultGot(final String html, final String url, final int page) {
-        if (currSite == null) return;
-        new Thread(() -> {
-            Rule rule = (isSearchMode && currSite.searchRule != null && currSite.searchRule.item != null)
-                    ? currSite.searchRule : currSite.indexRule;
+        onResultGotForGen(html, url, page, fetchGeneration);
+    }
+
+    @JavascriptInterface
+    public void onResultGotForGen(final String html, final String url, final int page, final int generation) {
+        mainHandler.post(() -> {
+            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+            if (generation != fetchGeneration || currSite == null) return;
+            jsResultDelivered = true;
+            cancelJsPending();
+            processResultOnUi(html, url, page, generation, currSite, isSearchMode, startPage);
+        });
+    }
+
+    private void processResultOnUi(
+            final String html,
+            final String url,
+            final int page,
+            final int generation,
+            final Site site,
+            final boolean searchMode,
+            final int firstPage) {
+        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+        if (generation != fetchGeneration || site == null) return;
+        final List<Collection> existingSnapshot = (page == firstPage)
+                ? new ArrayList<>()
+                : new ArrayList<>(collectionList);
+        bgExecutor.execute(() -> {
+            if (activityDestroyed || generation != fetchGeneration) return;
+            Rule rule = (searchMode && site.searchRule != null && site.searchRule.item != null)
+                    ? site.searchRule : site.indexRule;
             final List<Collection> parsed = RuleParser.getCollections(new ArrayList<>(), html, rule, url);
             // Random-order list: server reshuffles only the main block, other
             // page blocks stay fixed. Shuffle client-side so refresh visibly changes.
-            if (currSite.hasFlag(Site.FLAG_SHUFFLE_INDEX) || Site.isRandomOrderUrl(url))
+            if (parsed != null && (site.hasFlag(Site.FLAG_SHUFFLE_INDEX) || Site.isRandomOrderUrl(url))) {
                 java.util.Collections.shuffle(parsed);
-            runOnUiThread(() -> {
+            }
+            final List<Collection> deduped = new ArrayList<>();
+            if (parsed != null) {
+                for (Collection c : parsed) {
+                    if (c != null && !existingSnapshot.contains(c) && !deduped.contains(c)) {
+                        deduped.add(c);
+                    }
+                }
+            }
+            mainHandler.post(() -> {
+                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                if (generation != fetchGeneration || currSite == null || currSite.sid != site.sid) return;
                 composeController.getLoading().setValue(false);
                 setLoadingMore(false);
                 composeController.getLoadMoreFailed().setValue(false);
-                if (page == startPage) {
+                if (page == firstPage) {
                     collectionList.clear();
                 }
                 if (parsed == null || parsed.isEmpty()) {
                     isEndReached = true;
                 } else {
                     int startSize = collectionList.size();
-                    for (Collection c : parsed) {
-                        if (!collectionList.contains(c)) {
-                            c.cid = collectionList.size() + 1;
-                            collectionList.add(c);
-                        }
+                    for (Collection c : deduped) {
+                        c.cid = collectionList.size() + 1;
+                        collectionList.add(c);
                     }
-                    if (collectionList.size() == startSize && page > startPage) {
+                    if (collectionList.size() == startSize && page > firstPage) {
                         isEndReached = true;
                     } else {
                         currPage = page;
@@ -741,7 +928,7 @@ public class MainActivity extends BaseActivity {
                 composeController.setCollections(collectionList);
                 MobclickAgent.onEvent(HViewerApplication.mContext, "LoadCollections");
             });
-        }).start();
+        });
     }
 
 
@@ -750,20 +937,30 @@ public class MainActivity extends BaseActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode == RESULT_OK) {
             if (requestCode == RESULT_ADD_SITE || requestCode == RESULT_SITE_MARKET || requestCode == RESULT_MODIFY_SITE) {
-                List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
-                composeController.setSites(groups);
-                if (HViewerApplication.temp instanceof Site) {
-                    Site s = (Site) HViewerApplication.temp;
-                    HViewerApplication.temp = null;
-                    selectSite(s);
-                }
+                final Site pendingSite = (HViewerApplication.temp instanceof Site) ? (Site) HViewerApplication.temp : null;
+                if (pendingSite != null) HViewerApplication.temp = null;
+                dbExecutor.execute(() -> {
+                    if (activityDestroyed) return;
+                    final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                    mainHandler.post(() -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        composeController.setSites(groups);
+                        if (pendingSite != null) {
+                            selectSite(pendingSite);
+                        }
+                    });
+                });
             } else if (requestCode == RESULT_SETTING) {
                 loadSitesAndSelectInitial();
             } else if (requestCode == RESULT_LOGIN) {
                 if (HViewerApplication.temp instanceof Site) {
-                    Site updated = (Site) HViewerApplication.temp;
+                    final Site updated = (Site) HViewerApplication.temp;
                     HViewerApplication.temp = null;
-                    siteHolder.updateSite(updated);
+                    dbExecutor.execute(() -> {
+                        if (!activityDestroyed && siteHolder != null) {
+                            siteHolder.updateSite(updated);
+                        }
+                    });
                     if (currSite != null && currSite.sid == updated.sid) {
                         currSite = updated;
                         resetAndFetch();
@@ -774,9 +971,29 @@ public class MainActivity extends BaseActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        WarpManager.markBootOk(this);
+    }
+
+    @Override
+    public void onPause() {
+        WarpManager.markBootOkNow(this);
+        super.onPause();
+    }
+
+    @Override
     public void onDestroy() {
+        activityDestroyed = true;
+        fetchGeneration++;
+        mainHandler.removeCallbacksAndMessages(null);
+        destroyWebView();
+        bgExecutor.shutdownNow();
+        dbExecutor.execute(() -> {
+            if (siteHolder != null) siteHolder.onDestroy();
+            if (siteTagHolder != null) siteTagHolder.onDestroy();
+        });
+        dbExecutor.shutdown();
         super.onDestroy();
-        if (siteHolder != null) siteHolder.onDestroy();
-        if (siteTagHolder != null) siteTagHolder.onDestroy();
     }
 }

@@ -46,15 +46,10 @@ object VideoViewerComposeHost {
 
 @Composable
 private fun VideoViewerScreen(controller: VideoViewerComposeHost.Controller) {
-    val bg = if (controller.darkBackground.value || controller.showPlayer.value) {
-        Color.Black
-    } else {
-        Color.Black
-    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bg),
+            .background(Color.Black),
     ) {
         if (!controller.showPlayer.value) {
             controller.webViewRef.value?.let { wv ->

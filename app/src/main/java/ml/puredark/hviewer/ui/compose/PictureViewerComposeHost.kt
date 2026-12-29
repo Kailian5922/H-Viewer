@@ -1,5 +1,6 @@
 package ml.puredark.hviewer.ui.compose
 
+import android.content.Context
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -45,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,15 +54,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.SubcomposeAsyncImageContent
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import coil3.size.Dimension
+import coil3.size.Scale
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Picture
@@ -89,11 +103,14 @@ object PictureViewerComposeHost {
     class Controller(private val activity: BaseActivity) {
         val pictures = mutableStateListOf<Picture>()
         val resolvedUrls = mutableStateListOf<String>()
+        val previousUrls = mutableStateMapOf<Int, String>()
         val currentIndex = mutableIntStateOf(0)
         val isVertical = mutableStateOf(false)
         val reverseLayout = mutableStateOf(false)
         val highResEnabled = mutableStateOf(false)
         val oneHandMode = mutableStateOf(false)
+        val preloadPages = mutableIntStateOf(2)
+        val defaultHeaders = mutableStateOf<Map<String, String>>(emptyMap())
         val infoLines = mutableStateOf<String?>(null)
 
         /** (target logical index, sequence) page jump request, e.g. volume keys. */
@@ -115,9 +132,30 @@ object PictureViewerComposeHost {
         }
 
         fun setPictures(list: List<Picture>) {
+            val curSize = pictures.size
+            if (curSize > 0 && list.size >= curSize) {
+                var prefixMatches = true
+                for (i in 0 until curSize) {
+                    if (pictures[i] !== list[i]) {
+                        prefixMatches = false
+                        break
+                    }
+                }
+                if (prefixMatches) {
+                    if (list.size > curSize) {
+                        val added = list.subList(curSize, list.size)
+                        pictures.addAll(added)
+                        added.forEach { pic ->
+                            resolvedUrls.add(bestInitialUrl(pic))
+                        }
+                    }
+                    return
+                }
+            }
             pictures.clear()
             pictures.addAll(list)
             resolvedUrls.clear()
+            previousUrls.clear()
             list.forEach { pic ->
                 resolvedUrls.add(bestInitialUrl(pic))
             }
@@ -125,6 +163,10 @@ object PictureViewerComposeHost {
 
         fun updateResolvedUrl(index: Int, url: String) {
             if (index in resolvedUrls.indices) {
+                val cur = resolvedUrls[index]
+                if (cur.isNotEmpty() && cur != url) {
+                    previousUrls[index] = cur
+                }
                 resolvedUrls[index] = url
             }
         }
@@ -147,6 +189,42 @@ object PictureViewerComposeHost {
     }
 }
 
+private fun buildPictureImageRequest(
+    context: Context,
+    imageUrl: String,
+    referer: String?,
+    defaultHeaders: Map<String, String>,
+    placeholderUrl: String?,
+    widthPx: Int,
+    heightPx: Int,
+    contentScale: ContentScale,
+): ImageRequest {
+    val builder = ImageRequest.Builder(context).data(imageUrl)
+    if (widthPx > 0) {
+        if (contentScale == ContentScale.Fit && heightPx > 0) {
+            builder.size(widthPx, heightPx).scale(Scale.FIT)
+        } else {
+            builder.size(Dimension.Pixels(widthPx), Dimension.Undefined).scale(Scale.FIT)
+        }
+    }
+    if (!placeholderUrl.isNullOrEmpty() && placeholderUrl != imageUrl) {
+        builder.placeholderMemoryCacheKey(placeholderUrl)
+    }
+    if (!referer.isNullOrEmpty() || defaultHeaders.isNotEmpty()) {
+        val headersBuilder = NetworkHeaders.Builder()
+        for ((k, v) in defaultHeaders) {
+            if (k.isNotEmpty() && v.isNotEmpty()) {
+                headersBuilder.set(k, v)
+            }
+        }
+        if (!referer.isNullOrEmpty()) {
+            headersBuilder.set("Referer", referer)
+        }
+        builder.httpHeaders(headersBuilder.build())
+    }
+    return builder.build()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PictureViewerScreen(
@@ -156,10 +234,15 @@ private fun PictureViewerScreen(
     val total = controller.pictures.size
     val isVertical = controller.isVertical.value
     val reverse = controller.reverseLayout.value
+    val preloadPages = controller.preloadPages.intValue
+    val defaultHeaders = controller.defaultHeaders.value
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showBars by remember { mutableStateOf(false) }
     var longPressIndex by remember { mutableStateOf<Int?>(null) }
     var showJumpDialog by remember { mutableStateOf(false) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val enqueuedPreloads = remember(controller.pictures.firstOrNull()) { mutableMapOf<Int, String>() }
 
     val pagerState = rememberPagerState(
         initialPage = if (reverse && total > 0) {
@@ -172,6 +255,18 @@ private fun PictureViewerScreen(
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = controller.currentIndex.intValue.coerceIn(0, (total - 1).coerceAtLeast(0)),
     )
+
+    // Preserve logical page when pages append in RTL mode (where page 0 is at the end).
+    var knownTotal by remember { mutableIntStateOf(total) }
+    LaunchedEffect(total, reverse) {
+        if (!isVertical && reverse && total > knownTotal && total > 0) {
+            val targetPage = (total - 1 - controller.currentIndex.intValue).coerceIn(0, total - 1)
+            if (pagerState.currentPage != targetPage) {
+                pagerState.scrollToPage(targetPage)
+            }
+        }
+        knownTotal = total
+    }
 
     if (!isVertical) {
         LaunchedEffect(pagerState.currentPage) {
@@ -186,6 +281,39 @@ private fun PictureViewerScreen(
             controller.currentIndex.intValue = idx
             callbacks.onPageChanged(idx)
             callbacks.onRequestResolvePic(idx)
+        }
+    }
+
+    // Prefetch adjacent images into Coil memory/disk cache honoring KEY_PREF_VIEW_PRELOAD_PAGES.
+    val curIdx = controller.currentIndex.intValue
+    val preloadEnd = (curIdx + preloadPages).coerceAtMost((total - 1).coerceAtLeast(0))
+    val preloadStart = (curIdx - 1).coerceAtLeast(0)
+    val preloadSnapshot = if (total > 0 && preloadPages > 0) {
+        (preloadStart..preloadEnd).map { it to controller.resolvedUrls.getOrNull(it).orEmpty() }
+    } else emptyList()
+    LaunchedEffect(curIdx, preloadSnapshot, viewportSize, isVertical, defaultHeaders) {
+        if (viewportSize.width <= 0 || preloadSnapshot.isEmpty()) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(context)
+        val scale = if (isVertical) ContentScale.FillWidth else ContentScale.Fit
+        for ((idx, url) in preloadSnapshot) {
+            if (idx == curIdx || url.isEmpty()) continue
+            if (enqueuedPreloads[idx] == url) continue
+            val pic = controller.pictures.getOrNull(idx) ?: continue
+            // Wait until page's actual image URL (pic/highRes) is ready if indirected,
+            // or preload directly when url is the picture/thumbnail itself.
+            enqueuedPreloads[idx] = url
+            loader.enqueue(
+                buildPictureImageRequest(
+                    context = context,
+                    imageUrl = url,
+                    referer = pic.referer,
+                    defaultHeaders = defaultHeaders,
+                    placeholderUrl = null,
+                    widthPx = viewportSize.width,
+                    heightPx = viewportSize.height,
+                    contentScale = scale,
+                ),
+            )
         }
     }
 
@@ -213,7 +341,8 @@ private fun PictureViewerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .onSizeChanged { viewportSize = it },
     ) {
         if (total == 0) {
             CircularProgressIndicator(
@@ -225,13 +354,23 @@ private fun PictureViewerScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                itemsIndexed(controller.pictures) { idx, _ ->
+                itemsIndexed(
+                    controller.pictures,
+                    key = { idx, pic -> "pic_${idx}_${pic.url ?: pic.thumbnail}" },
+                    contentType = { _, _ -> "picture" },
+                ) { idx, pic ->
                     val url = controller.resolvedUrls.getOrNull(idx).orEmpty()
+                    val placeholderUrl = controller.previousUrls[idx] ?: pic.thumbnail
                     LaunchedEffect(idx, url) {
                         callbacks.onRequestResolvePic(idx)
                     }
                     ZoomablePicture(
+                        pageKey = idx,
                         imageUrl = url,
+                        referer = pic.referer,
+                        defaultHeaders = defaultHeaders,
+                        placeholderUrl = placeholderUrl,
+                        viewportSize = viewportSize,
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -257,15 +396,26 @@ private fun PictureViewerScreen(
         } else {
             HorizontalPager(
                 state = pagerState,
+                key = { page ->
+                    val logical = if (reverse) (total - 1 - page) else page
+                    "p_$logical"
+                },
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 val logical = if (reverse) (total - 1 - page) else page
+                val pic = controller.pictures.getOrNull(logical)
                 val url = controller.resolvedUrls.getOrNull(logical).orEmpty()
+                val placeholderUrl = controller.previousUrls[logical] ?: pic?.thumbnail
                 LaunchedEffect(logical, url) {
                     callbacks.onRequestResolvePic(logical)
                 }
                 ZoomablePicture(
+                    pageKey = logical,
                     imageUrl = url,
+                    referer = pic?.referer,
+                    defaultHeaders = defaultHeaders,
+                    placeholderUrl = placeholderUrl,
+                    viewportSize = viewportSize,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -469,17 +619,44 @@ private fun PictureViewerScreen(
 
 @Composable
 private fun ZoomablePicture(
+    pageKey: Int,
     imageUrl: String,
+    referer: String?,
+    defaultHeaders: Map<String, String>,
+    placeholderUrl: String?,
+    viewportSize: IntSize,
     contentScale: ContentScale,
     modifier: Modifier = Modifier,
 ) {
-    var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
-    var offsetX by remember(imageUrl) { mutableFloatStateOf(0f) }
-    var offsetY by remember(imageUrl) { mutableFloatStateOf(0f) }
+    var scale by remember(pageKey) { mutableFloatStateOf(1f) }
+    var offsetX by remember(pageKey) { mutableFloatStateOf(0f) }
+    var offsetY by remember(pageKey) { mutableFloatStateOf(0f) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var intrinsicSize by remember(pageKey) { mutableStateOf(ComposeSize.Unspecified) }
+
+    val context = LocalContext.current
+    val request = remember(imageUrl, referer, defaultHeaders, placeholderUrl, viewportSize, contentScale) {
+        if (imageUrl.isEmpty()) {
+            null
+        } else {
+            buildPictureImageRequest(
+                context = context,
+                imageUrl = imageUrl,
+                referer = referer,
+                defaultHeaders = defaultHeaders,
+                placeholderUrl = placeholderUrl,
+                widthPx = viewportSize.width,
+                heightPx = viewportSize.height,
+                contentScale = contentScale,
+            )
+        }
+    }
 
     Box(
         modifier = modifier
-            .pointerInput(imageUrl) {
+            .clipToBounds()
+            .onSizeChanged { containerSize = it }
+            .pointerInput(pageKey) {
                 // Pinch zoom always; single-finger pan only while zoomed.
                 // At 1x a single-finger drag is left unconsumed so the
                 // pager / vertical list can turn the page (the old
@@ -512,8 +689,31 @@ private fun ZoomablePicture(
                                 if (multiTouch || scale > 1f) {
                                     val newScale = (scale * zoomChange).coerceIn(1f, 4f)
                                     if (newScale > 1f) {
-                                        offsetX += panChange.x
-                                        offsetY += panChange.y
+                                        val cw = containerSize.width.toFloat()
+                                        val ch = containerSize.height.toFloat()
+                                        val iw = intrinsicSize.width
+                                        val ih = intrinsicSize.height
+                                        val renderedW: Float
+                                        val renderedH: Float
+                                        if (cw > 0f && ch > 0f &&
+                                            iw.isFinite() && ih.isFinite() && iw > 0f && ih > 0f
+                                        ) {
+                                            if (contentScale == ContentScale.Fit) {
+                                                val fit = minOf(cw / iw, ch / ih)
+                                                renderedW = iw * fit
+                                                renderedH = ih * fit
+                                            } else {
+                                                renderedW = cw
+                                                renderedH = ih * (cw / iw)
+                                            }
+                                        } else {
+                                            renderedW = cw
+                                            renderedH = ch
+                                        }
+                                        val maxX = ((renderedW * newScale - cw) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((renderedH * newScale - ch) / 2f).coerceAtLeast(0f)
+                                        offsetX = (offsetX + panChange.x).coerceIn(-maxX, maxX)
+                                        offsetY = (offsetY + panChange.y).coerceIn(-maxY, maxY)
                                     } else {
                                         offsetX = 0f
                                         offsetY = 0f
@@ -531,30 +731,37 @@ private fun ZoomablePicture(
         contentAlignment = Alignment.Center,
     ) {
         SubcomposeAsyncImage(
-            model = imageUrl,
+            model = request,
             contentDescription = null,
             contentScale = contentScale,
-            loading = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        color = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(30.dp),
-                    )
+            onSuccess = { state ->
+                intrinsicSize = state.painter.intrinsicSize
+            },
+            loading = { state ->
+                if (state.painter != null) {
+                    SubcomposeAsyncImageContent()
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
                 }
             },
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = scale,
-                    scaleY = scale,
-                    translationX = offsetX,
-                    translationY = offsetY,
-                ),
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offsetX
+                    translationY = offsetY
+                },
         )
     }
 }

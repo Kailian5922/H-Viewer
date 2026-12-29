@@ -11,7 +11,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -243,8 +243,8 @@ fun HViewerTheme(
 
     val view = LocalView.current
     if (syncSystemBars && !view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
+        LaunchedEffect(view, darkTheme, colorScheme.surface) {
+            val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
             @Suppress("DEPRECATION")
             window.statusBarColor = colorScheme.surface.toArgb()
             @Suppress("DEPRECATION")

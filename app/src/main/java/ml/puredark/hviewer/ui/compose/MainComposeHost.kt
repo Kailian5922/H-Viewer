@@ -75,6 +75,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +110,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.util.Pair
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -172,6 +178,7 @@ object MainComposeHost {
         val siteGroups = mutableStateListOf<Pair<SiteGroup, List<Site>>>()
         val categories = mutableStateListOf<Category>()
         val collections = mutableStateListOf<Collection>()
+        val coverOverrides = mutableStateMapOf<Int, String>()
         val headlessWebView = mutableStateOf<WebView?>(null)
 
         fun setSites(groups: List<Pair<SiteGroup, List<Site>>>) {
@@ -186,8 +193,37 @@ object MainComposeHost {
         }
 
         fun setCollections(list: List<Collection>) {
+            if (list.isEmpty()) {
+                collections.clear()
+                coverOverrides.clear()
+                return
+            }
+            val curSize = collections.size
+            if (curSize > 0 && list.size >= curSize) {
+                var prefixMatches = true
+                for (i in 0 until curSize) {
+                    if (collections[i] !== list[i]) {
+                        prefixMatches = false
+                        break
+                    }
+                }
+                if (prefixMatches) {
+                    if (list.size > curSize) {
+                        collections.addAll(list.subList(curSize, list.size))
+                    }
+                    return
+                }
+            }
             collections.clear()
             collections.addAll(list)
+            coverOverrides.clear()
+        }
+
+        fun updateCollectionCover(collection: Collection) {
+            val cover = collection.cover
+            if (!cover.isNullOrEmpty()) {
+                coverOverrides[System.identityHashCode(collection)] = cover
+            }
         }
 
         fun attach(callbacks: Callbacks) {
@@ -312,7 +348,7 @@ private fun Modifier.siteDrawerDrag(
                     lastTime = change.uptimeMillis
                     val target = (startOffset + dx - claimDx)
                         .coerceIn(0f, state.widthPx)
-                    scope.launch { state.offset.snapTo(target) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { state.offset.snapTo(target) }
                 }
             }
         }
@@ -359,187 +395,19 @@ private fun MainScreen(
             }
         }
     }
-    val toggleGroupCollapsed: (Int) -> Unit = { gid ->
-        if (collapsedGroups[gid] == true) collapsedGroups.remove(gid)
-        else collapsedGroups[gid] = true
-        SharedPreferencesUtil.saveData(
-            context,
-            KEY_DRAWER_COLLAPSED_GROUPS,
-            collapsedGroups.keys.joinToString(","),
-        )
+    val toggleGroupCollapsed: (Int) -> Unit = remember(context) {
+        { gid ->
+            if (collapsedGroups[gid] == true) collapsedGroups.remove(gid)
+            else collapsedGroups[gid] = true
+            SharedPreferencesUtil.saveData(
+                context,
+                KEY_DRAWER_COLLAPSED_GROUPS,
+                collapsedGroups.keys.joinToString(","),
+            )
+        }
     }
 
-    // Left site drawer sheet, rendered by hand below (see
-    // SiteDrawerState) so it can follow the finger across the whole
-    // screen like the right category drawer does.
-    val siteDrawerContent: @Composable () -> Unit = {
-            ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.width(300.dp).fillMaxHeight(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .statusBarsPadding()
-                        .navigationBarsPadding(),
-                ) {
-                    Text(
-                        text = "H-Viewer",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    // Sites list
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                    ) {
-                        controller.siteGroups.forEachIndexed { groupIdx, pair ->
-                            val group = pair.first
-                            val sites = pair.second ?: emptyList()
-                            val collapsed = collapsedGroups[group.gid] == true
-                            // One item per group: collapse animates the group's
-                            // height (expand/shrinkVertically), so groups below
-                            // follow the shrinking bottom edge in layout instead
-                            // of snapping up over still-fading site rows.
-                            item(key = "sg_${groupIdx}_${group.gid}") {
-                                Column {
-                                    val chevron by animateFloatAsState(
-                                        targetValue = if (collapsed) -90f else 0f,
-                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                        label = "groupChevron",
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .combinedClickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = ripple(color = MaterialTheme.colorScheme.primary),
-                                                onClick = {
-                                                    if (System.currentTimeMillis() - lastGroupLongClickAt > 800) {
-                                                        toggleGroupCollapsed(group.gid)
-                                                    }
-                                                },
-                                                onLongClick = {
-                                                    // Keep the drawer open behind the
-                                                    // confirm sheet, same as site
-                                                    // long-press; cancelling returns
-                                                    // to the sidebar unchanged.
-                                                    lastGroupLongClickAt =
-                                                        System.currentTimeMillis()
-                                                    groupDeleteTarget = Pair(group, sites.size)
-                                                },
-                                            )
-                                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = group.title ?: "未分组",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.5.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = "${sites.size}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.5.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Icon(
-                                            imageVector = HViewerIcons.ExpandMore,
-                                            contentDescription = if (collapsed) "展开" else "收起",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp).rotate(chevron),
-                                        )
-                                    }
-                                    AnimatedVisibility(
-                                        visible = !collapsed,
-                                        enter = expandVertically(
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
-                                        ) + fadeIn(tween(180)),
-                                        exit = shrinkVertically(
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
-                                        ) + fadeOut(tween(150)),
-                                    ) {
-                                        Column {
-                                            sites.forEach { site ->
-                                                val selected = site.sid == controller.currentSiteId.value
-                                                Surface(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                                    else MaterialTheme.colorScheme.surface,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 12.dp, vertical = 2.dp)
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .combinedClickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = ripple(color = MaterialTheme.colorScheme.primary),
-                                                            onClick = {
-                                                                if (System.currentTimeMillis() - lastSiteLongClickAt > 800) {
-                                                                    scope.launch { drawerState.close() }
-                                                                    callbacks.onSelectSite(site)
-                                                                }
-                                                            },
-                                                            onLongClick = {
-                                                                // Keep the drawer open: the sheet
-                                                                // renders above it, dismissing
-                                                                // returns to the sidebar instead
-                                                                // of kicking back to the home page.
-                                                                lastSiteLongClickAt =
-                                                                    System.currentTimeMillis()
-                                                                siteActionsTarget = site
-                                                            },
-                                                        ),
-                                                ) {
-                                                    Text(
-                                                        text = site.title ?: "站点",
-                                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                                            fontSize = 15.5.sp,
-                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                        ),
-                                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                                        else MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    // Quick actions in drawer footer
-                    // Close the drawer first, then navigate: starting the
-                    // activity while the drawer is still sliding makes
-                    // the drawer animation, the page transition and the
-                    // exiting window stack up as a visible flash.
-                    DrawerFooterRow("添加站点", HViewerIcons.Add) {
-                        scope.launch { drawerState.close(); callbacks.onOpenAddSite() }
-                    }
-                    DrawerFooterRow("站点市场", HViewerIcons.Public) {
-                        scope.launch { drawerState.close(); callbacks.onOpenMarket() }
-                    }
-                    DrawerFooterRow("设置", HViewerIcons.Settings) {
-                        scope.launch { drawerState.close(); callbacks.onOpenSetting() }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-    }
+    val isSiteDrawerVisible by remember { derivedStateOf { drawerState.offset.value > 0f } }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -590,7 +458,11 @@ private fun MainScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            itemsIndexed(controller.categories, key = { idx, cat -> "cat_${idx}_${cat.title}" }) { catIdx, cat ->
+                            itemsIndexed(
+                                controller.categories,
+                                key = { idx, cat -> "cat_${idx}_${cat.title}" },
+                                contentType = { _, _ -> "category" },
+                            ) { _, cat ->
                                 val selected = controller.selectedCategoryKey.value ==
                                     "${cat.title}\n${cat.url}"
                                 Surface(
@@ -769,7 +641,7 @@ private fun MainScreen(
         ) { innerPadding ->
             PullToRefreshBox(
                 isRefreshing = controller.loading.value,
-                onRefresh = { callbacks.onRefresh() },
+                onRefresh = remember(callbacks) { { callbacks.onRefresh() } },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
@@ -825,13 +697,14 @@ private fun MainScreen(
                     // failure only the tap-to-retry row re-triggers.
                     LaunchedEffect(gridState, columns) {
                         snapshotFlow {
-                            val lastVisible =
-                                gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            val size = controller.collections.size
+                            val lastVisible = gridState.layoutInfo.visibleItemsInfo
+                                .lastOrNull { it.index < size }?.index ?: -1
                             Triple(
                                 lastVisible,
-                                controller.collections.size,
-                                controller.loadingMore.value || controller.loadMoreFailed.value ||
-                                    !controller.hasMore.value,
+                                size,
+                                controller.loading.value || controller.loadingMore.value ||
+                                    controller.loadMoreFailed.value || !controller.hasMore.value,
                             )
                         }.distinctUntilChanged().collect { (lastVisible, size, blocked) ->
                             if (!blocked && size > 0 &&
@@ -854,13 +727,21 @@ private fun MainScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(controller.collections, key = { idx, item -> "${idx}_${item.idCode}_${item.title}" }) { idx, item ->
-                            if (item.cover.isNullOrEmpty()) {
-                                LaunchedEffect(item.idCode, item.cover) {
+                        itemsIndexed(
+                            controller.collections,
+                            key = { idx, item -> "${idx}_${item.idCode}_${item.title}" },
+                            contentType = { _, _ -> if (columns <= 1) "list_card" else "grid_card" },
+                        ) { idx, item ->
+                            val coverUrl = controller.coverOverrides[System.identityHashCode(item)] ?: item.cover
+                            if (coverUrl.isNullOrEmpty()) {
+                                LaunchedEffect(item.idCode, coverUrl) {
                                     callbacks.onRequestCover(item)
                                 }
                             }
                             val cardKey = "${idx}_${item.idCode}_${item.title}"
+                            val onItemClick = remember(System.identityHashCode(item), callbacks) {
+                                { callbacks.onCollectionClick(item) }
+                            }
                             EnterAnim(
                                 index = idx,
                                 replayKey = cardKey,
@@ -874,16 +755,18 @@ private fun MainScreen(
                                     fadeOutSpec = tween(200),
                                 ),
                             ) {
-                                if (controller.gridColumns.value <= 1) {
+                                if (columns <= 1) {
                                     ListCollectionCard(
                                         collection = item,
-                                        onClick = { callbacks.onCollectionClick(item) },
+                                        coverUrl = coverUrl,
+                                        onClick = onItemClick,
                                     )
                                 } else {
                                     GridCollectionCard(
                                         collection = item,
-                                        compact = controller.gridColumns.value >= 3,
-                                        onClick = { callbacks.onCollectionClick(item) },
+                                        coverUrl = coverUrl,
+                                        compact = columns >= 3,
+                                        onClick = onItemClick,
                                     )
                                 }
                             }
@@ -898,6 +781,7 @@ private fun MainScreen(
                             items(
                                 count = columns * 2,
                                 key = { "skeleton_$it" },
+                                contentType = { "skeleton" },
                             ) {
                                 SkeletonCard(columns = columns)
                             }
@@ -906,6 +790,7 @@ private fun MainScreen(
                             item(
                                 key = "load_more_retry",
                                 span = { GridItemSpan(maxLineSpan) },
+                                contentType = "retry",
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -935,15 +820,15 @@ private fun MainScreen(
         }
         }
     // Left site drawer scrim + sheet, driven by the drag offset:
-    // scrim fades with progress, sheet tracks the finger 1:1.
-    BackHandler(enabled = drawerState.offset.value > 0f) {
+    // scrim fades with progress without recomposing MainScreen, sheet tracks the finger 1:1.
+    BackHandler(enabled = isSiteDrawerVisible) {
         scope.launch { drawerState.close() }
     }
-    if (drawerState.progress > 0f) {
+    if (isSiteDrawerVisible) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.32f * drawerState.progress))
+                .drawBehind { drawRect(Color.Black, alpha = 0.32f * drawerState.progress) }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -962,7 +847,42 @@ private fun MainScreen(
                 )
             },
     ) {
-        siteDrawerContent()
+        SiteDrawerContent(
+            siteGroups = controller.siteGroups,
+            currentSiteId = controller.currentSiteId.value,
+            collapsedGroups = collapsedGroups,
+            onToggleGroup = toggleGroupCollapsed,
+            onGroupLongClick = remember {
+                { group, count ->
+                    lastGroupLongClickAt = System.currentTimeMillis()
+                    groupDeleteTarget = Pair(group, count)
+                }
+            },
+            canGroupClick = remember { { System.currentTimeMillis() - lastGroupLongClickAt > 800 } },
+            onSelectSite = remember(scope, drawerState, callbacks) {
+                { site ->
+                    if (System.currentTimeMillis() - lastSiteLongClickAt > 800) {
+                        scope.launch { drawerState.close() }
+                        callbacks.onSelectSite(site)
+                    }
+                }
+            },
+            onSiteLongClick = remember {
+                { site ->
+                    lastSiteLongClickAt = System.currentTimeMillis()
+                    siteActionsTarget = site
+                }
+            },
+            onOpenAddSite = remember(scope, drawerState, callbacks) {
+                { scope.launch { drawerState.close(); callbacks.onOpenAddSite() } }
+            },
+            onOpenMarket = remember(scope, drawerState, callbacks) {
+                { scope.launch { drawerState.close(); callbacks.onOpenMarket() } }
+            },
+            onOpenSetting = remember(scope, drawerState, callbacks) {
+                { scope.launch { drawerState.close(); callbacks.onOpenSetting() } }
+            },
+        )
     }
     // Site action sheets render above both drawers (outside the RTL
     // scope used for the right-edge category drawer, which mirrored
@@ -1009,6 +929,154 @@ private fun MainScreen(
     }
     }
 
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SiteDrawerContent(
+    siteGroups: List<Pair<SiteGroup, List<Site>>>,
+    currentSiteId: Int,
+    collapsedGroups: Map<Int, Boolean>,
+    onToggleGroup: (Int) -> Unit,
+    onGroupLongClick: (SiteGroup, Int) -> Unit,
+    canGroupClick: () -> Boolean,
+    onSelectSite: (Site) -> Unit,
+    onSiteLongClick: (Site) -> Unit,
+    onOpenAddSite: () -> Unit,
+    onOpenMarket: () -> Unit,
+    onOpenSetting: () -> Unit,
+) {
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.width(300.dp).fillMaxHeight(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Text(
+                text = "H-Viewer",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 8.dp),
+            ) {
+                siteGroups.forEachIndexed { groupIdx, pair ->
+                    val group = pair.first
+                    val sites = pair.second ?: emptyList()
+                    val collapsed = collapsedGroups[group.gid] == true
+                    item(key = "sg_${groupIdx}_${group.gid}", contentType = "site_group") {
+                        Column {
+                            val chevronState = animateFloatAsState(
+                                targetValue = if (collapsed) -90f else 0f,
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                label = "groupChevron",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = ripple(color = MaterialTheme.colorScheme.primary),
+                                        onClick = {
+                                            if (canGroupClick()) onToggleGroup(group.gid)
+                                        },
+                                        onLongClick = {
+                                            onGroupLongClick(group, sites.size)
+                                        },
+                                    )
+                                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = group.title ?: "未分组",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${sites.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = HViewerIcons.ExpandMore,
+                                    contentDescription = if (collapsed) "展开" else "收起",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = chevronState.value },
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = !collapsed,
+                                enter = expandVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                ) + fadeIn(tween(180)),
+                                exit = shrinkVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                ) + fadeOut(tween(150)),
+                            ) {
+                                Column {
+                                    sites.forEach { site ->
+                                        val selected = site.sid == currentSiteId
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .combinedClickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = ripple(color = MaterialTheme.colorScheme.primary),
+                                                    onClick = { onSelectSite(site) },
+                                                    onLongClick = { onSiteLongClick(site) },
+                                                ),
+                                        ) {
+                                            Text(
+                                                text = site.title ?: "站点",
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 15.5.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            DrawerFooterRow("添加站点", HViewerIcons.Add, onOpenAddSite)
+            DrawerFooterRow("站点市场", HViewerIcons.Public, onOpenMarket)
+            DrawerFooterRow("设置", HViewerIcons.Settings, onOpenSetting)
+            Spacer(Modifier.height(6.dp))
+        }
+    }
 }
 
 
@@ -1314,10 +1382,22 @@ private fun DrawerFooterRow(
 @Composable
 private fun ListCollectionCard(
     collection: Collection,
+    coverUrl: String? = collection.cover,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
     val interaction = remember { MutableInteractionSource() }
+    val imgContext = LocalContext.current
+    val coverModel = remember(coverUrl, collection.referer, imgContext) {
+        if (!coverUrl.isNullOrEmpty() && !collection.referer.isNullOrEmpty()) {
+            ImageRequest.Builder(imgContext)
+                .data(coverUrl)
+                .httpHeaders(NetworkHeaders.Builder().set("Referer", collection.referer).build())
+                .build()
+        } else {
+            coverUrl
+        }
+    }
     Surface(
         shape = shape,
         color = HViewerTheme.extendedColors.oiSurface,
@@ -1342,7 +1422,7 @@ private fun ListCollectionCard(
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 AsyncImage(
-                    model = collection.cover,
+                    model = coverModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -1397,11 +1477,23 @@ private fun ListCollectionCard(
 @Composable
 private fun GridCollectionCard(
     collection: Collection,
+    coverUrl: String? = collection.cover,
     compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
     val interaction = remember { MutableInteractionSource() }
+    val imgContext = LocalContext.current
+    val coverModel = remember(coverUrl, collection.referer, imgContext) {
+        if (!coverUrl.isNullOrEmpty() && !collection.referer.isNullOrEmpty()) {
+            ImageRequest.Builder(imgContext)
+                .data(coverUrl)
+                .httpHeaders(NetworkHeaders.Builder().set("Referer", collection.referer).build())
+                .build()
+        } else {
+            coverUrl
+        }
+    }
     Surface(
         shape = shape,
         color = HViewerTheme.extendedColors.oiSurface,
@@ -1420,7 +1512,7 @@ private fun GridCollectionCard(
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 AsyncImage(
-                    model = collection.cover,
+                    model = coverModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -1443,12 +1535,13 @@ private fun GridCollectionCard(
  * Mirrors GridCollectionCard/ListCollectionCard geometry (same corner
  * radius, cover aspect, title block) so replacing it with real cards
  * does not shift the grid. Breathing alpha in theme surface colors,
- * so dark mode follows automatically.
+ * read inside drawBehind so dark mode follows and animation ticks do
+ * not recompose the card.
  */
 @Composable
 private fun SkeletonCard(columns: Int) {
     val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
+    val alphaState = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.8f,
         animationSpec = infiniteRepeatable(
@@ -1457,7 +1550,7 @@ private fun SkeletonCard(columns: Int) {
         ),
         label = "skeletonAlpha",
     )
-    val block = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = alpha)
+    val baseColor = MaterialTheme.colorScheme.surfaceContainer
     if (columns <= 1) {
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -1475,7 +1568,7 @@ private fun SkeletonCard(columns: Int) {
                         .width(74.dp)
                         .height(98.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(block),
+                        .drawBehind { drawRect(baseColor, alpha = alphaState.value) },
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1484,14 +1577,14 @@ private fun SkeletonCard(columns: Int) {
                             .fillMaxWidth(0.75f)
                             .height(14.dp)
                             .clip(RoundedCornerShape(7.dp))
-                            .background(block),
+                            .drawBehind { drawRect(baseColor, alpha = alphaState.value) },
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.45f)
                             .height(11.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(block),
+                            .drawBehind { drawRect(baseColor, alpha = alphaState.value) },
                     )
                 }
             }
@@ -1507,7 +1600,7 @@ private fun SkeletonCard(columns: Int) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(0.74f)
-                        .background(block),
+                        .drawBehind { drawRect(baseColor, alpha = alphaState.value) },
                 )
                 Box(
                     modifier = Modifier
@@ -1515,7 +1608,7 @@ private fun SkeletonCard(columns: Int) {
                         .fillMaxWidth(0.7f)
                         .height(12.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(block),
+                        .drawBehind { drawRect(baseColor, alpha = alphaState.value) },
                 )
             }
         }

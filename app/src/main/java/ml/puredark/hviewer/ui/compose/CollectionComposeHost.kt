@@ -29,8 +29,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed as lazyListItemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -58,16 +59,18 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -130,11 +133,9 @@ object CollectionComposeHost {
         val headlessWebView = mutableStateOf<WebView?>(null)
 
         fun updateCollection(collection: Collection, siteTitle: String?) {
-            // cid is not a favourite marker: list parsing assigns
-            // cid = index + 1, so cid > 0 is always true and every
-            // gallery looked favourited. The activity sets this from
-            // the favourites table (FavouriteHolder.isFavourite).
-            favored.value = false
+            // Preserve favored: CollectionActivity / DownloadTaskActivity set it
+            // from FavouriteHolder.isFavourite(), and syncDescription() calls
+            // updateCollection() after detail pages finish parsing.
             title.value = collection.title ?: ""
             coverUrl.value = collection.cover
             siteName.value = siteTitle ?: ""
@@ -150,11 +151,51 @@ object CollectionComposeHost {
         }
 
         fun updatePictures(list: List<Picture>) {
+            if (list.isEmpty()) {
+                pictures.clear()
+                return
+            }
+            val curSize = pictures.size
+            if (curSize > 0 && list.size >= curSize) {
+                var prefixMatches = true
+                for (i in 0 until curSize) {
+                    if (pictures[i] !== list[i]) {
+                        prefixMatches = false
+                        break
+                    }
+                }
+                if (prefixMatches) {
+                    if (list.size > curSize) {
+                        pictures.addAll(list.subList(curSize, list.size))
+                    }
+                    return
+                }
+            }
             pictures.clear()
             pictures.addAll(list)
         }
 
         fun updateVideos(list: List<Video>) {
+            if (list.isEmpty()) {
+                videos.clear()
+                return
+            }
+            val curSize = videos.size
+            if (curSize > 0 && list.size >= curSize) {
+                var prefixMatches = true
+                for (i in 0 until curSize) {
+                    if (videos[i] !== list[i]) {
+                        prefixMatches = false
+                        break
+                    }
+                }
+                if (prefixMatches) {
+                    if (list.size > curSize) {
+                        videos.addAll(list.subList(curSize, list.size))
+                    }
+                    return
+                }
+            }
             videos.clear()
             videos.addAll(list)
         }
@@ -167,6 +208,194 @@ object CollectionComposeHost {
                         showDownloadAction = showDownloadAction,
                         showCommentTab = showCommentTab,
                         callbacks = callbacks,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun HeroHeader(
+    controller: CollectionComposeHost.Controller,
+    heroFractionProvider: () -> Float,
+    onBack: () -> Unit,
+) {
+    val heroAnimState = animateFloatAsState(
+        targetValue = heroFractionProvider(),
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f),
+        label = "heroCollapse",
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val h = (76f + 134f * heroAnimState.value).dp.roundToPx()
+                    .coerceIn(0, constraints.maxHeight)
+                val placeable = measurable.measure(
+                    constraints.copy(minHeight = h, maxHeight = h),
+                )
+                layout(placeable.width, h) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        val coverUrl = controller.coverUrl.value
+        if (!coverUrl.isNullOrEmpty()) {
+            // Identical request to the cover-expand overlay on the
+            // list page (hero size + shared memory-cache key), so
+            // arriving from the expand animation the bitmap is
+            // already decoded and no placeholder frame flashes.
+            val heroContext = LocalContext.current
+            val heroDensity = LocalDensity.current
+            val heroWidthPx = with(heroDensity) {
+                LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+            }
+            val heroHeightPx = with(heroDensity) { 210.dp.roundToPx() }
+            val heroRequest = remember(coverUrl, heroWidthPx) {
+                ImageRequest.Builder(heroContext)
+                    .data(coverUrl)
+                    .size(heroWidthPx, heroHeightPx)
+                    .memoryCacheKey("${coverUrl}#hero")
+                    .placeholderMemoryCacheKey(coverUrl)
+                    .build()
+            }
+            AsyncImage(
+                model = heroRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.15f),
+                            Color.Black.copy(alpha = 0.72f),
+                        ),
+                    ),
+                ),
+        )
+        Row(
+            modifier = Modifier
+                .statusBarsPadding()
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = HViewerIcons.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .graphicsLayer { alpha = heroAnimState.value.coerceIn(0f, 1f) }
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Text(
+                text = controller.title.value.ifEmpty { "加载中…" },
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = buildList {
+                if (controller.siteName.value.isNotEmpty()) add(controller.siteName.value)
+                if (controller.category.value.isNotEmpty()) add(controller.category.value)
+                if (controller.pictures.isNotEmpty()) add("${controller.pictures.size}P")
+                if (controller.videos.isNotEmpty()) add("${controller.videos.size}V")
+            }.joinToString(" · ")
+            if (meta.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapsuleTabBar(
+    tabTitles: List<String>,
+    pagerState: PagerState,
+    onTabClick: (Int) -> Unit,
+) {
+    // Capsule segmented control: pill container, sliding
+    // indicator follows the pager (finger included) without
+    // triggering composition on every offset fraction tick.
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .height(44.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        val tabCount = tabTitles.size.coerceAtLeast(1)
+        val tabWidth = (maxWidth - 8.dp) / tabCount
+        Box(
+            modifier = Modifier
+                .offset {
+                    val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, (tabCount - 1).toFloat())
+                    IntOffset(
+                        x = (4.dp + tabWidth * pos).roundToPx(),
+                        y = 4.dp.roundToPx(),
+                    )
+                }
+                .width(tabWidth)
+                .height(36.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            tabTitles.forEachIndexed { idx, label ->
+                val selected = pagerState.currentPage == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onTabClick(idx) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
             }
@@ -198,11 +427,6 @@ private fun CollectionDetailScreen(
     var fabExpanded by remember { mutableStateOf(false) }
     // Hero top bar collapses as content scrolls up, expands back at top.
     var heroFraction by remember { mutableFloatStateOf(1f) }
-    val heroAnim by animateFloatAsState(
-        targetValue = heroFraction,
-        animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f),
-        label = "heroCollapse",
-    )
     val heroScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -230,108 +454,11 @@ private fun CollectionDetailScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Hero cover header
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height((76 + 134 * heroAnim).dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                // Identical request to the cover-expand overlay on the
-                // list page (hero size + shared memory-cache key), so
-                // arriving from the expand animation the bitmap is
-                // already decoded and no placeholder frame flashes.
-                val heroContext = LocalContext.current
-                val heroDensity = LocalDensity.current
-                val heroWidthPx = with(heroDensity) {
-                    LocalConfiguration.current.screenWidthDp.dp.roundToPx()
-                }
-                val heroHeightPx = with(heroDensity) { 210.dp.roundToPx() }
-                val heroRequest = remember(controller.coverUrl.value, heroWidthPx) {
-                    ImageRequest.Builder(heroContext)
-                        .data(controller.coverUrl.value)
-                        .size(heroWidthPx, heroHeightPx)
-                        .memoryCacheKey("${controller.coverUrl.value}#hero")
-                        .placeholderMemoryCacheKey(controller.coverUrl.value)
-                        .build()
-                }
-                AsyncImage(
-                    model = heroRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.35f),
-                                    Color.Black.copy(alpha = 0.15f),
-                                    Color.Black.copy(alpha = 0.72f),
-                                ),
-                            ),
-                        ),
-                )
-                Row(
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.4f))
-                            .clickable { callbacks.onBack() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = HViewerIcons.ArrowBack,
-                            contentDescription = "返回",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier
-                        .alpha(heroAnim)
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Text(
-                        text = controller.title.value.ifEmpty { "加载中…" },
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val meta = buildList {
-                        if (controller.siteName.value.isNotEmpty()) add(controller.siteName.value)
-                        if (controller.category.value.isNotEmpty()) add(controller.category.value)
-                        if (controller.pictures.isNotEmpty()) add("${controller.pictures.size}P")
-                        if (controller.videos.isNotEmpty()) add("${controller.videos.size}V")
-                    }.joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+            HeroHeader(
+                controller = controller,
+                heroFractionProvider = { heroFraction },
+                onBack = remember(callbacks) { { callbacks.onBack() } },
+            )
 
             if (controller.loading.value) {
                 LinearProgressIndicator(
@@ -341,57 +468,17 @@ private fun CollectionDetailScreen(
                 )
             }
 
-            // Capsule segmented control: pill container, sliding
-            // indicator follows the pager (finger included).
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                val tabCount = tabTitles.size.coerceAtLeast(1)
-                val tabWidth = (maxWidth - 8.dp) / tabCount
-                val indicatorPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                    .coerceIn(0f, (tabCount - 1).toFloat())
-                Box(
-                    modifier = Modifier
-                        .offset(x = 4.dp + tabWidth * indicatorPos, y = 4.dp)
-                        .width(tabWidth)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                )
-                Row(modifier = Modifier.fillMaxSize()) {
-                    tabTitles.forEachIndexed { idx, label ->
-                        val selected = pagerState.currentPage == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { scope.launch { pagerState.animateScrollToPage(idx) } },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
+            CapsuleTabBar(
+                tabTitles = tabTitles,
+                pagerState = pagerState,
+                onTabClick = remember(scope, pagerState) {
+                    { idx -> scope.launch { pagerState.animateScrollToPage(idx) } }
+                },
+            )
 
             PullToRefreshBox(
                 isRefreshing = controller.loading.value,
-                onRefresh = { callbacks.onRefresh() },
+                onRefresh = remember(callbacks) { { callbacks.onRefresh() } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -406,7 +493,7 @@ private fun CollectionDetailScreen(
                         val vidCount = controller.videos.size
                         if (picCount == 0 && vidCount == 0 && !controller.loading.value) {
                             LazyColumn(Modifier.fillMaxSize()) {
-                                item {
+                                item(contentType = "empty") {
                                     Box(
                                         Modifier.fillParentMaxSize(),
                                         contentAlignment = Alignment.Center,
@@ -432,6 +519,7 @@ private fun CollectionDetailScreen(
                                 itemsIndexed(
                                     controller.pictures,
                                     key = { idx, pic -> "pic_${idx}_${pic.thumbnail ?: pic.url}" },
+                                    contentType = { _, _ -> "pic_thumb" },
                                 ) { idx, pic ->
                                     EnterAnim(
                                         index = idx,
@@ -443,13 +531,14 @@ private fun CollectionDetailScreen(
                                             imageUrl = pic.thumbnail ?: pic.url,
                                             badge = "${idx + 1}",
                                             isVideo = false,
-                                            onClick = { callbacks.onPictureClick(idx) },
+                                            onClick = remember(idx, callbacks) { { callbacks.onPictureClick(idx) } },
                                         )
                                     }
                                 }
                                 itemsIndexed(
                                     controller.videos,
                                     key = { idx, vid -> "vid_${idx}_${vid.thumbnail}" },
+                                    contentType = { _, _ -> "vid_thumb" },
                                 ) { idx, vid ->
                                     EnterAnim(
                                         index = picCount + idx,
@@ -461,7 +550,7 @@ private fun CollectionDetailScreen(
                                             imageUrl = vid.thumbnail,
                                             badge = "视频 ${idx + 1}",
                                             isVideo = true,
-                                            onClick = { callbacks.onVideoClick(idx) },
+                                            onClick = remember(idx, callbacks) { { callbacks.onVideoClick(idx) } },
                                         )
                                     }
                                 }
@@ -482,6 +571,7 @@ private fun CollectionDetailScreen(
                             itemsIndexed(
                                 controller.videos,
                                 key = { idx, vid -> "vid_${idx}_${vid.thumbnail}" },
+                                contentType = { _, _ -> "vid_thumb_wide" },
                             ) { idx, vid ->
                                 EnterAnim(
                                     index = idx,
@@ -494,7 +584,7 @@ private fun CollectionDetailScreen(
                                         badge = "视频 ${idx + 1}",
                                         isVideo = true,
                                         aspectRatio = 16f / 10f,
-                                        onClick = { callbacks.onVideoClick(idx) },
+                                        onClick = remember(idx, callbacks) { { callbacks.onVideoClick(idx) } },
                                     )
                                 }
                             }
@@ -585,11 +675,12 @@ private fun CollectionDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(16.dp)
+                                            .clip(RoundedCornerShape(22.dp))
                                             .combinedClickable(
                                                 onClick = {},
                                                 onLongClick = { callbacks.onCopyText(controller.description.value) },
-                                            ),
+                                            )
+                                            .padding(16.dp),
                                     )
                                 }
                             }
@@ -600,7 +691,7 @@ private fun CollectionDetailScreen(
                     "评论" -> {
                         if (controller.comments.isEmpty()) {
                             LazyColumn(Modifier.fillMaxSize()) {
-                                item {
+                                item(contentType = "empty") {
                                     Box(
                                         Modifier.fillParentMaxSize(),
                                         contentAlignment = Alignment.Center,
@@ -621,7 +712,11 @@ private fun CollectionDetailScreen(
                                     .fillMaxSize()
                                     .navigationBarsPadding(),
                             ) {
-                                items(controller.comments) { comment ->
+                                lazyListItemsIndexed(
+                                    controller.comments,
+                                    key = { idx, c -> "cmt_${idx}_${c.author}_${c.datetime}" },
+                                    contentType = { _, _ -> "comment" },
+                                ) { _, comment ->
                                     HViewerCard {
                                         Column(
                                             modifier = Modifier
