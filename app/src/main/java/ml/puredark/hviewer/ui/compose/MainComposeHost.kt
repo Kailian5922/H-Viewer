@@ -444,8 +444,9 @@ private fun MainScreen(
                     // flush with the screen edge -- leaving the leading
                     // left edge square, unlike the site drawer. Mirror
                     // the same 16dp radius to the start corners.
-                    shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
-                    modifier = Modifier.width(280.dp),
+                    modifier = Modifier
+                        .width(280.dp)
+                        .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)),
                 ) {
                     Column(
                         modifier = Modifier
