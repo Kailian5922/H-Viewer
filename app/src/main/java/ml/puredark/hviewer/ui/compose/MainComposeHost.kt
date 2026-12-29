@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -19,13 +20,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.ripple
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
@@ -194,23 +194,146 @@ object MainComposeHost {
 
 private const val KEY_DRAWER_COLLAPSED_GROUPS = "drawer_collapsed_groups"
 
+/**
+ * Left site drawer state, driven directly by finger drags.
+ *
+ * The site drawer used to be the outer of two nested
+ * ModalNavigationDrawers; the inner (RTL) category drawer's
+ * full-screen horizontal drag detector swallowed most rightward
+ * drags, so the left drawer only followed the finger in a small
+ * effective area, while the right drawer (inner, detector on top)
+ * follows across the whole screen. A 56dp edge strip added later
+ * fixed the area but lost follow-finger and, being a hit-testable
+ * sibling above the content, swallowed taps on the top-left menu
+ * button. So the left drawer is rendered by hand here: [offset]
+ * is how much of the sheet is revealed, the drag handler below
+ * claims horizontal drags in the Initial pass (before the category
+ * drawer sees them) and drives the offset 1:1 with the finger,
+ * exactly like the right side. Taps and vertical scrolls are never
+ * consumed, so buttons and the grid keep working.
+ */
+private class SiteDrawerState {
+    val offset = Animatable(0f)
+    var widthPx = 1f
+    val isOpen: Boolean get() = offset.value > widthPx / 2f
+    val progress: Float get() = (offset.value / widthPx).coerceIn(0f, 1f)
+
+    suspend fun open() {
+        offset.animateTo(widthPx, tween(300, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+    }
+
+    suspend fun close() {
+        offset.animateTo(0f, tween(260, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+    }
+
+    suspend fun settle(velocityPxPerSec: Float) {
+        val flingPx = widthPx // ~300dp/s at drawer width scale
+        if (velocityPxPerSec > flingPx || (velocityPxPerSec > -flingPx && isOpen)) open()
+        else close()
+    }
+}
+
+/**
+ * Follow-finger horizontal drag for the left site drawer, observed
+ * in the Initial pass on an ancestor so it wins over the nested
+ * category drawer's detector for rightward drags, while leftward
+ * drags (category drawer) and vertical scrolls pass through
+ * untouched. Only claims the gesture once horizontal intent is
+ * clear (past touch slop, dominant axis); from then on the sheet
+ * tracks the finger 1:1 and release settles by position/velocity.
+ */
+private fun Modifier.siteDrawerDrag(
+    state: SiteDrawerState,
+    enabled: () -> Boolean,
+    scope: kotlinx.coroutines.CoroutineScope,
+): Modifier = pointerInput(state) {
+    val slop = viewConfiguration.touchSlop
+    awaitPointerEventScope {
+        while (true) {
+            val down = awaitPointerEvent(PointerEventPass.Initial)
+                .changes.firstOrNull { it.changedToDown() } ?: continue
+            if (!enabled()) continue
+            val start = down.position
+            val startOffset = state.offset.value
+            var claimed = false
+            var claimDx = 0f
+            var lastX = start.x
+            var lastTime = down.uptimeMillis
+            var velocity = 0f
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (claimed) {
+                        change.consume()
+                        val v = velocity
+                        scope.launch { state.settle(v) }
+                    }
+                    break
+                }
+                val dx = change.position.x - start.x
+                val dy = change.position.y - start.y
+                if (!claimed) {
+                    // Opening drags go right; closing drags go left but
+                    // only while the sheet is (partly) out. Leftward
+                    // drags with the sheet closed belong to the
+                    // category drawer.
+                    val wantsOpen = dx > slop && dx > abs(dy)
+                    val wantsClose = startOffset > 0f && dx < -slop && -dx > abs(dy)
+                    if (wantsOpen || wantsClose) {
+                        claimed = true
+                        claimDx = dx
+                        lastX = change.position.x
+                        lastTime = change.uptimeMillis
+                        velocity = 0f
+                        change.consume()
+                    } else if (abs(dy) > slop && abs(dy) >= abs(dx)) {
+                        break // vertical intent: grid scroll / pull-refresh
+                    } else if (dx < -slop && startOffset == 0f) {
+                        break // leftward: category drawer's gesture
+                    }
+                } else {
+                    change.consume()
+                    val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
+                    velocity = velocity * 0.6f +
+                        (change.position.x - lastX) * 1000f / dt * 0.4f
+                    lastX = change.position.x
+                    lastTime = change.uptimeMillis
+                    val target = (startOffset + dx - claimDx)
+                        .coerceIn(0f, state.widthPx)
+                    state.offset.snapTo(target)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MainScreen(
     controller: MainComposeHost.Controller,
     callbacks: MainComposeHost.Callbacks,
 ) {
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerState = remember { SiteDrawerState() }
     val categoryDrawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val mainDensity = LocalDensity.current
+    drawerState.widthPx = with(mainDensity) { 300.dp.toPx() }
     // Cards animate only the first time they load for this site; scrolling
     // back to already-loaded cards must not replay the entrance.
     val seenCardKeys = remember(controller.currentSiteId.value) { mutableSetOf<String>() }
     // Shared-element style expand: remember each card's window bounds so a
     // tap can grow its cover from that exact spot to full screen.
     val cardBounds = remember { mutableMapOf<String, Rect>() }
+    // Already-decoded cover painters from the cards, reused as the
+    // expand overlay's placeholder: the overlay/hero request decodes
+    // at hero size under its own cache key, so on first open it has
+    // nothing to draw until that decode lands (the one-frame flash;
+    // second open hits the memory cache and does not flash).
+    val cardPainters = remember { mutableMapOf<String, Painter>() }
     var expandingItem by remember { mutableStateOf<Collection?>(null) }
     var expandingRect by remember { mutableStateOf<Rect?>(null) }
+    var expandingPainter by remember { mutableStateOf<Painter?>(null) }
     val openCollection: (Collection, String) -> Unit = { item, key ->
         val rect = cardBounds[key]
         if (rect == null || item.cover.isNullOrEmpty() || expandingItem != null) {
@@ -218,12 +341,14 @@ private fun MainScreen(
         } else {
             expandingItem = item
             expandingRect = rect
+            expandingPainter = cardPainters[key]
             scope.launch {
-                delay(430)
+                delay(440)
                 callbacks.onCollectionClick(item, true)
                 delay(600)
                 expandingItem = null
                 expandingRect = null
+                expandingPainter = null
             }
         }
     }
@@ -263,13 +388,13 @@ private fun MainScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
+    // Left site drawer sheet, rendered by hand below (see
+    // SiteDrawerState) so it can follow the finger across the whole
+    // screen like the right category drawer does.
+    val siteDrawerContent: @Composable () -> Unit = {
             ModalDrawerSheet(
                 drawerContainerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.width(300.dp),
+                modifier = Modifier.width(300.dp).fillMaxHeight(),
             ) {
                 Column(
                     modifier = Modifier
@@ -433,7 +558,19 @@ private fun MainScreen(
                     Spacer(Modifier.height(6.dp))
                 }
             }
-        },
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .siteDrawerDrag(
+                state = drawerState,
+                enabled = {
+                    !categoryDrawerState.isOpen && expandingItem == null &&
+                        siteActionsTarget == null && siteDeleteTarget == null &&
+                        groupDeleteTarget == null
+                },
+                scope = scope,
+            ),
     ) {
         // Right-edge category drawer: Material3 drawers anchor to Start, so
         // flip layout direction for this drawer only and restore Ltr inside.
@@ -719,7 +856,6 @@ private fun MainScreen(
                                 index = idx,
                                 replayKey = cardKey,
                                 seenKeys = seenCardKeys,
-                                onBounds = { cardBounds[cardKey] = it },
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(300),
                                     placementSpec = spring(
@@ -733,12 +869,16 @@ private fun MainScreen(
                                     ListCollectionCard(
                                         collection = item,
                                         onClick = { openCollection(item, cardKey) },
+                                        onImageBounds = { cardBounds[cardKey] = it },
+                                        onCoverPainter = { cardPainters[cardKey] = it },
                                     )
                                 } else {
                                     GridCollectionCard(
                                         collection = item,
                                         compact = controller.gridColumns.value >= 3,
                                         onClick = { openCollection(item, cardKey) },
+                                        onImageBounds = { cardBounds[cardKey] = it },
+                                        onCoverPainter = { cardPainters[cardKey] = it },
                                     )
                                 }
                             }
@@ -750,63 +890,39 @@ private fun MainScreen(
         }
     }
         expandingItem?.let { item ->
-            expandingRect?.let { rect -> ExpandingCoverOverlay(item, rect) }
+            expandingRect?.let { rect -> ExpandingCoverOverlay(item, rect, expandingPainter) }
         }
         }
         }
-        }
-    // Left-edge swipe opens the site drawer. The category drawer is
-    // nested inside the site drawer and its full-screen horizontal
-    // drag detector (RTL: right-edge swipe opens it, follow-finger)
-    // also swallows left-edge rightward drags -- for it that is the
-    // clamped "close" direction -- so the outer site drawer never
-    // receives them. This strip sits above both drawers and claims
-    // rightward drags starting near the left edge. It matches the
-    // right side's sensitivity as closely as a strip can: 56dp wide
-    // (the old 32dp sat almost entirely inside the system back-gesture
-    // edge, so touches were eaten before they registered) and it
-    // triggers after only 12dp of rightward travel with no touch-slop
-    // wait (the old draggable waited out the slop plus 48dp, then
-    // popped the drawer open). Taps and vertical scrolls are not
-    // consumed and pass through to the grid; it hides while either
-    // drawer or the cover-expand overlay is up so swipe-to-close and
-    // the cover animation are intact.
-    if (!drawerState.isOpen && !categoryDrawerState.isOpen && expandingItem == null) {
+    // Left site drawer scrim + sheet, driven by the drag offset:
+    // scrim fades with progress, sheet tracks the finger 1:1.
+    BackHandler(enabled = drawerState.offset.value > 0f) {
+        scope.launch { drawerState.close() }
+    }
+    if (drawerState.progress > 0f) {
         Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .width(56.dp)
-                .pointerInput(Unit) {
-                    val triggerPx = 12.dp.toPx()
-                    awaitPointerEventScope {
-                        while (true) {
-                            val down = awaitPointerEvent(PointerEventPass.Initial)
-                                .changes.firstOrNull { it.changedToDown() } ?: continue
-                            val start = down.position
-                            var triggered = false
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes
-                                    .firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                val dx = change.position.x - start.x
-                                val dy = change.position.y - start.y
-                                if (!triggered && dx > triggerPx && dx > abs(dy) * 1.5f) {
-                                    triggered = true
-                                    change.consume()
-                                    scope.launch { drawerState.open() }
-                                } else if (triggered) {
-                                    change.consume()
-                                } else if (abs(dy) > triggerPx && abs(dy) > dx) {
-                                    // Vertical intent: leave it to the grid.
-                                    break
-                                }
-                            }
-                        }
-                    }
-                },
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.32f * drawerState.progress))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { scope.launch { drawerState.close() } },
         )
+    }
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .fillMaxHeight()
+            .width(300.dp)
+            .offset {
+                IntOffset(
+                    (drawerState.offset.value - drawerState.widthPx).toInt(),
+                    0,
+                )
+            },
+    ) {
+        siteDrawerContent()
     }
     // Site action sheets render above both drawers (outside the RTL
     // scope used for the right-edge category drawer, which mirrored
@@ -1106,12 +1222,27 @@ private fun GroupDeleteConfirmSheet(
  * backdrop fading in) before the detail activity opens.
  */
 @Composable
-private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
+private fun ExpandingCoverOverlay(
+    item: Collection,
+    startRect: Rect,
+    placeholderPainter: Painter?,
+) {
     val progress = remember(item) { Animatable(0f) }
     LaunchedEffect(item) {
+        // Shared-element expand, following open-ui's Agora Podcast
+        // Card Details Expand (guides/shots/0461): the tapped card
+        // morphs from its exact spot, single visual anchor, radius
+        // morphing with the same progress. open-ui guides carry no
+        // numeric timing (its AI.md warns against inferring exact
+        // easing/timings), so duration/curve are 420ms expo-out
+        // (cubic-bezier(0.16, 1, 0.3, 1)): fast departure, long
+        // gentle settle, instead of the old stiff spring.
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 240f),
+            animationSpec = tween(
+                durationMillis = 420,
+                easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
+            ),
         )
     }
     val p = progress.value.coerceIn(0f, 1f)
@@ -1144,12 +1275,10 @@ private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
                 .data(item.cover)
                 .size(fullW.toInt(), fullH.toInt())
                 .memoryCacheKey("${item.cover}#hero")
+                .placeholderMemoryCacheKey(item.cover)
                 .build()
         }
-        AsyncImage(
-            model = heroRequest,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
                 .offset { IntOffset(lerp(startRect.left, 0f).toInt(), lerp(startRect.top, 0f).toInt()) }
                 .size(
@@ -1157,7 +1286,27 @@ private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
                     height = with(density) { lerp(startRect.height, fullH).toDp() },
                 )
                 .clip(RoundedCornerShape((16f * (1f - p)).dp)),
-        )
+        ) {
+            // The card's already-decoded cover underneath, so the
+            // first open (hero-size decode not cached yet) never
+            // shows an empty expanding box; the hero request draws
+            // over it the moment it lands. Same Crop alignment in
+            // card, overlay and hero, so content does not drift.
+            if (placeholderPainter != null) {
+                Image(
+                    painter = placeholderPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            AsyncImage(
+                model = heroRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
     }
 }
@@ -1167,7 +1316,6 @@ private fun EnterAnim(
     index: Int,
     replayKey: Any = Unit,
     seenKeys: MutableSet<String>,
-    onBounds: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -1177,7 +1325,6 @@ private fun EnterAnim(
     val shouldAnimate = remember(replayKey) { seenKeys.add(replayKey.toString()) }
     Box(
         modifier = modifier
-            .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .staggerEnter(index, replayKey = replayKey, animate = shouldAnimate),
     ) { content() }
 }
@@ -1241,6 +1388,8 @@ private fun DrawerFooterRow(
 private fun ListCollectionCard(
     collection: Collection,
     onClick: () -> Unit,
+    onImageBounds: (Rect) -> Unit = {},
+    onCoverPainter: (Painter) -> Unit = {},
 ) {
     val shape = RoundedCornerShape(18.dp)
     val interaction = remember { MutableInteractionSource() }
@@ -1264,6 +1413,7 @@ private fun ListCollectionCard(
                 modifier = Modifier
                     .width(74.dp)
                     .height(98.dp)
+                    .onGloballyPositioned { onImageBounds(it.boundsInWindow()) }
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
@@ -1271,6 +1421,7 @@ private fun ListCollectionCard(
                     model = collection.cover,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { onCoverPainter(it.painter) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1325,6 +1476,8 @@ private fun GridCollectionCard(
     collection: Collection,
     compact: Boolean = false,
     onClick: () -> Unit,
+    onImageBounds: (Rect) -> Unit = {},
+    onCoverPainter: (Painter) -> Unit = {},
 ) {
     val shape = RoundedCornerShape(16.dp)
     val interaction = remember { MutableInteractionSource() }
@@ -1343,12 +1496,14 @@ private fun GridCollectionCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.74f)
+                    .onGloballyPositioned { onImageBounds(it.boundsInWindow()) }
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 AsyncImage(
                     model = collection.cover,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { onCoverPainter(it.painter) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }

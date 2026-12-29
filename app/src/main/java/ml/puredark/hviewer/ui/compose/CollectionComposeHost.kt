@@ -248,6 +248,7 @@ private fun CollectionDetailScreen(
                         .data(controller.coverUrl.value)
                         .size(heroWidthPx, heroHeightPx)
                         .memoryCacheKey("${controller.coverUrl.value}#hero")
+                        .placeholderMemoryCacheKey(controller.coverUrl.value)
                         .build()
                 }
                 AsyncImage(
