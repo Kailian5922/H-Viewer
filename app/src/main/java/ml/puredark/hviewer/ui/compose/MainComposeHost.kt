@@ -126,7 +126,7 @@ object MainComposeHost {
         fun onSiteDelete(site: Site)
         fun onSiteGroupDelete(group: SiteGroup)
         fun onSelectCategory(category: Category)
-        fun onCollectionClick(collection: Collection)
+        fun onCollectionClick(collection: Collection, fromCoverExpand: Boolean)
         fun onRequestCover(collection: Collection)
         fun onRefresh()
         fun onLoadMore()
@@ -205,13 +205,13 @@ private fun MainScreen(
     val openCollection: (Collection, String) -> Unit = { item, key ->
         val rect = cardBounds[key]
         if (rect == null || item.cover.isNullOrEmpty() || expandingItem != null) {
-            if (expandingItem == null) callbacks.onCollectionClick(item)
+            if (expandingItem == null) callbacks.onCollectionClick(item, false)
         } else {
             expandingItem = item
             expandingRect = rect
             scope.launch {
                 delay(430)
-                callbacks.onCollectionClick(item)
+                callbacks.onCollectionClick(item, true)
                 delay(600)
                 expandingItem = null
                 expandingRect = null
