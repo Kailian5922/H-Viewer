@@ -86,7 +86,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.foundation.gestures.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
 import androidx.compose.ui.layout.boundsInWindow
@@ -790,7 +789,7 @@ private fun MainScreen(
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes
                                     .firstOrNull { it.id == down.id } ?: break
-                                if (change.changedToUpOrCanceled()) break
+                                if (!change.pressed) break
                                 val dx = change.position.x - start.x
                                 val dy = change.position.y - start.y
                                 if (!triggered && dx > triggerPx && dx > abs(dy) * 1.5f) {
