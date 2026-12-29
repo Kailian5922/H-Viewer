@@ -31,6 +31,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -55,8 +58,19 @@ public final class AppLog {
     public static final String UPLOAD_URL = "https://logs.cilin.dpdns.org/upload";
     private static final int MAX_FILE = 512 * 1024;
     private static final int MAX_FAILURE_HOSTS = 64;
+    private static final int MAX_LOG_QUEUE = 512;
+    private static final long FLUSH_TIMEOUT_MS = 800L;
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService LOG_WRITER = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(MAX_LOG_QUEUE),
+            r -> {
+                Thread t = new Thread(r, "app-log-writer");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.DiscardOldestPolicy());
     private static Context appContext;
     private static WeakReference<Activity> currentActivityRef;
     private static long lastPromptAt = 0;
@@ -139,16 +153,16 @@ public final class AppLog {
         return sanitize(url);
     }
 
-    public static void append(String tag, String message) {
-        if (appContext == null) return;
+    private static void writeLineSync(Context ctx, long timestampMs, String tag, String message) {
+        if (ctx == null) return;
         try {
             SimpleDateFormat sdf = LINE_DATE_FORMAT.get();
-            String ts = sdf != null ? sdf.format(new Date()) : "";
+            String ts = sdf != null ? sdf.format(new Date(timestampMs)) : "";
             String line = ts + " [" + tag + "] " + sanitize(message) + "\n";
             synchronized (LOCK) {
-                File f = new File(appContext.getFilesDir(), "app.log");
+                File f = new File(ctx.getFilesDir(), "app.log");
                 if (f.exists() && f.length() > MAX_FILE) {
-                    File old = new File(appContext.getFilesDir(), "app.log.1");
+                    File old = new File(ctx.getFilesDir(), "app.log.1");
                     //noinspection ResultOfMethodCallIgnored
                     old.delete();
                     //noinspection ResultOfMethodCallIgnored
@@ -159,6 +173,25 @@ public final class AppLog {
                 }
             }
         } catch (Throwable ignored) {}
+    }
+
+    public static void append(String tag, String message) {
+        final Context ctx = appContext;
+        if (ctx == null) return;
+        final long now = System.currentTimeMillis();
+        try {
+            LOG_WRITER.execute(() -> writeLineSync(ctx, now, tag, message));
+        } catch (Throwable ignored) {}
+    }
+
+    /** Drains queued async log writes up to FLUSH_TIMEOUT_MS (for crash / log upload). */
+    public static void flushSync() {
+        try {
+            LOG_WRITER.submit(() -> {}).get(FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** OkHttp interceptor: one line per request, failures feed the prompt. */
@@ -347,6 +380,7 @@ public final class AppLog {
     public interface UploadCallback { void onResult(boolean ok, String message); }
 
     public static String buildBundle(Context ctx) {
+        flushSync();
         StringBuilder sb = new StringBuilder();
         sb.append("=== H-Viewer log bundle ===\n");
         sb.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)

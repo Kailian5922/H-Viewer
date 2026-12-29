@@ -84,6 +84,7 @@ public class MainActivity extends BaseActivity {
     private volatile boolean activityDestroyed = false;
     private Runnable jsTimeoutRunnable;
     private boolean jsResultDelivered = false;
+    private Intent pendingTagIntent = null;
 
     // Back stack of list pages (site / category / tag / search), so the
     // back gesture returns to the previous page instead of exiting.
@@ -256,10 +257,9 @@ public class MainActivity extends BaseActivity {
             } catch (Throwable ignored) {}
         }, 1500);
 
-        siteHolder = new SiteHolder(getApplicationContext());
-        siteTagHolder = new SiteTagHolder(getApplicationContext());
-
         composeController = new MainComposeHost.Controller(this);
+        composeController.getInitialLoading().setValue(true);
+        composeController.getLoading().setValue(true);
         composeController.attach(new MainComposeHost.Callbacks() {
             @Override
             public void onSelectSite(Site site) {
@@ -463,12 +463,12 @@ public class MainActivity extends BaseActivity {
             }
         });
 
-        loadSitesAndSelectInitial();
-
         Intent intent = getIntent();
         if (intent != null && "search".equals(intent.getAction())) {
-            handleTagIntent(intent);
+            pendingTagIntent = intent;
         }
+
+        loadSitesAndSelectInitial();
 
         // Silent update check
         mainHandler.postDelayed(() -> {
@@ -485,7 +485,11 @@ public class MainActivity extends BaseActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent != null && "search".equals(intent.getAction())) {
-            handleTagIntent(intent);
+            if (currSite == null) {
+                pendingTagIntent = intent;
+            } else {
+                handleTagIntent(intent);
+            }
         }
     }
 
@@ -529,12 +533,30 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    private void ensureHoldersOnDbThread() {
+        if (siteHolder == null) {
+            siteHolder = new SiteHolder(getApplicationContext());
+        }
+        if (siteTagHolder == null) {
+            siteTagHolder = new SiteTagHolder(getApplicationContext());
+        }
+    }
+
     private void loadSitesAndSelectInitial() {
-        List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
-        applyLoadedSites(groups);
+        composeController.getInitialLoading().setValue(true);
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            ensureHoldersOnDbThread();
+            final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+            mainHandler.post(() -> {
+                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                applyLoadedSites(groups);
+            });
+        });
     }
 
     private void applyLoadedSites(List<Pair<SiteGroup, List<Site>>> groups) {
+        composeController.getInitialLoading().setValue(false);
         composeController.setSites(groups);
 
         boolean remLast = (boolean) SharedPreferencesUtil.getData(this, SettingFragment.KEY_PRER_VIEW_REMLASTSITE, false);
@@ -563,7 +585,14 @@ public class MainActivity extends BaseActivity {
         }
         if (initial != null) {
             selectSite(initial);
+            if (pendingTagIntent != null) {
+                Intent tagIntent = pendingTagIntent;
+                pendingTagIntent = null;
+                handleTagIntent(tagIntent);
+            }
         } else {
+            pendingTagIntent = null;
+            composeController.getLoading().setValue(false);
             composeController.getCurrentTitle().setValue("H-Viewer");
             composeController.setCollections(new ArrayList<>());
         }

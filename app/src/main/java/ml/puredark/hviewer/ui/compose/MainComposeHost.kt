@@ -164,6 +164,7 @@ object MainComposeHost {
         val currentSiteId = mutableStateOf(-1)
         val isGrid = mutableStateOf(false)
         val gridColumns = mutableStateOf(1)
+        val initialLoading = mutableStateOf(false)
         val loading = mutableStateOf(false)
         // Next-page state, driven by MainActivity: loadingMore shows
         // skeleton placeholders at the grid tail, loadMoreFailed shows
@@ -655,7 +656,7 @@ private fun MainScreen(
                     )
                 }
 
-                if (controller.collections.isEmpty() && !controller.loading.value) {
+                if (controller.collections.isEmpty() && !controller.loading.value && !controller.initialLoading.value) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

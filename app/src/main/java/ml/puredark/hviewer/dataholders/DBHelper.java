@@ -10,21 +10,37 @@ import ml.puredark.hviewer.helpers.Logger;
 
 public class DBHelper {
     private final static String dbName = "hviewer.db";
+    private static final Object HELPER_LOCK = new Object();
+    private static volatile SQLiteHelper sharedHelper = null;
     private static volatile boolean indexesEnsured = false;
     private SQLiteHelper mSqliteHelper = null;
 
     public DBHelper() {
     }
 
+    private static SQLiteHelper getSharedHelper(Context context) {
+        SQLiteHelper helper = sharedHelper;
+        if (helper == null) {
+            synchronized (HELPER_LOCK) {
+                helper = sharedHelper;
+                if (helper == null) {
+                    helper = new SQLiteHelper(context.getApplicationContext(), dbName, null, 8);
+                    helper.setWriteAheadLoggingEnabled(true);
+                    sharedHelper = helper;
+                }
+            }
+        }
+        return helper;
+    }
+
     public synchronized void open(Context context) {
         if (context == null) return;
-        close();
-        mSqliteHelper = new SQLiteHelper(context.getApplicationContext(), dbName, null, 8);
+        mSqliteHelper = getSharedHelper(context);
     }
 
     public synchronized void beginTransaction() {
         if (mSqliteHelper == null) return;
-        mSqliteHelper.getWritableDatabase().beginTransaction();
+        mSqliteHelper.getWritableDatabase().beginTransactionNonExclusive();
     }
 
     public synchronized void setTransactionSuccessful() {
@@ -121,10 +137,9 @@ public class DBHelper {
     }
 
     public synchronized void close() {
-        if (mSqliteHelper != null) {
-            mSqliteHelper.close();
-            mSqliteHelper = null;
-        }
+        // Shared process-wide WAL singleton: detach this holder without closing
+        // the underlying SQLiteDatabase while other threads/services use it.
+        mSqliteHelper = null;
     }
 
     private static void ensureIndexes(SQLiteDatabase db) {
@@ -141,7 +156,7 @@ public class DBHelper {
         }
     }
 
-    public class SQLiteHelper extends SQLiteOpenHelper {
+    public static class SQLiteHelper extends SQLiteOpenHelper {
 
         public SQLiteHelper(Context context, String name, SQLiteDatabase.CursorFactory factory,
                             int version) {
