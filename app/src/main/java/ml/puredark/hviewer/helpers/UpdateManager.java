@@ -9,6 +9,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -227,13 +230,21 @@ public class UpdateManager {
      * 安装apk
      */
     private void installApk(File apkfile) {
-        if (!apkfile.exists()) {
+        if (mContext == null || apkfile == null || !apkfile.exists()) {
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Logger.d("UpdateManager", apkfile.toString());
-        intent.setDataAndType(Uri.fromFile(apkfile), "application/vnd.android.package-archive");
-        mContext.startActivity(intent);
+        try {
+            Logger.d("UpdateManager", apkfile.toString());
+            Uri apkUri = FileProvider.getUriForFile(
+                    mContext, mContext.getPackageName() + ".fileprovider", apkfile);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            mContext.startActivity(intent);
+        } catch (Exception e) {
+            e.printStackTrace();
+            Toast.makeText(mContext.getApplicationContext(),
+                    "无法调起安装程序，请手动安装更新包", Toast.LENGTH_LONG).show();
+        }
     }
 }
