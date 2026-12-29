@@ -301,7 +301,7 @@ private fun Modifier.siteDrawerDrag(
                     lastTime = change.uptimeMillis
                     val target = (startOffset + dx - claimDx)
                         .coerceIn(0f, state.widthPx)
-                    state.offset.snapTo(target)
+                    scope.launch { state.offset.snapTo(target) }
                 }
             }
         }
