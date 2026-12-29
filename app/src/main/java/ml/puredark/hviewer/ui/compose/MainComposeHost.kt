@@ -1065,6 +1065,13 @@ private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
         )
     }
     val p = progress.value.coerceIn(0f, 1f)
+    // This overlay is composed inside the right-edge category drawer's
+    // RTL scope (only the Scaffold content restores Ltr). In RTL, the
+    // Box's TopStart alignment anchors to the right edge and offset()
+    // moves left for positive x, so the cover started mirrored:
+    // left/right columns swapped, the middle column looked correct.
+    // startRect is in window coordinates, so force Ltr here.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val fullW = with(density) { maxWidth.toPx() }
@@ -1087,6 +1094,7 @@ private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
                 )
                 .clip(RoundedCornerShape((16f * (1f - p)).dp)),
         )
+    }
     }
 }
 
