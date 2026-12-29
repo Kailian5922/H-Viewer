@@ -23,6 +23,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.ripple
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -756,6 +759,37 @@ private fun MainScreen(
         }
         }
         }
+    // Left-edge swipe opens the site drawer. The category drawer is
+    // nested inside the site drawer and its full-screen horizontal
+    // drag detector (RTL: right-edge swipe opens it) also swallows
+    // left-edge rightward drags -- for it that is the clamped
+    // "close" direction -- so the outer site drawer never receives
+    // them. This narrow strip sits above both drawers and claims
+    // rightward drags starting at the left edge; vertical scrolling
+    // and taps pass through, and it hides while either drawer or
+    // the cover-expand overlay is up so swipe-to-close is intact.
+    if (!drawerState.isOpen && !categoryDrawerState.isOpen && expandingItem == null) {
+        var edgeDragAcc by remember { mutableStateOf(0f) }
+        val edgeThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .width(32.dp)
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        edgeDragAcc += delta
+                        if (edgeDragAcc > edgeThresholdPx) {
+                            edgeDragAcc = 0f
+                            scope.launch { drawerState.open() }
+                        }
+                    },
+                    onDragStarted = { edgeDragAcc = 0f },
+                    onDragStopped = { edgeDragAcc = 0f },
+                ),
+        )
+    }
     // Site action sheets render above both drawers (outside the RTL
     // scope used for the right-edge category drawer, which mirrored
     // the sheet layout) and keep the sidebar open behind them.
