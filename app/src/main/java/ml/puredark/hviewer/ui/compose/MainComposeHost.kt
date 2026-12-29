@@ -439,6 +439,12 @@ private fun MainScreen(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 ModalDrawerSheet(
                     drawerContainerColor = MaterialTheme.colorScheme.surface,
+                    // This sheet sits in the Ltr-restored scope, so the
+                    // default shape rounds its right (end) corners --
+                    // flush with the screen edge -- leaving the leading
+                    // left edge square, unlike the site drawer. Mirror
+                    // the same 16dp radius to the start corners.
+                    shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
                     modifier = Modifier.width(280.dp),
                 ) {
                     Column(
@@ -465,7 +471,7 @@ private fun MainScreen(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                    else MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
                                         .animateItem()
                                         .fillMaxWidth()
