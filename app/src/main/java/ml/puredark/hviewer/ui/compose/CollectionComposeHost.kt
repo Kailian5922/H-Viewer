@@ -70,6 +70,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,6 +92,7 @@ import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 import ml.puredark.hviewer.ui.compose.components.EnterAnim
 import ml.puredark.hviewer.ui.compose.components.popEnter
+import ml.puredark.hviewer.ui.compose.components.rememberAdaptiveGridImageRequest
 import ml.puredark.hviewer.ui.compose.components.staggerEnter
 
 /**
@@ -584,6 +586,7 @@ private fun CollectionDetailScreen(
                                         badge = "视频 ${idx + 1}",
                                         isVideo = true,
                                         aspectRatio = 16f / 10f,
+                                        minCellWidth = 148.dp,
                                         onClick = remember(idx, callbacks) { { callbacks.onVideoClick(idx) } },
                                     )
                                 }
@@ -847,8 +850,16 @@ private fun ThumbnailCell(
     badge: String,
     isVideo: Boolean,
     aspectRatio: Float = 0.75f,
+    minCellWidth: Dp = 108.dp,
     onClick: () -> Unit,
 ) {
+    val thumbModel = rememberAdaptiveGridImageRequest(
+        url = imageUrl,
+        minCellWidth = minCellWidth,
+        aspectRatio = aspectRatio,
+        horizontalPadding = 20.dp,
+        columnSpacing = 8.dp,
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -858,7 +869,7 @@ private fun ThumbnailCell(
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            model = imageUrl,
+            model = thumbModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

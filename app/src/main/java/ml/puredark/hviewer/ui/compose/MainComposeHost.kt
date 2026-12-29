@@ -110,9 +110,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.util.Pair
 import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -127,6 +124,8 @@ import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
 import ml.puredark.hviewer.ui.compose.components.sheetEnter
 import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.components.pressScale
+import ml.puredark.hviewer.ui.compose.components.rememberBoundedImageRequest
+import ml.puredark.hviewer.ui.compose.components.rememberGridImageRequest
 import ml.puredark.hviewer.ui.compose.components.EnterAnim
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 import ml.puredark.hviewer.utils.SharedPreferencesUtil
@@ -766,7 +765,7 @@ private fun MainScreen(
                                     GridCollectionCard(
                                         collection = item,
                                         coverUrl = coverUrl,
-                                        compact = columns >= 3,
+                                        columns = columns,
                                         onClick = onItemClick,
                                     )
                                 }
@@ -1388,17 +1387,12 @@ private fun ListCollectionCard(
 ) {
     val shape = RoundedCornerShape(18.dp)
     val interaction = remember { MutableInteractionSource() }
-    val imgContext = LocalContext.current
-    val coverModel = remember(coverUrl, collection.referer, imgContext) {
-        if (!coverUrl.isNullOrEmpty() && !collection.referer.isNullOrEmpty()) {
-            ImageRequest.Builder(imgContext)
-                .data(coverUrl)
-                .httpHeaders(NetworkHeaders.Builder().set("Referer", collection.referer).build())
-                .build()
-        } else {
-            coverUrl
-        }
-    }
+    val coverModel = rememberBoundedImageRequest(
+        url = coverUrl,
+        width = 74.dp,
+        height = 98.dp,
+        referer = collection.referer,
+    )
     Surface(
         shape = shape,
         color = HViewerTheme.extendedColors.oiSurface,
@@ -1479,22 +1473,20 @@ private fun ListCollectionCard(
 private fun GridCollectionCard(
     collection: Collection,
     coverUrl: String? = collection.cover,
-    compact: Boolean = false,
+    columns: Int = 2,
     onClick: () -> Unit,
 ) {
+    val compact = columns >= 3
     val shape = RoundedCornerShape(16.dp)
     val interaction = remember { MutableInteractionSource() }
-    val imgContext = LocalContext.current
-    val coverModel = remember(coverUrl, collection.referer, imgContext) {
-        if (!coverUrl.isNullOrEmpty() && !collection.referer.isNullOrEmpty()) {
-            ImageRequest.Builder(imgContext)
-                .data(coverUrl)
-                .httpHeaders(NetworkHeaders.Builder().set("Referer", collection.referer).build())
-                .build()
-        } else {
-            coverUrl
-        }
-    }
+    val coverModel = rememberGridImageRequest(
+        url = coverUrl,
+        columns = columns,
+        aspectRatio = 0.74f,
+        horizontalPadding = 20.dp,
+        columnSpacing = 8.dp,
+        referer = collection.referer,
+    )
     Surface(
         shape = shape,
         color = HViewerTheme.extendedColors.oiSurface,

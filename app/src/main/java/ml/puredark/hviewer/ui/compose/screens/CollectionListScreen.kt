@@ -41,6 +41,7 @@ import coil3.compose.AsyncImage
 import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.components.pressScale
+import ml.puredark.hviewer.ui.compose.components.rememberBoundedImageRequest
 import ml.puredark.hviewer.ui.compose.components.staggerEnter
 import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
 import ml.puredark.hviewer.ui.compose.components.ValuePill
@@ -169,8 +170,14 @@ fun CollectionItemCard(
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 if (!collection.cover.isNullOrEmpty()) {
+                    val coverModel = rememberBoundedImageRequest(
+                        url = collection.cover,
+                        width = 88.dp,
+                        height = 118.dp,
+                        referer = collection.referer,
+                    )
                     AsyncImage(
-                        model = collection.cover,
+                        model = coverModel,
                         contentDescription = collection.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

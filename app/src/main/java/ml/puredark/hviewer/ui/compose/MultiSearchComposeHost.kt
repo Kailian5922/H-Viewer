@@ -55,6 +55,7 @@ import ml.puredark.hviewer.beans.LocalCollection
 import ml.puredark.hviewer.beans.Site
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.rememberBoundedImageRequest
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 /**
@@ -491,8 +492,14 @@ private fun SearchResultCard(
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
+                val coverModel = rememberBoundedImageRequest(
+                    url = collection.cover,
+                    width = 72.dp,
+                    height = 96.dp,
+                    referer = collection.referer,
+                )
                 AsyncImage(
-                    model = collection.cover,
+                    model = coverModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

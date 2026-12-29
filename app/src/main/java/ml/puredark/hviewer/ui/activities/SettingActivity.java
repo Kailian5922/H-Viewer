@@ -1,8 +1,10 @@
 package ml.puredark.hviewer.ui.activities;
 
+import android.app.FragmentManager;
 import android.os.Bundle;
-import android.view.View;
+import android.widget.FrameLayout;
 
+import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.ui.compose.SettingActivityComposeHost;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 
@@ -13,28 +15,33 @@ public class SettingActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        containerId = ml.puredark.hviewer.R.id.setting_content;
+        containerId = R.id.setting_content;
 
-        SettingActivityComposeHost.attach(
+        // Attach R.id.setting_content synchronously inside onCreate() so
+        // FragmentManager can always find the container when restoring
+        // fragments across configuration changes (e.g. dark/light mode toggle).
+        FrameLayout container = SettingActivityComposeHost.attach(
                 this,
                 containerId,
-                this::back,
-                container -> {
-                    setContainer(container);
-                    if (getFragmentManager().getBackStackEntryCount() == 0) {
-                        getFragmentManager()
-                                .beginTransaction()
-                                .replace(containerId, new SettingFragment(this))
-                                .addToBackStack(null)
-                                .commitAllowingStateLoss();
-                    }
-                }
+                this::back
         );
+        setContainer(container);
+
+        FragmentManager fm = getFragmentManager();
+        if (savedInstanceState == null && fm.findFragmentById(containerId) == null) {
+            fm.beginTransaction()
+                    .replace(containerId, new SettingFragment(this))
+                    .commit();
+        } else if (fm.findFragmentById(containerId) == null && fm.getBackStackEntryCount() == 0) {
+            fm.beginTransaction()
+                    .replace(containerId, new SettingFragment(this))
+                    .commitAllowingStateLoss();
+        }
     }
 
     void back() {
         try {
-            if (getFragmentManager().getBackStackEntryCount() > 1)
+            if (getFragmentManager().getBackStackEntryCount() > 0)
                 getFragmentManager().popBackStack();
             else
                 super.onBackPressed();

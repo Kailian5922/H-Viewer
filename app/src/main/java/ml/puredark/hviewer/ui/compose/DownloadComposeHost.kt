@@ -68,6 +68,7 @@ import ml.puredark.hviewer.ui.compose.components.HViewerTopBar
 import ml.puredark.hviewer.ui.compose.components.InputSheetDialog
 import ml.puredark.hviewer.ui.compose.components.OptionSheetDialog
 import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
+import ml.puredark.hviewer.ui.compose.components.rememberBoundedImageRequest
 import ml.puredark.hviewer.ui.compose.components.segmentedCardShape
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
@@ -533,8 +534,14 @@ private fun DownloadingTaskCard(
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
+                val coverModel = rememberBoundedImageRequest(
+                    url = task.collection?.cover,
+                    width = 64.dp,
+                    height = 82.dp,
+                    referer = task.collection?.referer,
+                )
                 AsyncImage(
-                    model = task.collection?.cover,
+                    model = coverModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -677,8 +684,14 @@ private fun DownloadedTaskCard(
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
+                val coverModel = rememberBoundedImageRequest(
+                    url = task.collection?.cover,
+                    width = 56.dp,
+                    height = 72.dp,
+                    referer = task.collection?.referer,
+                )
                 AsyncImage(
-                    model = task.collection?.cover,
+                    model = coverModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

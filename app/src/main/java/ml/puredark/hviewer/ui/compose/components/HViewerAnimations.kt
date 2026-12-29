@@ -46,7 +46,8 @@ fun Modifier.staggerEnter(
             return@LaunchedEffect
         }
         progress.snapTo(0f)
-        delay((index.coerceIn(0, 14) * 45).toLong())
+        val delayMs = if (index in 0 until 12) index * 45L else 0L
+        if (delayMs > 0L) delay(delayMs)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = spring(
