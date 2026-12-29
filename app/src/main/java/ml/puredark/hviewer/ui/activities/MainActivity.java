@@ -271,20 +271,17 @@ public class MainActivity extends BaseActivity {
             }
 
             @Override
-            public void onCollectionClick(Collection collection, boolean fromCoverExpand) {
+            public void onCollectionClick(Collection collection) {
                 if (currSite == null || collection == null) return;
                 HViewerApplication.temp = currSite;
                 HViewerApplication.temp2 = collection;
-                startActivity(new Intent(MainActivity.this, CollectionActivity.class));
-                if (fromCoverExpand) {
-                    // The cover already grew to the detail hero's exact
-                    // geometry, so swap windows with no transition. The
-                    // theme's fade_in would fade the whole detail window
-                    // in over this window -- which PrivacyGuard covers
-                    // with its blur overlay on pause -- flashing the
-                    // entire interface once the cover lands.
-                    overridePendingTransition(0, 0);
-                }
+                Intent intent = new Intent(MainActivity.this, CollectionActivity.class);
+                // Smooth appear only (no cover scale/expand): detail
+                // fades in with a slight rise, list holds underneath;
+                // the extra makes the return trip mirror it.
+                intent.putExtra(CollectionActivity.EXTRA_SMOOTH_FADE, true);
+                startActivity(intent);
+                overridePendingTransition(R.anim.detail_fade_enter, R.anim.detail_fade_hold);
             }
 
             @Override
