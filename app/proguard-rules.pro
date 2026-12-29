@@ -1,95 +1,43 @@
-# Add project specific ProGuard sites here.
-# By default, the flags in this file are appended to flags specified
-# in D:\Coding\adt-bundle-windows-x86_64-20140702\sdk/tools/proguard/proguard-android.txt
-# You can edit the include path and order by changing the proguardFiles
-# directive in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# R8 / ProGuard configuration for H-Viewer
+# Full R8 optimization is enabled via proguard-android-optimize.txt (no -dontoptimize).
 
-# Add any project specific keep options here:
-
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-#混淆时不使用大小写混合类名
 -dontusemixedcaseclassnames
-#不跳过library中的非public的类
--dontskipnonpubliclibraryclasses
-#不进行优化
--dontoptimize
-#不进行预校验，预校验是作用在Java平台上的，Android平台上不需要这项功能，去掉之后还可以加快混淆速度
--dontpreverify
 
--keep class org.apache.** { *; }
--dontwarn org.apache.**
+# Attributes required by Gson TypeToken, Kotlin/Compose metadata, and annotations
+-keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod, Exceptions
 
--keep class com.sun.mail.** { *; }
--dontwarn com.sun.mail.**
-
--keep class java.beans.** { *; }
--dontwarn java.beans.**
-
--keep class com.fasterxml.jackson.** { *; }
--dontwarn com.fasterxml.jackson.**
-
--keep class org.json.** { *; }
--dontwarn org.json.**
-
--keep class java.lang.invoke.** { *; }
--dontwarn java.lang.invoke.**
-
--keep class sun.misc.Unsafe { *; }
--dontwarn sun.misc.Unsafe
-
--keep class ml.puredark.hviewer.** { *; }
+# ---------------------------------------------------------------------------
+# App classes requiring reflection, manifest entry, or XML instantiation
+# ---------------------------------------------------------------------------
+-keep class ml.puredark.hviewer.beans.** { *; }
+-keep class ml.puredark.hviewer.HViewerApplication { *; }
+-keep class ml.puredark.hviewer.ui.activities.** { *; }
+-keep class ml.puredark.hviewer.ui.fragments.** { *; }
+-keep class ml.puredark.hviewer.download.DownloadService { *; }
+-keep class ml.puredark.hviewer.download.DownloadService$* { *; }
+-keep class ml.puredark.hviewer.ui.customs.MorphLoadingView { *; }
+-keep class ml.puredark.hviewer.ui.preferences.** { *; }
 -dontwarn ml.puredark.hviewer.**
 
--keep class com.umeng.** {*; }
--dontwarn com.umeng.**
-
-# Appcompat and support
-#-keep interface android.support.v7.** { *; }
-#-keep class android.support.v7.** { *; }
-#-keep interface android.support.v4.** { *; }
-#-keep class android.support.v4.** { *; }
-#-dontwarn android.app.Notification
--keep class androidx.core.util.Pair { *; }
-
--dontwarn okhttp3.**
-
+# WebView JavaScript bridges and WebViewClient callbacks
 -keepclassmembers class * {
-   public <init>(org.json.JSONObject);
+    public <init>(org.json.JSONObject);
     @android.webkit.JavascriptInterface <methods>;
 }
-
--keep public class com.idea.fifaalarmclock.app.R$*{
-    public static final int *;
-}
-
--keep public class com.umeng.fb.ui.ThreadView {
-}
-
--keep public class * extends com.umeng.**
-
--keepclassmembers class fqcn.of.javascript.interface.for.webview {
-    public *;
-}
-
 -keepclassmembers class * extends android.webkit.WebViewClient {
     public void *(android.webkit.WebView, java.lang.String, android.graphics.Bitmap);
     public boolean *(android.webkit.WebView, java.lang.String);
     public void *(android.webkit.WebView, java.lang.String);
 }
 
--keep class com.facebook.stetho.** {
-  *;
-}
+# Used by Gson backup/restore for List<Pair<SiteGroup/CollectionGroup, List<...>>>
+-keep class androidx.core.util.Pair { *; }
 
+# ---------------------------------------------------------------------------
+# Serialization & Parsing (Gson, Jsoup, JsonPath)
+# ---------------------------------------------------------------------------
+-keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.reflect.TypeToken { *; }
 -keep class * implements com.google.gson.TypeAdapterFactory
 -keep class * implements com.google.gson.JsonSerializer
 -keep class * implements com.google.gson.JsonDeserializer
@@ -98,33 +46,38 @@
     public *;
 }
 
--keep class tv.danmaku.ijk.media.player.** { *; }
--dontwarn tv.danmaku.ijk.media.player.*
--keep interface tv.danmaku.ijk.media.player.** { *; }
--keep class com.shuyu.gsyvideoplayer.** { *; }
--dontwarn com.shuyu.gsyvideoplayer.**
+-keep class com.jayway.jsonpath.** { *; }
+-dontwarn com.jayway.jsonpath.**
 
-# Essential R8 rules for Gson, OkHttp, OkGo, httpdns, and Compose reflection
--keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod, Exceptions
--keep class ml.puredark.hviewer.beans.** { *; }
--keep class com.google.gson.** { *; }
--keep class * extends com.google.gson.reflect.TypeToken { *; }
+# ---------------------------------------------------------------------------
+# Networking & DNS (OkHttp, Okio, HttpDns)
+# ---------------------------------------------------------------------------
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 -dontwarn okhttp3.**
 -keep class okio.** { *; }
 -dontwarn okio.**
--keep class com.lzy.okgo.** { *; }
--keep class com.lzy.okserver.** { *; }
 -keep class com.sina.util.dnscache.** { *; }
--keep class com.jayway.jsonpath.** { *; }
--dontwarn com.jayway.jsonpath.**
--keep class com.facebook.drawee.** { *; }
--keep class com.facebook.imagepipeline.** { *; }
--dontwarn javax.annotation.**
--dontwarn kotlin.**
 
+# ---------------------------------------------------------------------------
+# Video Player (IjkPlayer / GSYVideoPlayer)
+# ---------------------------------------------------------------------------
+-keep class tv.danmaku.ijk.media.player.** { *; }
+-keep interface tv.danmaku.ijk.media.player.** { *; }
+-dontwarn tv.danmaku.ijk.media.player.**
+-keep class com.shuyu.gsyvideoplayer.** { *; }
+-dontwarn com.shuyu.gsyvideoplayer.**
 
+# ---------------------------------------------------------------------------
+# Analytics (Umeng)
+# ---------------------------------------------------------------------------
+-keep class com.umeng.** { *; }
+-keep public class * extends com.umeng.**
+-dontwarn com.umeng.**
+
+# ---------------------------------------------------------------------------
+# QR Scanning (Google Code Scanner / ML Kit + ZXing fallback)
+# ---------------------------------------------------------------------------
 # ZXing embedded fallback scanner (AAR ships no consumer rules)
 -keep class com.journeyapps.barcodescanner.** { *; }
 -keep class com.google.zxing.** { *; }
@@ -138,3 +91,29 @@
 -keep class com.google.android.gms.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
+
+# ---------------------------------------------------------------------------
+# Pattern Lock & Directory Chooser (legacy AARs without consumer rules)
+# ---------------------------------------------------------------------------
+-keep class me.zhanghai.android.patternlock.** { *; }
+-dontwarn me.zhanghai.android.patternlock.**
+-keep class net.rdrei.android.dirchooser.** { *; }
+-dontwarn net.rdrei.android.dirchooser.**
+-keep class com.gu.option.** { *; }
+-dontwarn com.gu.option.**
+
+# ---------------------------------------------------------------------------
+# Bundled email jars (commons-email / JavaMail reflection handlers) & optional JDK refs
+# ---------------------------------------------------------------------------
+-keep class org.apache.** { *; }
+-dontwarn org.apache.**
+-keep class com.sun.mail.** { *; }
+-dontwarn com.sun.mail.**
+
+-dontwarn java.beans.**
+-dontwarn com.fasterxml.jackson.**
+-dontwarn org.json.**
+-dontwarn java.lang.invoke.**
+-dontwarn sun.misc.Unsafe
+-dontwarn javax.annotation.**
+-dontwarn kotlin.**
