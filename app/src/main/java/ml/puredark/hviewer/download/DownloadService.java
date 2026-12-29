@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import androidx.core.util.Pair;
 import androidx.documentfile.provider.DocumentFile;
 import android.text.TextUtils;
 import android.webkit.JavascriptInterface;
@@ -16,14 +17,12 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import com.lzy.okgo.OkGo;
-import com.lzy.okgo.request.GetRequest;
-import com.lzy.okserver.download.DownloadInfo;
-import com.lzy.okserver.listener.DownloadListener;
 import com.umeng.analytics.MobclickAgent;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -31,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
@@ -48,8 +48,12 @@ import ml.puredark.hviewer.http.ImageLoader;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.utils.FileType;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
+import okhttp3.Call;
 import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 import static android.webkit.WebSettings.LOAD_CACHE_ELSE_NETWORK;
 import static ml.puredark.hviewer.HViewerApplication.mContext;
@@ -72,15 +76,21 @@ public class DownloadService extends Service {
     public static final String ON_FAILURE = ".services.DownloadService.onFailure";
 
     private static final long PROGRESS_BROADCAST_INTERVAL_MS = 250L;
+    private static final OkHttpClient DIRECT_VIDEO_CLIENT = HViewerHttpClient.newSharedClientBuilder()
+            .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("video"))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build();
 
     private DownloadBinder binder;
 
     private DownloadTaskHolder holder = new DownloadTaskHolder(mContext);
 
     private volatile DownloadTask currTask;
-    //    private BaseDownloadTask videoTask;
-    private DownloadInfo currInfo;
-    private com.lzy.okserver.download.DownloadManager downloadManager = com.lzy.okserver.download.DownloadService.getDownloadManager();
+    private Call activeVideoCall;
+    private File activeVideoTempFile;
+    private volatile boolean directVideoCancelled = false;
 
     private String cachePath = mContext.getCacheDir().getAbsolutePath();
 
@@ -174,11 +184,43 @@ public class DownloadService extends Service {
                 && task.collection.site.hasFlag(Site.FLAG_EMBED_VIDEO);
     }
 
+    private File getVideoTempFile(DownloadTask task, Video video) {
+        String key = (task != null && task.path != null ? task.path : "")
+                + "|" + (video.content != null ? video.content : video.vlink);
+        String name = "video_" + Math.abs(key.hashCode()) + "_" + video.vid + ".mp4.part";
+        return new File(cachePath, name);
+    }
+
+    private void cancelActiveVideoCall(boolean deleteTempFile) {
+        Call callToCancel;
+        File tempToDelete = null;
+        synchronized (taskLock) {
+            directVideoCancelled = true;
+            callToCancel = activeVideoCall;
+            activeVideoCall = null;
+            if (deleteTempFile) {
+                tempToDelete = activeVideoTempFile;
+                activeVideoTempFile = null;
+            }
+        }
+        if (callToCancel != null) {
+            try {
+                callToCancel.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (tempToDelete != null && tempToDelete.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            tempToDelete.delete();
+        }
+    }
+
     public void start(final DownloadTask task) {
         pauseNoBrocast();
         synchronized (taskLock) {
             currTask = task;
             embedCancelled = false;
+            directVideoCancelled = false;
             embedVideoPhaseStarted = false;
             picSessionBytes = 0;
             picSessionCount = 0;
@@ -247,15 +289,16 @@ public class DownloadService extends Service {
         }
         if (task.collection != null && task.collection.videos != null && task.collection.videos.size() > 0
                 && !isEmbedVideo(task) && task.wantsVideos()) {
+            cancelActiveVideoCall(true);
             for (Video video : task.collection.videos) {
+                File temp = getVideoTempFile(task, video);
+                if (temp.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    temp.delete();
+                }
                 video.vlink = null;
                 video.percent = 0;
-                DownloadInfo downloadInfo = downloadManager.getDownloadInfo(video.content);
-                if (downloadInfo != null) {
-                    downloadManager.pauseTask(downloadInfo.getTaskKey());
-                    downloadManager.removeTask(downloadInfo.getTaskKey());
-                    Logger.d("DownloadService", "removeTask");
-                }
+                video.status = STATUS_WAITING;
             }
         }
         start(task);
@@ -263,6 +306,7 @@ public class DownloadService extends Service {
 
     public void pause() {
         embedCancelled = true;
+        cancelActiveVideoCall(false);
         mainHandler.removeCallbacksAndMessages(null);
         destroyAllQueuedWebViews();
         DownloadTask pausedTask;
@@ -270,10 +314,6 @@ public class DownloadService extends Service {
             pausedTask = currTask;
             if (pausedTask != null && pausedTask.status != STATUS_COMPLETED) {
                 pausedTask.status = STATUS_PAUSED;
-                if (currInfo != null) {
-                    downloadManager.pauseTask(currInfo.getTaskKey());
-                    currInfo = null;
-                }
                 if (pausedTask.collection != null && pausedTask.collection.videos != null) {
                     for (Video video : pausedTask.collection.videos)
                         video.status = STATUS_WAITING;
@@ -292,6 +332,7 @@ public class DownloadService extends Service {
 
     private void pauseNoBrocast() {
         embedCancelled = true;
+        cancelActiveVideoCall(false);
         mainHandler.removeCallbacksAndMessages(null);
         destroyAllQueuedWebViews();
         DownloadTask pausedTask;
@@ -299,10 +340,6 @@ public class DownloadService extends Service {
             pausedTask = currTask;
             if (pausedTask != null && pausedTask.status != STATUS_COMPLETED) {
                 pausedTask.status = STATUS_PAUSED;
-                if (currInfo != null) {
-                    downloadManager.pauseTask(currInfo.getTaskKey());
-                    currInfo = null;
-                }
                 if (pausedTask.collection != null && pausedTask.collection.videos != null) {
                     for (Video video : pausedTask.collection.videos)
                         video.status = STATUS_WAITING;
@@ -320,13 +357,9 @@ public class DownloadService extends Service {
 
     public void stop() {
         embedCancelled = true;
+        cancelActiveVideoCall(true);
         pauseNoBrocast();
         currTask = null;
-        if (currInfo != null) {
-            downloadManager.pauseTask(currInfo.getTaskKey());
-            downloadManager.removeTask(currInfo.getTaskKey());
-            currInfo = null;
-        }
     }
 
     public DownloadTask getCurrTask() {
@@ -457,89 +490,212 @@ public class DownloadService extends Service {
         }).start();
     }
 
+    private static long parseTotalFromContentRange(String contentRange) {
+        if (TextUtils.isEmpty(contentRange)) return -1L;
+        int slash = contentRange.lastIndexOf('/');
+        if (slash < 0 || slash + 1 >= contentRange.length()) return -1L;
+        String totalStr = contentRange.substring(slash + 1).trim();
+        if ("*".equals(totalStr)) return -1L;
+        try {
+            return Long.parseLong(totalStr);
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
+    private void onDirectVideoError(final Video video, final DownloadTask task, final String errorMsg) {
+        if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+            return;
+        }
+        if (video.retries < 15) {
+            int delay = 1000 * video.retries;
+            video.retries++;
+            video.status = STATUS_DOWNLOADING;
+            mainHandler.postDelayed(() -> {
+                if (!directVideoCancelled && task == currTask && task.status == DownloadTask.STATUS_GETTING) {
+                    loadVideo(video, task);
+                }
+            }, delay);
+        } else {
+            video.retries = 0;
+            task.status = STATUS_PAUSED;
+            video.status = STATUS_WAITING;
+            updateTaskInDb(task);
+            Logger.d("DownloadService", "video.content : " + video.content);
+            sendFailureBroadcast(!TextUtils.isEmpty(errorMsg) ? errorMsg : "视频下载失败，请检查网络连接");
+        }
+    }
+
     private void loadVideo(final Video video, final DownloadTask task) {
         Logger.d("DownloadService", "loadVideo: video.vlink=" + video.vlink);
         if (task != currTask || task.status == STATUS_PAUSED || task.status == STATUS_COMPLETED) {
             return;
         }
-        downloadManager.pauseAllTask();
-        DownloadInfo downloadInfo = downloadManager.getDownloadInfo(video.content);
-        if (downloadInfo != null) {
-            Logger.d("DownloadService", "loadVideo: startExisted : ");
-            downloadManager.addTask(downloadInfo.getTaskKey(), downloadInfo.getRequest(), downloadInfo.getListener());
-            currInfo = downloadInfo;
-        } else {
-            Logger.d("DownloadService", "loadVideo: addNew");
-            String dirName = DownloadManager.generateDirName(task.collection, 0);
-            int i = 2;
-            while (FileHelper.isFileExist(dirName, cachePath)) {
-                dirName = DownloadManager.generateDirName(task.collection, i++);
+        if (TextUtils.isEmpty(video.vlink)) {
+            onDirectVideoError(video, task, "视频地址为空");
+            return;
+        }
+        cancelActiveVideoCall(false);
+        synchronized (taskLock) {
+            if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                return;
             }
-            downloadManager.setTargetFolder(cachePath + "/" + dirName);
-            GetRequest request = OkGo.get(video.vlink);
-            downloadManager.addTask(video.content, request, new DownloadListener() {
-                @Override
-                public void onProgress(DownloadInfo downloadInfo) {
-                    long currentSize = downloadInfo.getDownloadLength();
-                    float progress = downloadInfo.getProgress();
-                    video.percent = Math.round(progress * 100);
-                    long now = System.currentTimeMillis();
-                    if (lastVideoProgressTime > 0 && now > lastVideoProgressTime
-                            && currentSize >= lastVideoProgressBytes) {
-                        long speed = (currentSize - lastVideoProgressBytes) * 1000
-                                / (now - lastVideoProgressTime);
-                        task.progressSpeedBps = task.progressSpeedBps > 0
-                                ? (task.progressSpeedBps + speed) / 2 : speed;
+            directVideoCancelled = false;
+        }
+        new Thread(() -> {
+            File tempFile = getVideoTempFile(task, video);
+            File parentDir = tempFile.getParentFile();
+            if (parentDir != null && !parentDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parentDir.mkdirs();
+            }
+            Call call = null;
+            try {
+                boolean retriedRange = false;
+                while (true) {
+                    if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                        return;
                     }
-                    lastVideoProgressTime = now;
-                    lastVideoProgressBytes = currentSize;
-                    task.progressLabel = "视频";
-                    task.progressDownloadedBytes = currentSize;
-                    task.progressTotalBytes = progress > 0
-                            ? (long) (currentSize / progress) : 0;
-                    sendProgressBroadcast(false);
-                }
+                    long existingBytes = tempFile.exists() ? tempFile.length() : 0L;
+                    Request.Builder reqBuilder = new Request.Builder().url(video.vlink).get();
+                    if (task.collection != null && task.collection.site != null) {
+                        List<Pair<String, String>> headers = task.collection.site.getHeaders();
+                        if (headers != null) {
+                            String mergedCookie = null;
+                            for (Pair<String, String> h : headers) {
+                                if (h == null || h.first == null || h.second == null) continue;
+                                String name = h.first.trim();
+                                String value = h.second.trim();
+                                if (name.isEmpty()) continue;
+                                if ("cookie".equalsIgnoreCase(name)) {
+                                    mergedCookie = HViewerHttpClient.mergeCookies(mergedCookie, value);
+                                } else {
+                                    reqBuilder.header(name, value);
+                                }
+                            }
+                            if (!TextUtils.isEmpty(mergedCookie)) {
+                                reqBuilder.header("Cookie", mergedCookie);
+                            }
+                        }
+                    }
+                    if (existingBytes > 0L) {
+                        reqBuilder.header("Range", "bytes=" + existingBytes + "-");
+                    }
+                    Call newCall = DIRECT_VIDEO_CLIENT.newCall(reqBuilder.build());
+                    synchronized (taskLock) {
+                        if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                            return;
+                        }
+                        activeVideoCall = newCall;
+                        activeVideoTempFile = tempFile;
+                    }
+                    call = newCall;
 
-                @Override
-                public void onFinish(DownloadInfo downloadInfo) {
-                    new Thread(() -> {
-                        long currentSize = downloadInfo.getDownloadLength();
-                        Logger.d("DownloadService", "onFinish: currentSize=" + currentSize);
-                        Logger.d("DownloadService", "onFinish: targetPath=" + downloadInfo.getTargetPath());
-                        saveVideo(video, task, Uri.parse(downloadInfo.getTargetPath()));
+                    try (Response response = newCall.execute()) {
+                        if (response.code() == 416 && existingBytes > 0L && !retriedRange) {
+                            retriedRange = true;
+                            //noinspection ResultOfMethodCallIgnored
+                            tempFile.delete();
+                            continue;
+                        }
+                        if (!response.isSuccessful()) {
+                            throw new IOException("HTTP " + response.code());
+                        }
+                        ResponseBody body = response.body();
+                        if (body == null) {
+                            throw new IOException("Empty video response body");
+                        }
+                        boolean append = existingBytes > 0L && response.code() == 206;
+                        if (!append) {
+                            existingBytes = 0L;
+                        }
+                        long contentLength = body.contentLength();
+                        long totalBytes;
+                        if (append) {
+                            long rangeTotal = parseTotalFromContentRange(response.header("Content-Range"));
+                            totalBytes = rangeTotal > 0L
+                                    ? rangeTotal
+                                    : (contentLength >= 0L ? existingBytes + contentLength : 0L);
+                        } else {
+                            totalBytes = contentLength >= 0L ? contentLength : 0L;
+                        }
+
+                        long downloaded = existingBytes;
+                        lastVideoProgressTime = System.currentTimeMillis();
+                        lastVideoProgressBytes = downloaded;
+                        task.progressLabel = "视频";
+                        task.progressDownloadedBytes = downloaded;
+                        task.progressTotalBytes = totalBytes;
+
+                        try (InputStream in = body.byteStream();
+                             FileOutputStream fos = new FileOutputStream(tempFile, append)) {
+                            byte[] buf = new byte[16 * 1024];
+                            int read;
+                            while ((read = in.read(buf)) != -1) {
+                                if (directVideoCancelled || newCall.isCanceled()
+                                        || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                                    return;
+                                }
+                                fos.write(buf, 0, read);
+                                downloaded += read;
+                                if (totalBytes > 0L) {
+                                    video.percent = (int) Math.min(100L, downloaded * 100L / totalBytes);
+                                }
+                                long now = System.currentTimeMillis();
+                                if (now - lastVideoProgressTime >= 200L && downloaded >= lastVideoProgressBytes) {
+                                    long speed = (downloaded - lastVideoProgressBytes) * 1000L
+                                            / (now - lastVideoProgressTime);
+                                    task.progressSpeedBps = task.progressSpeedBps > 0
+                                            ? (task.progressSpeedBps + speed) / 2 : speed;
+                                    lastVideoProgressTime = now;
+                                    lastVideoProgressBytes = downloaded;
+                                }
+                                task.progressLabel = "视频";
+                                task.progressDownloadedBytes = downloaded;
+                                task.progressTotalBytes = totalBytes;
+                                sendProgressBroadcast(false);
+                            }
+                            fos.flush();
+                        }
+
+                        if (directVideoCancelled || newCall.isCanceled()
+                                || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                            return;
+                        }
+                        video.percent = 100;
+                        task.progressDownloadedBytes = downloaded;
+                        if (totalBytes <= 0L) {
+                            task.progressTotalBytes = downloaded;
+                        }
+                        Logger.d("DownloadService", "onFinish: currentSize=" + downloaded);
+                        Logger.d("DownloadService", "onFinish: targetPath=" + tempFile.getAbsolutePath());
+                        saveVideo(video, task, Uri.fromFile(tempFile));
+                        if (video.status == STATUS_DOWNLOADED && tempFile.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            tempFile.delete();
+                        }
                         sendProgressBroadcast(true);
                         if (task == currTask && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
                             downloadNewVideo(task);
                         }
-                    }).start();
-                }
-
-                @Override
-                public void onError(DownloadInfo downloadInfo, String errorMsg, Exception e) {
-                    if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                         return;
                     }
-                    if (video.retries < 15) {
-                        int delay = 1000 * video.retries;
-                        video.retries++;
-                        video.status = STATUS_DOWNLOADING;
-                        mainHandler.postDelayed(() -> {
-                            if (task == currTask && task.status == DownloadTask.STATUS_GETTING) {
-                                loadVideo(video, task);
-                            }
-                        }, delay);
-                    } else {
-                        video.retries = 0;
-                        task.status = STATUS_PAUSED;
-                        video.status = STATUS_WAITING;
-                        updateTaskInDb(task);
-                        Logger.d("DownloadService", "video.content : " + video.content);
-                        sendFailureBroadcast(errorMsg);
+                }
+            } catch (IOException | IllegalArgumentException e) {
+                if (directVideoCancelled || (call != null && call.isCanceled())
+                        || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                    return;
+                }
+                onDirectVideoError(video, task, e.getMessage());
+            } finally {
+                synchronized (taskLock) {
+                    if (activeVideoCall == call) {
+                        activeVideoCall = null;
+                        activeVideoTempFile = null;
                     }
                 }
-            });
-            currInfo = downloadManager.getDownloadInfo(video.content);
-        }
+            }
+        }, "direct-video-download").start();
     }
 
     private void saveVideo(Video video, DownloadTask task, Uri uri) {

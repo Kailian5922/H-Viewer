@@ -2,8 +2,8 @@ package ml.puredark.hviewer.ui.customs;
 
 import androidx.appcompat.graphics.drawable.DrawerArrowDrawable;
 
-import com.nineoldandroids.animation.Animator;
-import com.nineoldandroids.animation.ValueAnimator;
+import android.animation.Animator;
+import android.animation.ValueAnimator;
 
 /**
  * Created by PureDark on 2016/8/12.

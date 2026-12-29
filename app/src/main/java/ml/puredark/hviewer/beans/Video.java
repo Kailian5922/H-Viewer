@@ -1,10 +1,8 @@
 package ml.puredark.hviewer.beans;
 
-import ml.puredark.hviewer.ui.dataproviders.AbstractDataProvider;
-
 import static ml.puredark.hviewer.beans.DownloadItemStatus.STATUS_WAITING;
 
-public class Video extends AbstractDataProvider.Data {
+public class Video {
     public int vid;
     public String thumbnail, content;
     public String vlink;
@@ -18,7 +16,6 @@ public class Video extends AbstractDataProvider.Data {
         this.content = content;
     }
 
-    @Override
     public int getId() {
         return vid;
     }

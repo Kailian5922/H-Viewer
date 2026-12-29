@@ -10,9 +10,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import ml.puredark.hviewer.core.RuleParser;
-import ml.puredark.hviewer.libraries.advrecyclerview.common.data.AbstractExpandableDataProvider;
 
-public class Site extends AbstractExpandableDataProvider.ChildData {
+public class Site {
     public final static String FLAG_NO_COVER = "noCover";
     public final static String FLAG_NO_TITLE = "noTitle";
     public final static String FLAG_NO_RATING = "noRating";
@@ -86,19 +85,8 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
     }
 
 
-    @Override
     public int getId() {
         return sid;
-    }
-
-    @Override
-    public long getChildId() {
-        return sid;
-    }
-
-    @Override
-    public String getText() {
-        return title;
     }
 
 

@@ -23,8 +23,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import ml.puredark.hviewer.HViewerApplication;
-import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder;
 import ml.puredark.hviewer.configs.UrlConfig;
+import ml.puredark.hviewer.http.CoilSetup;
 import ml.puredark.hviewer.http.DownloadUtil;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.activities.BaseActivity;
@@ -45,7 +45,7 @@ public class UpdateManager {
     private volatile boolean interceptFlag = false;
 
     private String getCacheDirPath() {
-        return ImagePipelineConfigBuilder.getDiskCacheDir(mContext).getAbsolutePath();
+        return CoilSetup.getDiskCacheDir(mContext).getAbsolutePath();
     }
 
     public UpdateManager(Context context, String apkUrl, String title, String updateMsg) {

@@ -1,8 +1,6 @@
 package ml.puredark.hviewer.beans;
 
-import ml.puredark.hviewer.ui.dataproviders.AbstractDataProvider;
-
-public class Category extends AbstractDataProvider.Data {
+public class Category {
     public int cid;
     public String title, url;
 
@@ -12,7 +10,6 @@ public class Category extends AbstractDataProvider.Data {
         this.url = url;
     }
 
-    @Override
     public int getId() {
         return cid;
     }

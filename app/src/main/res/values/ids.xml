@@ -1,14 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  pullloadmorerecyclerview 库代码按 R.id 取的 id, 在此显式声明兜底:
-  即使将来布局覆盖再出岔子, 这些 id 也不会从合并资源里消失,
-  库 R$id 不会缺字段 (2026-12-27 NoSuchFieldError 事故)。
--->
 <resources>
-    <item name="swipeRefreshLayout" type="id" />
-    <item name="recycler_view" type="id" />
-    <item name="footerView" type="id" />
-    <item name="loadMoreLayout" type="id" />
-    <item name="loadMoreProgressBar" type="id" />
-    <item name="loadMoreText" type="id" />
+    <item name="setting_content" type="id" />
+    <item name="tv_title" type="id" />
 </resources>

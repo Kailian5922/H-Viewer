@@ -10,7 +10,6 @@ import android.net.NetworkInfo;
 import android.os.Build;
 import androidx.appcompat.app.AppCompatDelegate;
 
-import com.facebook.stetho.Stetho;
 import com.google.gson.Gson;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.Option;
@@ -18,22 +17,15 @@ import com.jayway.jsonpath.spi.json.GsonJsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
 import com.jayway.jsonpath.spi.mapper.GsonMappingProvider;
 import com.jayway.jsonpath.spi.mapper.MappingProvider;
-import com.lzy.okgo.OkGo;
-import com.lzy.okgo.cache.CacheEntity;
-import com.lzy.okgo.cache.CacheMode;
 import com.umeng.analytics.MobclickAgent;
 
 import java.util.EnumSet;
 import java.util.Set;
-import java.util.logging.Level;
 
 import ml.puredark.hviewer.core.CrashHandler;
 import ml.puredark.hviewer.dataholders.SearchHistoryHolder;
-import ml.puredark.hviewer.dataholders.SearchSuggestionHolder;
 import ml.puredark.hviewer.libraries.swipeback.common.SwipeBackApplication;
 import ml.puredark.hviewer.warp.WarpManager;
-import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
-import ml.puredark.hviewer.warp.WarpProxySelector;
 
 public class HViewerApplication extends SwipeBackApplication {
     /**
@@ -46,7 +38,6 @@ public class HViewerApplication extends SwipeBackApplication {
     public static Object temp, temp2, temp3, temp4;
 
     public static SearchHistoryHolder searchHistoryHolder;
-    public static SearchSuggestionHolder searchSuggestionHolder;
     public static Gson gson;
 
     public final static String INTENT_SHORTCUT = "ml.puredark.hviewer.intent.action.SHORTCUT";
@@ -105,15 +96,10 @@ public class HViewerApplication extends SwipeBackApplication {
         ml.puredark.hviewer.helpers.AppLog.init(this);
         ml.puredark.hviewer.ui.PrivacyGuard.install(this);
 
-        // Compose 图片与下载图片统一走 Coil / 共享 OkHttp（Fresco 仅在旧路径被调用时按需懒初始化）
+        // Compose 图片与下载图片统一走 Coil / 共享 OkHttp
         ml.puredark.hviewer.http.CoilSetup.INSTANCE.init(this);
 
-        if (DEBUG) {
-            Stetho.initializeWithDefaults(this);
-        }
-
         searchHistoryHolder = new SearchHistoryHolder(this);
-        searchSuggestionHolder = new SearchSuggestionHolder(this);
 
         MobclickAgent.setScenarioType(this, MobclickAgent.EScenarioType.E_UM_NORMAL);
         MobclickAgent.openActivityDurationTrack(false);
@@ -146,12 +132,6 @@ public class HViewerApplication extends SwipeBackApplication {
             }
         });
 
-        //必须调用初始化
-        OkGo.init(this);
-        OkGo.getInstance().getOkHttpClientBuilder()
-                .addInterceptor(WarpAwaitInterceptor.INSTANCE)
-                .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("http"))
-                .proxySelector(WarpProxySelector.INSTANCE);
         // WARP 自动恢复绝不能拖垮启动: 任何异常只降级为未开启
         try {
             WarpManager.init(this);
@@ -159,13 +139,6 @@ public class HViewerApplication extends SwipeBackApplication {
         } catch (Throwable t) {
             android.util.Log.e("Warp", "init failed, continuing without WARP", t);
         }
-        OkGo.getInstance()
-                .debug("OkGo", Level.INFO, DEBUG)
-                .setCacheMode(CacheMode.REQUEST_FAILED_READ_CACHE)
-                .setCacheTime(CacheEntity.CACHE_NEVER_EXPIRE)
-                .setRetryCount(3)
-                .setCertificates();
-
     }
 
 

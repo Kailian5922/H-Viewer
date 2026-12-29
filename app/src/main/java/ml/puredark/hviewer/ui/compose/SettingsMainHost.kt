@@ -11,8 +11,6 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.util.Pair
 import androidx.documentfile.provider.DocumentFile
 import coil3.SingletonImageLoader
-import com.facebook.common.util.ByteConstants
-import com.facebook.drawee.backends.pipeline.Fresco
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
@@ -21,10 +19,10 @@ import java.util.concurrent.Executors
 import ml.puredark.hviewer.R
 import ml.puredark.hviewer.beans.CollectionGroup
 import ml.puredark.hviewer.beans.LocalCollection
-import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder
 import ml.puredark.hviewer.configs.Names
 import ml.puredark.hviewer.dataholders.FavouriteHolder
 import ml.puredark.hviewer.download.DownloadManager
+import ml.puredark.hviewer.http.CoilSetup
 import ml.puredark.hviewer.helpers.DataBackup
 import ml.puredark.hviewer.helpers.DataRestore
 import ml.puredark.hviewer.helpers.FileHelper
@@ -77,9 +75,9 @@ object SettingsMainHost {
         }
 
         private fun cacheUsedLabel(): String {
-            val fresco = frescoCacheBytes.coerceAtLeast(0L)
+            val legacy = frescoCacheBytes.coerceAtLeast(0L)
             val coil = coilCacheBytes.coerceAtLeast(0L)
-            return String.format("%.2f MB", (coil + fresco).toFloat() / ByteConstants.MB)
+            return String.format("%.2f MB", (coil + legacy).toFloat() / (1024f * 1024f))
         }
 
         private fun measureStorageAsync(forcePath: Boolean = false) {
@@ -87,13 +85,13 @@ object SettingsMainHost {
             storageMeasureRunning = true
             try {
                 ioExecutor.execute {
-                    var frescoTotal = 0L
+                    var legacyTotal = 0L
                     try {
-                        val base = ImagePipelineConfigBuilder.getDiskCacheDir(activity)
+                        val base = CoilSetup.getDiskCacheDir(activity)
                         for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
                             val dir = File(base, name)
                             if (dir.isDirectory) {
-                                dir.walkTopDown().forEach { if (it.isFile) frescoTotal += it.length() }
+                                dir.walkTopDown().forEach { if (it.isFile) legacyTotal += it.length() }
                             }
                         }
                     } catch (_: Throwable) {}
@@ -103,7 +101,7 @@ object SettingsMainHost {
                     val dlPath = try {
                         DownloadManager.getDownloadPath()?.let { Uri.decode(it) } ?: ""
                     } catch (_: Throwable) { "" }
-                    frescoCacheBytes = frescoTotal
+                    frescoCacheBytes = legacyTotal
                     coilCacheBytes = coilTotal
                     cachedDownloadPath = dlPath
                     storageMeasureRunning = false
@@ -378,16 +376,11 @@ object SettingsMainHost {
                                             loader.memoryCache?.clear()
                                         } catch (_: Throwable) {}
                                         try {
-                                            if (Fresco.hasBeenInitialized()) {
-                                                Fresco.getImagePipeline().clearDiskCaches()
-                                                Fresco.getImagePipeline().clearMemoryCaches()
-                                            } else {
-                                                val base = ImagePipelineConfigBuilder.getDiskCacheDir(activity)
-                                                for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
-                                                    val dir = File(base, name)
-                                                    if (dir.isDirectory) {
-                                                        dir.deleteRecursively()
-                                                    }
+                                            val base = CoilSetup.getDiskCacheDir(activity)
+                                            for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
+                                                val dir = File(base, name)
+                                                if (dir.isDirectory) {
+                                                    dir.deleteRecursively()
                                                 }
                                             }
                                         } catch (_: Throwable) {}

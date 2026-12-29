@@ -2,8 +2,6 @@ package ml.puredark.hviewer.beans;
 
 import java.util.List;
 
-import ml.puredark.hviewer.ui.dataproviders.AbstractDataProvider;
-
 /**
  * Created by PureDark on 2016/9/27.
  */
@@ -39,14 +37,13 @@ public class MarketSiteCategory {
         return ret;
     }
 
-    public static class MarketSite extends AbstractDataProvider.Data {
+    public static class MarketSite {
         public int sid;
         public String title, author, icon, description, json;
         public int versionCode;
         public String lastUpdate;
         public boolean r18;
 
-        @Override
         public int getId() {
             return sid;
         }

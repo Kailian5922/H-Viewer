@@ -493,11 +493,6 @@ public class CollectionActivity extends BaseActivity {
             RuleParser.getCollectionDetail(parsed, html, applyRule, url);
 
             if (parsed.tags != null && !parsed.tags.isEmpty()) {
-                for (Tag tag : parsed.tags) {
-                    if (tag != null && HViewerApplication.searchSuggestionHolder != null) {
-                        HViewerApplication.searchSuggestionHolder.addSearchSuggestion(tag.title);
-                    }
-                }
                 final List<Tag> tagsSnapshot = new ArrayList<>(parsed.tags);
                 dbExecutor.execute(() -> {
                     if (activityDestroyed) return;

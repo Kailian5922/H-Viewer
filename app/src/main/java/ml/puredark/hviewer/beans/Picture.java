@@ -1,10 +1,8 @@
 package ml.puredark.hviewer.beans;
 
-import ml.puredark.hviewer.ui.dataproviders.AbstractDataProvider;
-
 import static ml.puredark.hviewer.beans.DownloadItemStatus.STATUS_WAITING;
 
-public class Picture extends AbstractDataProvider.Data {
+public class Picture {
     public int pid;
     public String thumbnail, url, pic, highRes;
     public int retries;
@@ -24,7 +22,6 @@ public class Picture extends AbstractDataProvider.Data {
         return url != null && (url.endsWith(".jpg") || url.endsWith(".png") || url.endsWith(".bmp") || url.endsWith(".gif") || url.endsWith(".webp"));
     }
 
-    @Override
     public int getId() {
         return pid;
     }

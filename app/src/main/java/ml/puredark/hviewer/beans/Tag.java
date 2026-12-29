@@ -2,9 +2,7 @@ package ml.puredark.hviewer.beans;
 
 import java.io.Serializable;
 
-import ml.puredark.hviewer.ui.dataproviders.AbstractDataProvider;
-
-public class Tag extends AbstractDataProvider.Data implements Serializable {
+public class Tag implements Serializable {
     public int tid;
     public String title = "";
     public String url;
@@ -21,7 +19,6 @@ public class Tag extends AbstractDataProvider.Data implements Serializable {
         this.url = url;
     }
 
-    @Override
     public int getId() {
         return tid;
     }

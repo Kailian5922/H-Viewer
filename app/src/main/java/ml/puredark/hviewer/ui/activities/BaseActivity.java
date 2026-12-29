@@ -30,8 +30,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
-import com.github.clans.fab.FloatingActionMenu;
-import com.nineoldandroids.animation.Animator;
+import android.animation.Animator;
 import com.umeng.analytics.MobclickAgent;
 
 import ml.puredark.hviewer.R;
@@ -58,7 +57,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     private DrawerLayout drawerLayout;
     private ImageView btnReturn;
     private AppBarLayout appBar;
-    private FloatingActionMenu fabMenu;
     private DownloadReceiver receiver;
     private boolean receiverRegistered = false;
     private final Handler baseHandler = new Handler(Looper.getMainLooper());
@@ -195,10 +193,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
             lp.topMargin = MDStatusBarCompat.getStatusBarHeight(this);
             toolbar.setLayoutParams(lp);
         }
-    }
-
-    protected void setFabMenu(FloatingActionMenu fabMenu) {
-        this.fabMenu = fabMenu;
     }
 
     protected void setDownloadReceiver(DownloadReceiver receiver) {
@@ -439,13 +433,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
 
     @Override
     public void onOffsetChanged(AppBarLayout appBarLayout, int verticalOffset) {
-        if (verticalOffset < lastOffset) {
-            if (fabMenu != null)
-                fabMenu.hideMenu(true);
-        } else if (verticalOffset > lastOffset) {
-            if (fabMenu != null)
-                fabMenu.showMenu(true);
-        }
         lastOffset = verticalOffset;
     }
 

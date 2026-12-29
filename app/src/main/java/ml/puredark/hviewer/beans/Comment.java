@@ -1,9 +1,6 @@
 package ml.puredark.hviewer.beans;
 
-import ml.puredark.hviewer.ui.dataproviders.AbstractDataProvider;
-
-
-public class Comment extends AbstractDataProvider.Data {
+public class Comment {
     public int cid;
     public String avatar, author, datetime, content;
     public String referer;
@@ -17,7 +14,6 @@ public class Comment extends AbstractDataProvider.Data {
         this.referer = referer;
     }
 
-    @Override
     public int getId() {
         return cid;
     }

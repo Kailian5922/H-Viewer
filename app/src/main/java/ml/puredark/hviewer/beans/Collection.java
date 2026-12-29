@@ -3,9 +3,7 @@ package ml.puredark.hviewer.beans;
 import java.lang.reflect.Field;
 import java.util.List;
 
-import ml.puredark.hviewer.libraries.advrecyclerview.common.data.AbstractExpandableDataProvider;
-
-public class Collection extends AbstractExpandableDataProvider.ChildData {
+public class Collection {
     public int cid;
     public String idCode = "";
     public String title = "", uploader = "", cover = "", category = "", datetime = "";
@@ -43,7 +41,6 @@ public class Collection extends AbstractExpandableDataProvider.ChildData {
     }
 
 
-    @Override
     public int getId() {
         return cid;
     }
@@ -107,15 +104,5 @@ public class Collection extends AbstractExpandableDataProvider.ChildData {
             return false;
         }
         return obj1.equals(obj2);
-    }
-
-    @Override
-    public long getChildId() {
-        return cid;
-    }
-
-    @Override
-    public String getText() {
-        return title;
     }
 }

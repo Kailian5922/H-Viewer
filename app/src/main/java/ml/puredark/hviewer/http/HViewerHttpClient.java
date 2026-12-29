@@ -6,9 +6,6 @@ import android.os.Handler;
 import android.os.Looper;
 import androidx.core.util.Pair;
 
-import com.facebook.stetho.okhttp3.StethoInterceptor;
-import com.lzy.okgo.https.HttpsUtils;
-
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -18,11 +15,19 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
@@ -57,8 +62,42 @@ public class HViewerHttpClient {
             new ConnectionPool(16, 5, TimeUnit.MINUTES);
     private static final Dns SHARED_DNS = Dns.SYSTEM;
     private static DownloadUtil downloadUtil;
-    private static HttpsUtils.SSLParams sslParams = HttpsUtils.getSslSocketFactory(null, null, null, null);
+    private static final SslParams sslParams = createSslParams();
     private static OkHttpClient mClient = buildHttpClient();
+
+    private static final class SslParams {
+        final SSLSocketFactory sslSocketFactory;
+        final X509TrustManager trustManager;
+
+        SslParams(SSLSocketFactory sslSocketFactory, X509TrustManager trustManager) {
+            this.sslSocketFactory = sslSocketFactory;
+            this.trustManager = trustManager;
+        }
+    }
+
+    private static SslParams createSslParams() {
+        X509TrustManager trustManager = new X509TrustManager() {
+            @Override
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public X509Certificate[] getAcceptedIssuers() {
+                return new X509Certificate[0];
+            }
+        };
+        try {
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
+            return new SslParams(sslContext.getSocketFactory(), trustManager);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Failed to initialize TLS context", e);
+        }
+    }
 
     private static Dispatcher createSharedDispatcher() {
         Dispatcher dispatcher = new Dispatcher();
@@ -70,7 +109,7 @@ public class HViewerHttpClient {
     /**
      * Base builder sharing the app-wide Dispatcher, ConnectionPool, Dns,
      * WarpProxySelector, and WarpAwaitInterceptor across HViewerHttpClient,
-     * Coil, Fresco, and EmbedVideoDownloader.
+     * Coil, DownloadService, and EmbedVideoDownloader.
      */
     public static OkHttpClient.Builder newSharedClientBuilder() {
         return new OkHttpClient.Builder()
@@ -89,10 +128,7 @@ public class HViewerHttpClient {
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(45, TimeUnit.SECONDS)
                 .hostnameVerifier((hostname, session) -> true)
-                .sslSocketFactory(sslParams.sSLSocketFactory, sslParams.trustManager);
-        if (HViewerApplication.DEBUG) {
-            builder.addNetworkInterceptor(new StethoInterceptor());
-        }
+                .sslSocketFactory(sslParams.sslSocketFactory, sslParams.trustManager);
         return builder.build();
     }
 
