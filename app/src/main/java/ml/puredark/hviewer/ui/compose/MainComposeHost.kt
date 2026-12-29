@@ -83,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -568,38 +569,38 @@ private fun MainScreen(
                                 shadowElevation = 8.dp,
                             ) {
                                 OverflowItem(
-                                    HViewerIcons.GridView, "布局",
+                                    HViewerIcons.GridView, "布局", index = 0,
                                     trailing = { ColumnIndicator(controller.gridColumns.value) },
                                 ) {
                                     showOverflowMenu = false
                                     callbacks.onToggleGrid()
                                 }
-                                OverflowItem(HViewerIcons.Search, "多源搜索") {
+                                OverflowItem(HViewerIcons.Search, "多源搜索", index = 1) {
                                     showOverflowMenu = false
-                                    callbacks.onOpenMultiSearch()
+                                    scope.launch { delay(140); callbacks.onOpenMultiSearch() }
                                 }
-                                OverflowItem(HViewerIcons.Favorite, "我的收藏") {
+                                OverflowItem(HViewerIcons.Favorite, "我的收藏", index = 2) {
                                     showOverflowMenu = false
-                                    callbacks.onOpenFavourite()
+                                    scope.launch { delay(140); callbacks.onOpenFavourite() }
                                 }
-                                OverflowItem(HViewerIcons.History, "浏览历史") {
+                                OverflowItem(HViewerIcons.History, "浏览历史", index = 3) {
                                     showOverflowMenu = false
-                                    callbacks.onOpenHistory()
+                                    scope.launch { delay(140); callbacks.onOpenHistory() }
                                 }
-                                OverflowItem(HViewerIcons.Download, "下载管理") {
+                                OverflowItem(HViewerIcons.Download, "下载管理", index = 4) {
                                     showOverflowMenu = false
-                                    callbacks.onOpenDownload()
+                                    scope.launch { delay(140); callbacks.onOpenDownload() }
                                 }
-                                OverflowItem(HViewerIcons.Settings, "设置") {
+                                OverflowItem(HViewerIcons.Settings, "设置", index = 5) {
                                     showOverflowMenu = false
-                                    callbacks.onOpenSetting()
+                                    scope.launch { delay(140); callbacks.onOpenSetting() }
                                 }
                                 HorizontalDivider(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 )
                                 OverflowItem(
-                                    HViewerIcons.Logout, "退出",
+                                    HViewerIcons.Logout, "退出", index = 6,
                                     tint = MaterialTheme.colorScheme.error,
                                 ) {
                                     showOverflowMenu = false
@@ -1320,10 +1321,17 @@ private fun GridCollectionCard(
 private fun OverflowItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    index: Int = 0,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    // Staggered fade + rise as the menu pops from the overflow button.
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(index * 25L)
+        enter.animateTo(1f, tween(220))
+    }
     DropdownMenuItem(
         text = {
             Text(
@@ -1343,7 +1351,12 @@ private fun OverflowItem(
         },
         trailingIcon = trailing,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-        modifier = Modifier.height(44.dp),
+        modifier = Modifier
+            .height(44.dp)
+            .graphicsLayer {
+                alpha = enter.value
+                translationY = (1f - enter.value) * 10f
+            },
         onClick = onClick,
     )
 }
