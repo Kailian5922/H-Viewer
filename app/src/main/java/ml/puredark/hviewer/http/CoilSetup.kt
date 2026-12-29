@@ -18,6 +18,7 @@ import ml.puredark.hviewer.helpers.WebViewHelper
 import ml.puredark.hviewer.ui.fragments.SettingFragment
 import ml.puredark.hviewer.utils.SharedPreferencesUtil
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 /**
@@ -26,20 +27,36 @@ import okio.Path.Companion.toOkioPath
  */
 object CoilSetup {
 
+    @Volatile
+    private var sharedImageClient: OkHttpClient? = null
+
     fun init(context: Context) {
         SingletonImageLoader.setSafe { ctx -> build(ctx) }
     }
 
+    /** 共享的图片 OkHttpClient（供 Coil 与 ImageLoader.fetchImageBytes 共同复用）。 */
+    @JvmStatic
+    fun getImageClient(context: Context): OkHttpClient {
+        sharedImageClient?.let { return it }
+        return synchronized(this) {
+            sharedImageClient ?: run {
+                val appCtx = context.applicationContext ?: context
+                val defaultUa = appCtx.resources.getString(R.string.UA)
+                HViewerHttpClient.newSharedClientBuilder()
+                    .addInterceptor(initialHeaderInterceptor(defaultUa))
+                    .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("img"))
+                    .addNetworkInterceptor(perHopHeaderNetworkInterceptor(appCtx, defaultUa))
+                    .retryOnConnectionFailure(true)
+                    .connectTimeout(20, TimeUnit.SECONDS)
+                    .readTimeout(45, TimeUnit.SECONDS)
+                    .build()
+                    .also { sharedImageClient = it }
+            }
+        }
+    }
+
     private fun build(context: Context): ImageLoader {
-        val defaultUa = context.resources.getString(R.string.UA)
-        val client = HViewerHttpClient.newSharedClientBuilder()
-            .addInterceptor(initialHeaderInterceptor(defaultUa))
-            .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("img"))
-            .addNetworkInterceptor(perHopHeaderNetworkInterceptor(context, defaultUa))
-            .retryOnConnectionFailure(true)
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .build()
+        val client = getImageClient(context)
 
         val cacheMb = (SharedPreferencesUtil.getData(
             context, SettingFragment.KEY_PREF_CACHE_SIZE, 300

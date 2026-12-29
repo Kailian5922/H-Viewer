@@ -331,8 +331,8 @@ object SettingsMainHost {
                                             if (json.isNullOrEmpty()) {
                                                 "未在下载目录中找到收藏夹备份"
                                             } else {
-                                                val type = object : TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<LocalCollection>>>>() {}.type
-                                                val favGroups: List<Pair<CollectionGroup, List<LocalCollection>>>? = Gson().fromJson(json, type)
+                                                val type = object : TypeToken<ArrayList<Pair<CollectionGroup?, ArrayList<LocalCollection?>?>>>() {}.type
+                                                val favGroups: List<Pair<CollectionGroup?, List<LocalCollection?>?>?>? = Gson().fromJson(json, type)
                                                 if (favGroups == null) {
                                                     "收藏夹备份内容为空"
                                                 } else {
@@ -378,8 +378,18 @@ object SettingsMainHost {
                                             loader.memoryCache?.clear()
                                         } catch (_: Throwable) {}
                                         try {
-                                            Fresco.getImagePipeline().clearDiskCaches()
-                                            Fresco.getImagePipeline().clearMemoryCaches()
+                                            if (Fresco.hasBeenInitialized()) {
+                                                Fresco.getImagePipeline().clearDiskCaches()
+                                                Fresco.getImagePipeline().clearMemoryCaches()
+                                            } else {
+                                                val base = ImagePipelineConfigBuilder.getDiskCacheDir(activity)
+                                                for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
+                                                    val dir = File(base, name)
+                                                    if (dir.isDirectory) {
+                                                        dir.deleteRecursively()
+                                                    }
+                                                }
+                                            }
                                         } catch (_: Throwable) {}
                                         frescoCacheBytes = -1L
                                         coilCacheBytes = -1L

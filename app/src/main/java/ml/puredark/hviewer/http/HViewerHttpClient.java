@@ -55,7 +55,7 @@ public class HViewerHttpClient {
     private static final Dispatcher SHARED_DISPATCHER = createSharedDispatcher();
     private static final ConnectionPool SHARED_CONNECTION_POOL =
             new ConnectionPool(16, 5, TimeUnit.MINUTES);
-    private static final Dns SHARED_DNS = new HttpDns();
+    private static final Dns SHARED_DNS = Dns.SYSTEM;
     private static DownloadUtil downloadUtil;
     private static HttpsUtils.SSLParams sslParams = HttpsUtils.getSslSocketFactory(null, null, null, null);
     private static OkHttpClient mClient = buildHttpClient();

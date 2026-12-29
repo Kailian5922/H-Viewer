@@ -16,10 +16,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import com.facebook.common.memory.PooledByteBuffer;
-import com.facebook.common.references.CloseableReference;
-import com.facebook.datasource.BaseDataSubscriber;
-import com.facebook.datasource.DataSource;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.request.GetRequest;
 import com.lzy.okserver.download.DownloadInfo;
@@ -950,23 +946,14 @@ public class DownloadService extends Service {
         }
         String cookie = (task.collection != null && task.collection.site != null)
                 ? task.collection.site.cookie : null;
-        ImageLoader.loadResourceFromUrl(getApplicationContext(), url, cookie, picture.referer,
-                new BaseDataSubscriber<CloseableReference<PooledByteBuffer>>() {
+        ImageLoader.fetchImageBytes(getApplicationContext(), url, cookie, picture.referer,
+                new ImageLoader.ImageBytesCallback() {
                     private final DownloadTask myTask = task;
 
                     @Override
-                    protected void onNewResultImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
-                        if (!dataSource.isFinished()) {
-                            return;
-                        }
-                        CloseableReference<PooledByteBuffer> ref = dataSource.getResult();
-                        if (ref != null) {
-                            try {
-                                PooledByteBuffer imageBuffer = ref.get();
-                                savePicture(picture, myTask, imageBuffer);
-                            } finally {
-                                CloseableReference.closeSafely(ref);
-                            }
+                    public void onSuccess(byte[] bytes) {
+                        if (bytes != null && bytes.length > 0) {
+                            savePicture(picture, myTask, bytes);
                         } else {
                             onPictureDownloadFailure(picture, myTask, highRes,
                                     "图片下载失败，也许您需要代理");
@@ -974,7 +961,7 @@ public class DownloadService extends Service {
                     }
 
                     @Override
-                    protected void onFailureImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
+                    public void onFailure(Throwable error) {
                         onPictureDownloadFailure(picture, myTask, highRes,
                                 "图片下载失败，也许您需要代理");
                     }
@@ -995,10 +982,8 @@ public class DownloadService extends Service {
                 if (documentFile == null)
                     throw new IOException("cannot create file");
                 FileHelper.saveBitmapToFile((Bitmap) pic, documentFile);
-            } else if (pic instanceof PooledByteBuffer) {
-                PooledByteBuffer buffer = (PooledByteBuffer) pic;
-                byte[] bytes = new byte[buffer.size()];
-                buffer.read(0, bytes, 0, buffer.size());
+            } else if (pic instanceof byte[]) {
+                byte[] bytes = (byte[]) pic;
                 String fileName = getFileName(picture.pid, task.collection.pictures.size());
                 String postfix = FileType.getFileType(bytes, FileType.TYPE_IMAGE);
                 fileName += "." + postfix;
@@ -1014,8 +999,8 @@ public class DownloadService extends Service {
                 task.collection.cover = documentFile.getUri().toString();
             }
             // 图片具体进度：按本会话平均大小估算已下/总量，速度为本会话平均
-            long savedBytes = (pic instanceof PooledByteBuffer)
-                    ? ((PooledByteBuffer) pic).size()
+            long savedBytes = (pic instanceof byte[])
+                    ? ((byte[]) pic).length
                     : (pic instanceof Bitmap) ? ((Bitmap) pic).getByteCount() : 0;
             boolean forceProgress = false;
             synchronized (taskLock) {

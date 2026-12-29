@@ -10,7 +10,6 @@ import android.net.NetworkInfo;
 import android.os.Build;
 import androidx.appcompat.app.AppCompatDelegate;
 
-import com.facebook.drawee.backends.pipeline.Fresco;
 import com.facebook.stetho.Stetho;
 import com.google.gson.Gson;
 import com.jayway.jsonpath.Configuration;
@@ -22,14 +21,12 @@ import com.jayway.jsonpath.spi.mapper.MappingProvider;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.cache.CacheEntity;
 import com.lzy.okgo.cache.CacheMode;
-import com.sina.util.dnscache.DNSCache;
 import com.umeng.analytics.MobclickAgent;
 
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.logging.Level;
 
-import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder;
 import ml.puredark.hviewer.core.CrashHandler;
 import ml.puredark.hviewer.dataholders.SearchHistoryHolder;
 import ml.puredark.hviewer.dataholders.SearchSuggestionHolder;
@@ -108,8 +105,7 @@ public class HViewerApplication extends SwipeBackApplication {
         ml.puredark.hviewer.helpers.AppLog.init(this);
         ml.puredark.hviewer.ui.PrivacyGuard.install(this);
 
-        Fresco.initialize(this, ImagePipelineConfigBuilder.getDefaultImagePipelineConfig(this));
-        // Compose 图片（Coil）复用 Fresco 的代理/Cookie/缓存配置
+        // Compose 图片与下载图片统一走 Coil / 共享 OkHttp（Fresco 仅在旧路径被调用时按需懒初始化）
         ml.puredark.hviewer.http.CoilSetup.INSTANCE.init(this);
 
         if (DEBUG) {
@@ -122,8 +118,6 @@ public class HViewerApplication extends SwipeBackApplication {
         MobclickAgent.setScenarioType(this, MobclickAgent.EScenarioType.E_UM_NORMAL);
         MobclickAgent.openActivityDurationTrack(false);
         MobclickAgent.setCatchUncaughtExceptions(false);
-
-        DNSCache.Init(this);
 
         CrashHandler crashHandler = CrashHandler.getInstance();
         //注册crashHandler

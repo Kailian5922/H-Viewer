@@ -1,9 +1,9 @@
 package ml.puredark.hviewer.ui.activities;
 
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,16 +12,12 @@ import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
 import androidx.core.util.Pair;
 import androidx.documentfile.provider.DocumentFile;
 
-import com.facebook.common.references.CloseableReference;
-import com.facebook.datasource.BaseDataSubscriber;
-import com.facebook.datasource.DataSource;
-import com.facebook.imagepipeline.datasource.BaseBitmapDataSubscriber;
-import com.facebook.imagepipeline.image.CloseableImage;
-import com.facebook.common.memory.PooledByteBuffer;
-
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -294,18 +290,18 @@ public class PictureViewerActivity extends BaseActivity {
             showSnackBar("图片地址为空");
             return;
         }
-        ImageLoader.loadResourceFromUrl(this, url, site.cookie, picture.referer,
-                new BaseDataSubscriber<CloseableReference<PooledByteBuffer>>() {
+        ImageLoader.fetchImageBytes(this, url, site.cookie, picture.referer,
+                new ImageLoader.ImageBytesCallback() {
                     @Override
-                    protected void onNewResultImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
-                        if (!dataSource.isFinished()) return;
-                        CloseableReference<PooledByteBuffer> ref = dataSource.getResult();
-                        if (ref == null) return;
+                    public void onSuccess(byte[] bytes) {
+                        if (activityDestroyed) return;
+                        if (bytes == null || bytes.length == 0) {
+                            showSnackBarOnUi("图片下载失败");
+                            return;
+                        }
                         try {
-                            PooledByteBuffer buffer = ref.get();
-                            byte[] bytes = new byte[buffer.size()];
-                            buffer.read(0, bytes, 0, buffer.size());
                             String postfix = FileType.getFileType(bytes, FileType.TYPE_IMAGE);
+                            if (TextUtils.isEmpty(postfix)) postfix = "jpg";
                             String fileName = FileHelper.filenameFilter(collection.title) + "_" + (index + 1) + "." + postfix;
                             DocumentFile doc = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "Pictures");
                             if (doc != null) {
@@ -317,13 +313,11 @@ public class PictureViewerActivity extends BaseActivity {
                         } catch (Exception e) {
                             e.printStackTrace();
                             showSnackBarOnUi("保存失败");
-                        } finally {
-                            CloseableReference.closeSafely(ref);
                         }
                     }
 
                     @Override
-                    protected void onFailureImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
+                    public void onFailure(Throwable error) {
                         showSnackBarOnUi("图片下载失败");
                     }
                 });
@@ -331,37 +325,60 @@ public class PictureViewerActivity extends BaseActivity {
 
     private void sharePicture(int index) {
         if (pictures == null || index < 0 || index >= pictures.size()) return;
-        Picture picture = pictures.get(index);
+        final Picture picture = pictures.get(index);
         final String url = (viewHighRes && !TextUtils.isEmpty(picture.highRes)) ? picture.highRes
                 : (!TextUtils.isEmpty(picture.pic) ? picture.pic : picture.url);
         if (TextUtils.isEmpty(url)) return;
-        ImageLoader.loadBitmapFromUrl(this, url, site.cookie, picture.referer,
-                new BaseBitmapDataSubscriber() {
+        ImageLoader.fetchImageBytes(this, url, site.cookie, picture.referer,
+                new ImageLoader.ImageBytesCallback() {
                     @Override
-                    protected void onNewResultImpl(Bitmap bitmap) {
-                        if (bitmap == null) return;
+                    public void onSuccess(byte[] bytes) {
+                        if (activityDestroyed) return;
+                        if (bytes == null || bytes.length == 0) {
+                            showSnackBarOnUi("分享失败");
+                            return;
+                        }
                         try {
-                            String fileName = "share_" + System.currentTimeMillis() + ".jpg";
-                            DocumentFile doc = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "temp");
-                            if (doc != null) {
-                                FileHelper.saveBitmapToFile(bitmap, doc);
-                                final Uri shareUri = doc.getUri();
-                                mainHandler.post(() -> {
-                                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
-                                    try {
-                                        Intent intent = new Intent(Intent.ACTION_SEND);
-                                        intent.setType("image/*");
-                                        intent.putExtra(Intent.EXTRA_STREAM, shareUri);
-                                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                        startActivity(Intent.createChooser(intent, "分享图片"));
-                                    } catch (Exception e) {
-                                        e.printStackTrace();
-                                        showSnackBar("分享失败");
-                                    }
-                                });
+                            String postfix = FileType.getFileType(bytes, FileType.TYPE_IMAGE);
+                            if (TextUtils.isEmpty(postfix)) postfix = "jpg";
+                            File shareDir = new File(getCacheDir(), "share");
+                            if (!shareDir.exists()) {
+                                shareDir.mkdirs();
                             } else {
-                                showSnackBarOnUi("分享失败");
+                                // Prune old temp share files (> 30 min) so cache does not grow unboundedly.
+                                File[] oldFiles = shareDir.listFiles();
+                                if (oldFiles != null) {
+                                    long cutoff = System.currentTimeMillis() - 30L * 60L * 1000L;
+                                    for (File f : oldFiles) {
+                                        if (f.isFile() && f.lastModified() < cutoff) {
+                                            f.delete();
+                                        }
+                                    }
+                                }
                             }
+                            File outFile = new File(shareDir, "share_" + System.currentTimeMillis() + "." + postfix);
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                fos.write(bytes);
+                                fos.flush();
+                            }
+                            final Uri shareUri = FileProvider.getUriForFile(
+                                    PictureViewerActivity.this,
+                                    getPackageName() + ".fileprovider",
+                                    outFile);
+                            mainHandler.post(() -> {
+                                if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                                try {
+                                    Intent intent = new Intent(Intent.ACTION_SEND);
+                                    intent.setType("image/*");
+                                    intent.putExtra(Intent.EXTRA_STREAM, shareUri);
+                                    intent.setClipData(ClipData.newRawUri("", shareUri));
+                                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    startActivity(Intent.createChooser(intent, "分享图片"));
+                                } catch (Exception e) {
+                                    e.printStackTrace();
+                                    showSnackBar("分享失败");
+                                }
+                            });
                         } catch (Exception e) {
                             e.printStackTrace();
                             showSnackBarOnUi("分享失败");
@@ -369,7 +386,7 @@ public class PictureViewerActivity extends BaseActivity {
                     }
 
                     @Override
-                    protected void onFailureImpl(DataSource<CloseableReference<CloseableImage>> dataSource) {
+                    public void onFailure(Throwable error) {
                         showSnackBarOnUi("分享失败");
                     }
                 });

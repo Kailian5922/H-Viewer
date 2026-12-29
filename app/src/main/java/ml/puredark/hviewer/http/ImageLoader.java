@@ -29,10 +29,24 @@ import com.facebook.imagepipeline.request.ImageRequest;
 import com.facebook.imagepipeline.request.ImageRequestBuilder;
 import com.google.gson.JsonObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+import ml.puredark.hviewer.HViewerApplication;
+import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder;
 import ml.puredark.hviewer.helpers.FileHelper;
 import ml.puredark.hviewer.ui.customs.RetainingDataSourceSupplier;
 import ml.puredark.hviewer.utils.DensityUtil;
 import ml.puredark.hviewer.utils.MyThumbnailUtils;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 import static ml.puredark.hviewer.HViewerApplication.getGson;
 
@@ -41,6 +55,121 @@ import static ml.puredark.hviewer.HViewerApplication.getGson;
  */
 
 public class ImageLoader {
+
+    public interface ImageBytesCallback {
+        void onSuccess(byte[] bytes);
+
+        void onFailure(Throwable error);
+    }
+
+    /**
+     * Fetch raw image bytes asynchronously using the shared image OkHttpClient
+     * (Dispatcher/ConnectionPool/ProxySelector/WarpAwaitInterceptor + per-hop
+     * ImageHeaderRegistry/WebView Cookie/cf_clearance UA). Also supports local
+     * content:// and file:// URIs on the shared OkHttp dispatcher executor.
+     */
+    public static void fetchImageBytes(Context context, String url, String cookie, String referer, ImageBytesCallback callback) {
+        if (callback == null) return;
+        if (TextUtils.isEmpty(url)) {
+            callback.onFailure(new IllegalArgumentException("Empty image URL"));
+            return;
+        }
+        final Context appCtx = context != null ? context.getApplicationContext() : HViewerApplication.mContext;
+        if (appCtx == null) {
+            callback.onFailure(new IllegalStateException("Context unavailable"));
+            return;
+        }
+        final OkHttpClient client = CoilSetup.getImageClient(appCtx);
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            final Request request;
+            try {
+                Request.Builder builder = new Request.Builder().url(url).get();
+                if (!TextUtils.isEmpty(cookie)) {
+                    builder.header("Cookie", cookie.trim());
+                }
+                if (!TextUtils.isEmpty(referer)) {
+                    builder.header("Referer", referer.trim());
+                }
+                request = builder.build();
+            } catch (IllegalArgumentException e) {
+                callback.onFailure(e);
+                return;
+            }
+            client.newCall(request).enqueue(new Callback() {
+                @Override
+                public void onFailure(Call call, IOException e) {
+                    callback.onFailure(e);
+                }
+
+                @Override
+                public void onResponse(Call call, Response response) {
+                    try (Response res = response) {
+                        if (!res.isSuccessful()) {
+                            callback.onFailure(new IOException("Unexpected HTTP code " + res.code()));
+                            return;
+                        }
+                        ResponseBody body = res.body();
+                        if (body == null) {
+                            callback.onFailure(new IOException("Empty response body"));
+                            return;
+                        }
+                        byte[] bytes = body.bytes();
+                        if (bytes.length == 0) {
+                            callback.onFailure(new IOException("Empty image bytes"));
+                            return;
+                        }
+                        callback.onSuccess(bytes);
+                    } catch (Throwable t) {
+                        callback.onFailure(t);
+                    }
+                }
+            });
+            return;
+        }
+
+        // Local file:// or content:// URI fallback
+        client.dispatcher().executorService().execute(() -> {
+            try {
+                Uri uri = Uri.parse(url);
+                InputStream in = appCtx.getContentResolver().openInputStream(uri);
+                if (in == null && "file".equals(uri.getScheme()) && uri.getPath() != null) {
+                    in = new FileInputStream(new File(uri.getPath()));
+                }
+                if (in == null) {
+                    callback.onFailure(new IOException("Cannot open URI: " + url));
+                    return;
+                }
+                try (InputStream is = in; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        bos.write(buf, 0, n);
+                    }
+                    byte[] bytes = bos.toByteArray();
+                    if (bytes.length == 0) {
+                        callback.onFailure(new IOException("Empty local image: " + url));
+                    } else {
+                        callback.onSuccess(bytes);
+                    }
+                }
+            } catch (Throwable t) {
+                callback.onFailure(t);
+            }
+        });
+    }
+
+    private static void ensureFrescoInitialized(Context context) {
+        if (!Fresco.hasBeenInitialized()) {
+            synchronized (ImageLoader.class) {
+                if (!Fresco.hasBeenInitialized()) {
+                    Context appCtx = context != null ? context.getApplicationContext() : HViewerApplication.mContext;
+                    if (appCtx != null) {
+                        Fresco.initialize(appCtx, ImagePipelineConfigBuilder.getDefaultImagePipelineConfig(appCtx));
+                    }
+                }
+            }
+        }
+    }
 
     public static void loadImageFromUrl(Context context, ImageView imageView, String url) {
         loadImageFromUrl(context, imageView, url, null, null, null);
@@ -82,6 +211,7 @@ public class ImageLoader {
             imageView.setImageURI(null);
             return;
         }
+        ensureFrescoInitialized(context);
         Uri uri = Uri.parse(url);
         putHeadersIfNeeded(uri, cookie, referer);
         if (imageView instanceof SimpleDraweeView) {
@@ -109,6 +239,7 @@ public class ImageLoader {
             imageView.setImageURI(null);
             return null;
         }
+        ensureFrescoInitialized(context);
         Uri uri = Uri.parse(url);
         putHeadersIfNeeded(uri, cookie, referer);
         if (imageView instanceof SimpleDraweeView) {
@@ -138,6 +269,7 @@ public class ImageLoader {
     public static void loadBitmapFromUrl(Context context, String url, String cookie, String referer, BaseBitmapDataSubscriber dataSubscriber) {
         if (TextUtils.isEmpty(url))
             return;
+        ensureFrescoInitialized(context);
         Uri uri = Uri.parse(url);
         putHeadersIfNeeded(uri, cookie, referer);
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
@@ -158,6 +290,7 @@ public class ImageLoader {
     public static void loadResourceFromUrl(Context context, Uri uri, String cookie, String referer, BaseDataSubscriber dataSubscriber) {
         if (uri == null)
             return;
+        ensureFrescoInitialized(context);
         putHeadersIfNeeded(uri, cookie, referer);
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
         ImageRequestBuilder builder = ImageRequestBuilder.newBuilderWithSource(uri);
@@ -185,6 +318,7 @@ public class ImageLoader {
             imageView.setImageURI(null);
             return;
         }
+        ensureFrescoInitialized(context);
         Uri uri = Uri.parse(url);
         putHeadersIfNeeded(uri, cookie, referer);
         if (imageView instanceof SimpleDraweeView) {
