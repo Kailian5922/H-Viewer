@@ -3,6 +3,9 @@ package ml.puredark.hviewer.helpers;
 import android.content.Context;
 import android.content.DialogInterface;
 import androidx.appcompat.app.AlertDialog;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ProgressBar;
@@ -21,8 +24,9 @@ import ml.puredark.hviewer.ui.activities.BaseActivity;
  */
 
 public class DynamicLibDownloader {
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private BaseActivity mActivity;
-    private boolean interceptFlag = false;
+    private volatile boolean interceptFlag = false;
     private AlertDialog downloadDialog;
     private ProgressBar barProgress;
     private TextView tvFileCount, tvFileSize;
@@ -32,10 +36,25 @@ public class DynamicLibDownloader {
         mActivity = activity;
     }
 
+    private boolean isActivityAlive() {
+        return mActivity != null && !mActivity.isFinishing() && !mActivity.isDestroyed();
+    }
+
+    private void dismissDialogSafely() {
+        if (downloadDialog != null && downloadDialog.isShowing()) {
+            try {
+                downloadDialog.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     public void checkDownloadLib() {
+        if (!isActivityAlive()) return;
         new AlertDialog.Builder(mActivity).setTitle("需要下载解码器")
                 .setMessage("大概4mb，确认下载吗？")
                 .setPositiveButton(mActivity.getString(R.string.ok), (dialog, which) -> {
+                    if (!isActivityAlive()) return;
                     String supportedAbi = DynamicIjkLibLoader.getSupportedAbi();
                     if (supportedAbi == null) {
                         mActivity.alert("下载失败", "不支持该机型的CPU架构");
@@ -45,6 +64,7 @@ public class DynamicLibDownloader {
                         showDownloadDialog(mActivity);
                         filecount = urls.length;
                         if (urls.length == 0) {
+                            dismissDialogSafely();
                             mActivity.alert("下载失败", "无可用链接");
                         } else {
                             downloadLibs(urls, libDirPath, 0);
@@ -81,14 +101,19 @@ public class DynamicLibDownloader {
 
     private void downloadLibs(String[] urls, String saveDir, int pos) {
         if (pos >= urls.length) {
-            downloadDialog.dismiss();
-            mActivity.runOnUiThread(() -> {
-                mActivity.alert("下载成功", "所有解码包均已下载完成");
+            MAIN.post(() -> {
+                dismissDialogSafely();
+                if (isActivityAlive()) {
+                    mActivity.alert("下载成功", "所有解码包均已下载完成");
+                }
             });
             return;
         }
         Logger.d("DynamicLibDownloader", "saveDir:" + saveDir);
         HViewerHttpClient.getDownloadUtil().download(urls[pos], saveDir, new DownloadUtil.OnDownloadListener() {
+            private int lastProgress = -1;
+            private long lastUiMs = 0L;
+
             @Override
             public void onDownloadSuccess(File file) {
                 Logger.d("DynamicLibDownloader", "file.getAbsolutePath():" + file.getAbsolutePath());
@@ -97,22 +122,30 @@ public class DynamicLibDownloader {
 
             @Override
             public boolean onDownloading(int progress, long downloadedBytes, long totalBytes) {
-                mActivity.runOnUiThread(() -> {
-                    String downloadedSize = (downloadedBytes / (1024)) + "KB/" + (totalBytes / (1024)) + "KB";
-                    tvFileCount.setText(pos + "/" + filecount);
-                    tvFileSize.setText(downloadedSize);
-                    barProgress.setProgress(progress);
-                });
+                long now = SystemClock.uptimeMillis();
+                if (progress != lastProgress && (progress >= 100 || now - lastUiMs >= 80)) {
+                    lastProgress = progress;
+                    lastUiMs = now;
+                    final String downloadedSize = (downloadedBytes / 1024) + "KB/" + (totalBytes / 1024) + "KB";
+                    MAIN.post(() -> {
+                        if (!isActivityAlive()) return;
+                        if (tvFileCount != null) tvFileCount.setText(pos + "/" + filecount);
+                        if (tvFileSize != null) tvFileSize.setText(downloadedSize);
+                        if (barProgress != null) barProgress.setProgress(progress);
+                    });
+                }
                 return !interceptFlag;
             }
 
             @Override
             public void onDownloadFailed(Exception e) {
                 e.printStackTrace();
-                downloadDialog.dismiss();
-                mActivity.runOnUiThread(() -> {
+                MAIN.post(() -> {
+                    dismissDialogSafely();
                     Logger.d("DynamicLibDownloader", "urls[" + pos + "]:" + urls[pos]);
-                    mActivity.alert("下载失败", "网络错误");
+                    if (isActivityAlive()) {
+                        mActivity.alert("下载失败", "网络错误");
+                    }
                 });
             }
         });

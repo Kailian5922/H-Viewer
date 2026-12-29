@@ -78,6 +78,8 @@ public final class PrivacyGuard {
     // off/external app) creates nothing and still gets covered.
     private static final long COVER_CONFIRM_MS = 300;
     private static final Map<Activity, Runnable> pendingCovers = new WeakHashMap<>();
+    private static final Set<Activity> taskDescriptionApplied =
+            Collections.newSetFromMap(new WeakHashMap<>());
 
     /**
      * The Google code scanner is an external activity: leaving for it and
@@ -102,7 +104,8 @@ public final class PrivacyGuard {
     }
 
     public static void applySecureFlag(Activity activity) {
-        if (activity == null || activity.getWindow() == null) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || activity.getWindow() == null)
+            return;
         // Never FLAG_SECURE: it also blocks foreground screenshots.
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         // Keep the recents screenshot ENABLED: the card must capture the
@@ -119,10 +122,12 @@ public final class PrivacyGuard {
         // the app name and the card color to the theme surface, which
         // flips light/dark via values-night. Null icon keeps the
         // launcher icon.
-        activity.setTaskDescription(new ActivityManager.TaskDescription(
-                activity.getString(R.string.app_name),
-                null,
-                ContextCompat.getColor(activity, R.color.m3e_surface)));
+        if (taskDescriptionApplied.add(activity)) {
+            activity.setTaskDescription(new ActivityManager.TaskDescription(
+                    activity.getString(R.string.app_name),
+                    null,
+                    ContextCompat.getColor(activity, R.color.m3e_surface)));
+        }
     }
 
     public static void install(Application app) {
@@ -187,6 +192,7 @@ public final class PrivacyGuard {
             public void onActivityDestroyed(Activity activity) {
                 resumedActivities.remove(activity);
                 overlayActivities.remove(activity);
+                taskDescriptionApplied.remove(activity);
                 cancelPendingCoverCheck(activity);
                 cancelPendingCover(activity);
             }
@@ -211,6 +217,7 @@ public final class PrivacyGuard {
         if (hasFocus) {
             overlayActivities.remove(activity);
             cancelPendingCoverCheck(activity);
+            cancelPendingCover(activity);
             uncover(activity);
             return;
         }
@@ -252,7 +259,7 @@ public final class PrivacyGuard {
      * where the OEM captures it.
      */
     public static void coverForBackground(Activity activity) {
-        if (activity == null) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         // The ML Kit delegate activity is a transparent trampoline to
         // the Play services scanner; an opaque blur cover on its window
         // can sit over the scanner UI. Never cover it.
@@ -299,7 +306,8 @@ public final class PrivacyGuard {
      */
     private static void showBlurOverlay(Activity activity) {
         try {
-            if (activity.getWindow() == null) return;
+            if (activity == null || activity.isFinishing() || activity.isDestroyed() || activity.getWindow() == null)
+                return;
             View decor = activity.getWindow().getDecorView();
             if (!(decor instanceof ViewGroup)) return;
             if (decor.findViewWithTag(BLUR_OVERLAY_TAG) != null) return;

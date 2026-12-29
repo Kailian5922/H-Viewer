@@ -82,12 +82,10 @@
     public *;
 }
 
--keepclassmembers class * extends android.webkit.webViewClient {
+-keepclassmembers class * extends android.webkit.WebViewClient {
     public void *(android.webkit.WebView, java.lang.String, android.graphics.Bitmap);
     public boolean *(android.webkit.WebView, java.lang.String);
-}
--keepclassmembers class * extends android.webkit.webViewClient {
-    public void *(android.webkit.webView, jav.lang.String);
+    public void *(android.webkit.WebView, java.lang.String);
 }
 
 -keep class com.facebook.stetho.** {
@@ -105,11 +103,14 @@
 -keep class tv.danmaku.ijk.media.player.** { *; }
 -dontwarn tv.danmaku.ijk.media.player.*
 -keep interface tv.danmaku.ijk.media.player.** { *; }
+-keep class com.shuyu.gsyvideoplayer.** { *; }
+-dontwarn com.shuyu.gsyvideoplayer.**
 
 # Essential R8 rules for Gson, OkHttp, OkGo, httpdns, and Compose reflection
 -keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod, Exceptions
+-keep class ml.puredark.hviewer.beans.** { *; }
 -keep class com.google.gson.** { *; }
--keep class * extends com.google.gson.reflect.TypeToken
+-keep class * extends com.google.gson.reflect.TypeToken { *; }
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 -dontwarn okhttp3.**

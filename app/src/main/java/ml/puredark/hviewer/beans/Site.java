@@ -102,6 +102,8 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
     }
 
 
+    private static final Pattern HEADER_LINE_PATTERN = Pattern.compile("([^\\r\\n]*?):([^\\r\\n]*)", Pattern.DOTALL);
+
     public List<Pair<String, String>> getHeaders() {
         // Refresh the rule-driven image-host header policy (imageHost:* flags).
         ml.puredark.hviewer.http.ImageHeaderRegistry.register(this);
@@ -109,8 +111,7 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
         if (!TextUtils.isEmpty(cookie))
             headers.add(new Pair<>("cookie", cookie));
         if (!TextUtils.isEmpty(header)) {
-            Pattern pattern = Pattern.compile("([^\\r\\n]*?):([^\\r\\n]*)", Pattern.DOTALL);
-            Matcher matcher = pattern.matcher(header);
+            Matcher matcher = HEADER_LINE_PATTERN.matcher(header);
             while (matcher.find() && matcher.groupCount() == 2) {
                 headers.add(new Pair<>(matcher.group(1), matcher.group(2)));
             }
@@ -208,7 +209,7 @@ public class Site extends AbstractExpandableDataProvider.ChildData {
                         if (categories == null)
                             categories = new ArrayList<>();
                         for (Category category : this.categories) {
-                            if (!this.categories.contains(category))
+                            if (!categories.contains(category))
                                 categories.add(category);
                         }
                     }

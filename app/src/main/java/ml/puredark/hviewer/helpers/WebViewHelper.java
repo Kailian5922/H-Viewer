@@ -20,19 +20,24 @@ import android.webkit.WebSettings;
  * with this same UA; see HViewerHttpClient's cookie sync interceptor.
  */
 public final class WebViewHelper {
-    private static String cachedUserAgent;
+    private static volatile String cachedUserAgent;
 
     private WebViewHelper() {
     }
 
     public static String browserUserAgent(Context context) {
-        if (cachedUserAgent == null) {
-            String ua = WebSettings.getDefaultUserAgent(context);
-            if (ua != null) {
-                ua = ua.replace("; wv", "").replace(" Version/4.0", "");
+        String cached = cachedUserAgent;
+        if (cached == null && context != null) {
+            try {
+                String ua = WebSettings.getDefaultUserAgent(context.getApplicationContext());
+                if (ua != null) {
+                    ua = ua.replace("; wv", "").replace(" Version/4.0", "");
+                }
+                cachedUserAgent = ua;
+                cached = ua;
+            } catch (Throwable ignored) {
             }
-            cachedUserAgent = ua;
         }
-        return cachedUserAgent;
+        return cached;
     }
 }

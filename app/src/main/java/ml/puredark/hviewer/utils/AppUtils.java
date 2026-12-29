@@ -61,6 +61,8 @@ public class AppUtils {
     }
 
     public static void setActionBarDisplayUp(AppCompatActivity activity) {
-        activity.getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+        if (activity != null && activity.getSupportActionBar() != null) {
+            activity.getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+        }
     }
 }

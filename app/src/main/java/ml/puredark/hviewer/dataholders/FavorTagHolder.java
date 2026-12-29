@@ -25,8 +25,7 @@ public class FavorTagHolder extends AbstractTagHolder {
     }
 
     public synchronized void addTag(Tag item) {
-        Logger.d("FavorTagHolder", "tagExist(" + item + "):" + tagExist(item));
-        if (item == null || tagExist(item)) return;
+        if (item == null || item.title == null || tagExist(item)) return;
         ContentValues contentValues = new ContentValues();
         contentValues.put("title", item.title);
         contentValues.put("url", item.url);
@@ -39,6 +38,7 @@ public class FavorTagHolder extends AbstractTagHolder {
     }
 
     public synchronized void deleteTag(Tag item) {
+        if (item == null || item.title == null) return;
         dbHelper.delete(dbName, "`title` = ?",
                 new String[]{item.title});
     }
@@ -47,30 +47,32 @@ public class FavorTagHolder extends AbstractTagHolder {
         List<Tag> tags = new ArrayList<>();
 
         Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " ORDER BY `index` ASC");
-        while (cursor.moveToNext()) {
-            int tid = cursor.getInt(0);
-            String title = cursor.getString(1);
-            String url = cursor.getString(2);
-            Tag tag = new Tag(tid, title);
-            tag.url = TextUtils.isEmpty(url) ? null : url;
-            tags.add(tag);
+        if (cursor == null) return tags;
+        try {
+            while (cursor.moveToNext()) {
+                int tid = cursor.getInt(0);
+                String title = cursor.getString(1);
+                String url = cursor.getString(2);
+                Tag tag = new Tag(tid, title);
+                tag.url = TextUtils.isEmpty(url) ? null : url;
+                tags.add(tag);
+            }
+        } finally {
+            cursor.close();
         }
-        cursor.close();
 
         return tags;
     }
 
     public boolean tagExist(Tag item) {
+        if (item == null || item.title == null) return false;
         Cursor cursor = dbHelper.query("SELECT 1 FROM " + dbName + " WHERE `title` = ?",
-                new String[]{item.title});
+                item.title);
+        if (cursor == null) return false;
         try {
-            if (cursor == null || !cursor.moveToNext())
-                return false;
-            else
-                return true;
+            return cursor.moveToNext();
         } finally {
-            if (cursor != null)
-                cursor.close();
+            cursor.close();
         }
     }
 

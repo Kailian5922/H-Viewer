@@ -2,13 +2,14 @@ package ml.puredark.hviewer.dataholders;
 
 import android.content.Context;
 
-import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 
+import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 
 
@@ -17,47 +18,81 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil;
  */
 
 public class SearchSuggestionHolder {
+    private static final Object LOCK = new Object();
+    private static final Type LIST_TYPE = new TypeToken<ArrayList<String>>() {}.getType();
     private static List<String> searchSuggestions;
-    private Context mContext;
+    private final Context mContext;
 
     public SearchSuggestionHolder(Context context) {
-        this.mContext = context;
-        String searchSuggestionStr = (String) SharedPreferencesUtil.getData(context, "SearchSuggestion", "[]");
-        searchSuggestions = new Gson().fromJson(searchSuggestionStr, new TypeToken<ArrayList<String>>() {
-        }.getType());
-        if (searchSuggestions == null)
-            searchSuggestions = new ArrayList<>();
-        removeDuplicate();
-        trimSearchSuggestion();
-    }
-
-    public synchronized void removeDuplicate() {
-        searchSuggestions = new ArrayList(new HashSet(searchSuggestions));
-    }
-
-    public synchronized void saveSearchSuggestion() {
-        SharedPreferencesUtil.saveData(mContext, "SearchSuggestion", new Gson().toJson(searchSuggestions));
-    }
-
-    public synchronized void addSearchSuggestion(String item) {
-        if (item == null) return;
-        if (!searchSuggestions.contains(item)) {
-            searchSuggestions.add(0, item.trim());
-            trimSearchSuggestion();
+        this.mContext = context.getApplicationContext();
+        String searchSuggestionStr = (String) SharedPreferencesUtil.getData(this.mContext, "SearchSuggestion", "[]");
+        synchronized (LOCK) {
+            try {
+                searchSuggestions = HViewerApplication.getGson().fromJson(searchSuggestionStr, LIST_TYPE);
+            } catch (Exception e) {
+                searchSuggestions = null;
+            }
+            if (searchSuggestions == null)
+                searchSuggestions = new ArrayList<>();
+            removeDuplicateLocked();
+            trimSearchSuggestionLocked();
         }
     }
 
-    public synchronized void deleteSearchSuggestion(String item) {
-        for (int i = 0, size = searchSuggestions.size(); i < size; i++) {
-            if (searchSuggestions.get(i).equals(item.trim())) {
-                searchSuggestions.remove(i);
-                size--;
-                i--;
+    private void removeDuplicateLocked() {
+        if (searchSuggestions == null) {
+            searchSuggestions = new ArrayList<>();
+            return;
+        }
+        LinkedHashSet<String> deduped = new LinkedHashSet<>();
+        for (String item : searchSuggestions) {
+            if (item != null) deduped.add(item);
+        }
+        searchSuggestions = new ArrayList<>(deduped);
+    }
+
+    public void removeDuplicate() {
+        synchronized (LOCK) {
+            removeDuplicateLocked();
+        }
+    }
+
+    public void saveSearchSuggestion() {
+        synchronized (LOCK) {
+            SharedPreferencesUtil.saveData(mContext, "SearchSuggestion", HViewerApplication.getGson().toJson(searchSuggestions));
+        }
+    }
+
+    public void addSearchSuggestion(String item) {
+        if (item == null) return;
+        String trimmed = item.trim();
+        if (trimmed.isEmpty()) return;
+        synchronized (LOCK) {
+            if (searchSuggestions == null) searchSuggestions = new ArrayList<>();
+            if (!searchSuggestions.contains(trimmed)) {
+                searchSuggestions.add(0, trimmed);
+                trimSearchSuggestionLocked();
             }
         }
     }
 
-    public synchronized void trimSearchSuggestion() {
+    public void deleteSearchSuggestion(String item) {
+        if (item == null) return;
+        String trimmed = item.trim();
+        synchronized (LOCK) {
+            if (searchSuggestions == null) return;
+            for (int i = 0, size = searchSuggestions.size(); i < size; i++) {
+                if (trimmed.equals(searchSuggestions.get(i))) {
+                    searchSuggestions.remove(i);
+                    size--;
+                    i--;
+                }
+            }
+        }
+    }
+
+    private void trimSearchSuggestionLocked() {
+        if (searchSuggestions == null) return;
         try {
             while (searchSuggestions.size() > 500)
                 searchSuggestions.remove(searchSuggestions.size() - 1);
@@ -66,19 +101,29 @@ public class SearchSuggestionHolder {
         }
     }
 
+    public void trimSearchSuggestion() {
+        synchronized (LOCK) {
+            trimSearchSuggestionLocked();
+        }
+    }
+
     public List<String> getSearchSuggestion() {
-        if (searchSuggestions == null)
-            return new ArrayList<>();
-        else
-            return searchSuggestions;
+        synchronized (LOCK) {
+            if (searchSuggestions == null)
+                return new ArrayList<>();
+            return new ArrayList<>(searchSuggestions);
+        }
     }
 
     public List<String> getSearchSuggestion(String query) {
         List<String> keywords = new ArrayList<>();
-        if (searchSuggestions != null) {
-            for (String keyword : searchSuggestions) {
-                if (keyword.startsWith(query))
-                    keywords.add(keyword);
+        if (query == null) return keywords;
+        synchronized (LOCK) {
+            if (searchSuggestions != null) {
+                for (String keyword : searchSuggestions) {
+                    if (keyword != null && keyword.startsWith(query))
+                        keywords.add(keyword);
+                }
             }
         }
         return keywords;

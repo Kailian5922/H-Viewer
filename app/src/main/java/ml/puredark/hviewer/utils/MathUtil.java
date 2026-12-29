@@ -65,6 +65,13 @@ public class MathUtil {
         return s;
     }
 
+    private static final Pattern REGEX_CHECK_PATTERN = Pattern.compile("[\\(\\)\\d\\+\\-\\*/\\.\\s]*");
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s");
+    private static final Pattern BRACKET_PATTERN = Pattern.compile("\\([\\d\\.\\+\\-\\*/]+\\)");
+    private static final Pattern OUTER_PAREN_PATTERN = Pattern.compile("(^\\()|(\\)$)");
+    private static final Pattern MUL_DIV_PATTERN = Pattern.compile("[\\d\\.]+(\\*|\\/)[\\d\\.]+");
+    private static final Pattern ADD_SUB_PATTERN = Pattern.compile("(^\\-)?[\\d\\.]+(\\+|\\-)[\\d\\.]+");
+
     /**
      * 计算字符串四则运算表达式
      *
@@ -72,21 +79,19 @@ public class MathUtil {
      * @return
      */
     public static String computeString(String string) {
-        String regexCheck = "[\\(\\)\\d\\+\\-\\*/\\.]*";// 是否是合法的表达式
-
-        if (!Pattern.matches(regexCheck, string))
+        if (string == null || string.isEmpty())
+            return "";
+        if (!REGEX_CHECK_PATTERN.matcher(string).matches())
             return string;
 
         Matcher matcher = null;
         String temp = "";
         int index = -1;
-        String regex = "\\([\\d\\.\\+\\-\\*/]+\\)";// 提取括号表达式
-        string = string.replaceAll("\\s", "");// 去除空格
+        string = WHITESPACE_PATTERN.matcher(string).replaceAll("");// 去除空格
         try {
-            Pattern pattern = Pattern.compile(regex);
             // 循环计算所有括号里的表达式
-            while (pattern.matcher(string).find()) {
-                matcher = pattern.matcher(string);
+            while (BRACKET_PATTERN.matcher(string).find()) {
+                matcher = BRACKET_PATTERN.matcher(string);
                 while (matcher.find()) {
                     temp = matcher.group();
                     index = string.indexOf(temp);
@@ -110,18 +115,15 @@ public class MathUtil {
      * @return
      */
     private static String computeStirngNoBracket(String string) {
-        string = string.replaceAll("(^\\()|(\\)$)", "");
-        String regexMultiAndDivision = "[\\d\\.]+(\\*|\\/)[\\d\\.]+";
-        String regexAdditionAndSubtraction = "(^\\-)?[\\d\\.]+(\\+|\\-)[\\d\\.]+";
+        string = OUTER_PAREN_PATTERN.matcher(string).replaceAll("");
 
         String temp = "";
         int index = -1;
 
         // 解析乘除法
-        Pattern pattern = Pattern.compile(regexMultiAndDivision);
         Matcher matcher = null;
-        while (pattern.matcher(string).find()) {
-            matcher = pattern.matcher(string);
+        while (MUL_DIV_PATTERN.matcher(string).find()) {
+            matcher = MUL_DIV_PATTERN.matcher(string);
             if (matcher.find()) {
                 temp = matcher.group();
                 index = string.indexOf(temp);
@@ -131,9 +133,8 @@ public class MathUtil {
         }
 
         // 解析加减法
-        pattern = Pattern.compile(regexAdditionAndSubtraction);
-        while (pattern.matcher(string).find()) {
-            matcher = pattern.matcher(string);
+        while (ADD_SUB_PATTERN.matcher(string).find()) {
+            matcher = ADD_SUB_PATTERN.matcher(string);
             if (matcher.find()) {
                 temp = matcher.group();
                 index = string.indexOf(temp);

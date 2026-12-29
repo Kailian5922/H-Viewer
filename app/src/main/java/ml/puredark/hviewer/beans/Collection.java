@@ -80,27 +80,21 @@ public class Collection extends AbstractExpandableDataProvider.ChildData {
 
     @Override
     public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
         if ((obj instanceof Collection)) {
             Collection item = (Collection) obj;
-            boolean result = true;
-            Field[] fs = Collection.class.getDeclaredFields();
-            try {
-                for (Field f : fs) {
-                    if ("cid".equals(f.getName())
-                            || "cover".equals(f.getName())
-                            || "tags".equals(f.getName())
-                            || "pictures".equals(f.getName())
-                            || "referer".equals(f.getName()))
-                        continue;
-                    f.setAccessible(true);
-                    Object v1 = f.get(this);
-                    Object v2 = f.get(item);
-                    result &= equals(v1, v2);
-                }
-            } catch (IllegalAccessException e) {
-                e.printStackTrace();
-            }
-            return result;
+            return Float.floatToIntBits(rating) == Float.floatToIntBits(item.rating)
+                    && preloaded == item.preloaded
+                    && equals(idCode, item.idCode)
+                    && equals(title, item.title)
+                    && equals(uploader, item.uploader)
+                    && equals(category, item.category)
+                    && equals(datetime, item.datetime)
+                    && equals(description, item.description)
+                    && equals(videos, item.videos)
+                    && equals(comments, item.comments);
         }
         return false;
     }

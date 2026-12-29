@@ -12,6 +12,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.utils.DocumentUtil;
@@ -36,105 +37,106 @@ public class FileHelper {
     }
 
     public static DocumentFile createFileIfNotExist(String fileName, String path, String... subDirs) {
+        if (path == null) return null;
         Logger.d("FileHelper", "fileName:" + fileName);
         Logger.d("FileHelper", "path:" + path);
-        Logger.d("FileHelper", Uri.decode(TextUtils.join("/", subDirs)));
+        Logger.d("FileHelper", subDirs != null ? Uri.decode(TextUtils.join("/", subDirs)) : "");
         if (!path.startsWith("content://"))
             path = "file://" + Uri.decode(path);
         return DocumentUtil.createFileIfNotExist(HViewerApplication.mContext, fileName, path, subDirs);
     }
 
     public static DocumentFile createDirIfNotExist(String path, String... subDirs) {
+        if (path == null) return null;
         if (!path.startsWith("content://"))
             path = "file://" + Uri.decode(path);
         return DocumentUtil.createDirIfNotExist(HViewerApplication.mContext, path, subDirs);
     }
 
     public static boolean deleteFile(String fileName, String rootPath, String... subDirs) {
+        if (rootPath == null) return false;
         if (!rootPath.startsWith("content://"))
             rootPath = "file://" + Uri.decode(rootPath);
         return DocumentUtil.deleteFile(HViewerApplication.mContext, fileName, rootPath, subDirs);
     }
 
     public static boolean writeString(String string, DocumentFile file) {
-        return DocumentUtil.writeBytes(HViewerApplication.mContext, string.getBytes(), file);
+        if (string == null || file == null) return false;
+        return DocumentUtil.writeBytes(HViewerApplication.mContext, string.getBytes(StandardCharsets.UTF_8), file);
     }
 
     public static boolean writeString(String string, String fileName, String rootPath, String... subDirs) {
+        if (string == null || rootPath == null) return false;
         if (!rootPath.startsWith("content://"))
             rootPath = "file://" + Uri.decode(rootPath);
-        return DocumentUtil.writeBytes(HViewerApplication.mContext, string.getBytes(), fileName, rootPath, subDirs);
+        return DocumentUtil.writeBytes(HViewerApplication.mContext, string.getBytes(StandardCharsets.UTF_8), fileName, rootPath, subDirs);
     }
 
     public static String readString(String fileName, String rootPath, String... subDirs) {
         byte[] data = DocumentUtil.readBytes(HViewerApplication.mContext, fileName, rootPath, subDirs);
-        String string = null;
-        try {
-            string = new String(data, "utf-8");
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return string;
+        if (data == null) return null;
+        return new String(data, StandardCharsets.UTF_8);
     }
 
     public static String readString(DocumentFile file) {
         byte[] data = DocumentUtil.readBytes(HViewerApplication.mContext, file);
-        String string = null;
-        try {
-            string = new String(data, "utf-8");
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return string;
+        if (data == null) return null;
+        return new String(data, StandardCharsets.UTF_8);
     }
 
     public static boolean writeBytes(byte[] data, String fileName, String rootPath, String... subDirs) {
+        if (data == null || rootPath == null) return false;
         if (!rootPath.startsWith("content://"))
             rootPath = "file://" + Uri.decode(rootPath);
         return DocumentUtil.writeBytes(HViewerApplication.mContext, data, fileName, rootPath, subDirs);
     }
 
     public static boolean writeBytes(byte[] data, DocumentFile file) {
-        if (file == null)
+        if (data == null || file == null)
             return false;
         return DocumentUtil.writeBytes(HViewerApplication.mContext, data, file);
     }
 
     public static boolean writeFromFile(File fromFile, DocumentFile file) {
-        if (file == null)
+        if (fromFile == null || file == null)
             return false;
-        try {
-            return DocumentUtil.writeFromInputStream(HViewerApplication.mContext, new FileInputStream(fromFile), file);
-        } catch (FileNotFoundException e) {
+        try (FileInputStream fis = new FileInputStream(fromFile)) {
+            return DocumentUtil.writeFromInputStream(HViewerApplication.mContext, fis, file);
+        } catch (IOException e) {
             e.printStackTrace();
             return false;
         }
     }
 
     public static boolean writeFromInputStream(InputStream inStream, DocumentFile file) {
-        if (file == null)
+        if (inStream == null || file == null)
             return false;
         return DocumentUtil.writeFromInputStream(HViewerApplication.mContext, inStream, file);
     }
 
     public static void saveBitmapToFile(Bitmap bitmap, DocumentFile file) throws IOException {
+        if (bitmap == null || file == null) return;
         saveBitmapToFile(bitmap, file.getUri());
     }
 
     public static void saveBitmapToFile(Bitmap bitmap, Uri fileUri) throws IOException {
-        OutputStream out = HViewerApplication.mContext.getContentResolver().openOutputStream(fileUri);
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 100, out);
-        out.flush();
-        out.close();
+        if (bitmap == null || fileUri == null) return;
+        try (OutputStream out = HViewerApplication.mContext.getContentResolver().openOutputStream(fileUri)) {
+            if (out == null) throw new IOException("openOutputStream returned null");
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 100, out);
+            out.flush();
+        }
     }
 
     public static OutputStream getFileOutputSteam(String fileName, String rootPath, String... subDirs) {
+        if (rootPath == null) return null;
         if (!rootPath.startsWith("content://"))
             rootPath = "file://" + Uri.decode(rootPath);
         return DocumentUtil.getFileOutputSteam(HViewerApplication.mContext, fileName, rootPath, subDirs);
     }
 
     public static InputStream getFileInputSteam(String fileName, String rootPath, String... subDirs) {
+        if (rootPath == null) return null;
         if (!rootPath.startsWith("content://"))
             rootPath = "file://" + Uri.decode(rootPath);
         return DocumentUtil.getFileInputSteam(HViewerApplication.mContext, fileName, rootPath, subDirs);
@@ -145,24 +147,21 @@ public class FileHelper {
     }
 
     public static byte[] getBytes(File file) {
-        byte[] buffer = null;
-        try {
-            FileInputStream fis = new FileInputStream(file);
-            ByteArrayOutputStream bos = new ByteArrayOutputStream(1000);
-            byte[] b = new byte[1000];
+        if (file == null) return null;
+        try (FileInputStream fis = new FileInputStream(file);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] b = new byte[8192];
             int n;
             while ((n = fis.read(b)) != -1) {
                 bos.write(b, 0, n);
             }
-            fis.close();
-            bos.close();
-            buffer = bos.toByteArray();
+            return bos.toByteArray();
         } catch (FileNotFoundException e) {
             e.printStackTrace();
         } catch (IOException e) {
             e.printStackTrace();
         }
-        return buffer;
+        return null;
     }
 
 }

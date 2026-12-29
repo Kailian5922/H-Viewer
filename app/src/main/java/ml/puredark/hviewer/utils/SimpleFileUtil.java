@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -24,9 +25,11 @@ public class SimpleFileUtil {
      * @return
      */
     public static String createIfNotExist(String path) {
+        if (path == null) return null;
         File file = new File(path);
-        if (!file.getParentFile().exists())
-            file.getParentFile().mkdirs();
+        File parent = file.getParentFile();
+        if (parent != null && !parent.exists())
+            parent.mkdirs();
         if (!file.exists()) {
             try {
                 file.createNewFile();
@@ -44,6 +47,7 @@ public class SimpleFileUtil {
      * @return
      */
     public static String createDirIfNotExist(String path) {
+        if (path == null) return null;
         File file = new File(path);
         if (!file.exists()) {
             boolean success = file.mkdirs();
@@ -72,10 +76,10 @@ public class SimpleFileUtil {
      * @return true表示写入成功  false表示写入失败
      */
     public static boolean writeBytes(String filePath, byte[] data, boolean append) {
-        try {
-            FileOutputStream fos = new FileOutputStream(filePath, append);
+        if (filePath == null || data == null) return false;
+        try (FileOutputStream fos = new FileOutputStream(filePath, append)) {
             fos.write(data);
-            fos.close();
+            fos.flush();
             return true;
         } catch (Exception e) {
             System.out.println(e.getMessage());
@@ -90,13 +94,15 @@ public class SimpleFileUtil {
      * @return
      */
     public static byte[] readBytes(String file) {
-        try {
-            FileInputStream fis = new FileInputStream(file);
-            int len = fis.available();
-            byte[] buffer = new byte[len];
-            fis.read(buffer);
-            fis.close();
-            return buffer;
+        if (file == null) return null;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
         } catch (Exception e) {
             System.out.println(e.getMessage());
         }
@@ -113,6 +119,7 @@ public class SimpleFileUtil {
      * @param charset 写入时候所使用的字符集
      */
     public static void writeString(String file, String content, String charset) {
+        if (file == null || content == null || charset == null) return;
         try {
             byte[] data = content.getBytes(charset);
             writeBytes(file, data);
@@ -131,6 +138,7 @@ public class SimpleFileUtil {
      */
     public static String readString(String file, String charset) {
         byte[] data = readBytes(file);
+        if (data == null || charset == null) return null;
         String ret = null;
 
         try {
@@ -142,13 +150,16 @@ public class SimpleFileUtil {
     }
 
     public static String getFromAssets(Context context, String fileName) throws IOException {
-        InputStreamReader inputReader = new InputStreamReader(context.getResources().getAssets().open(fileName));
-        BufferedReader bufReader = new BufferedReader(inputReader);
-        String line = "";
-        String Result = "";
-        while ((line = bufReader.readLine()) != null)
-            Result += "\n" + line;
-        return Result;
+        if (context == null || fileName == null) return "";
+        StringBuilder result = new StringBuilder();
+        try (InputStreamReader inputReader = new InputStreamReader(context.getResources().getAssets().open(fileName));
+             BufferedReader bufReader = new BufferedReader(inputReader)) {
+            String line;
+            while ((line = bufReader.readLine()) != null) {
+                result.append('\n').append(line);
+            }
+        }
+        return result.toString();
     }
 
     /**
@@ -159,17 +170,10 @@ public class SimpleFileUtil {
      * @throws Exception
      */
     public static long getFileSize(File file) {
-        long size = 0;
-        if (file.exists()) {
-            FileInputStream fis;
-            try {
-                fis = new FileInputStream(file);
-                size = fis.available();
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
+        if (file != null && file.exists()) {
+            return file.length();
         }
-        return size;
+        return 0;
     }
 
 }

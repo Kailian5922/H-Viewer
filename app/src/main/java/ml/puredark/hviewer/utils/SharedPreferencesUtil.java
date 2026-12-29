@@ -8,32 +8,45 @@ public class SharedPreferencesUtil {
     //存储的sharedpreferences文件名
     public static final String FILE_NAME = "cached_data";
 
+    private static void putTypedData(Editor editor, String key, Object data) {
+        if (data instanceof Integer) {
+            editor.putInt(key, (Integer) data);
+        } else if (data instanceof Boolean) {
+            editor.putBoolean(key, (Boolean) data);
+        } else if (data instanceof String) {
+            editor.putString(key, (String) data);
+        } else if (data instanceof Float) {
+            editor.putFloat(key, (Float) data);
+        } else if (data instanceof Long) {
+            editor.putLong(key, (Long) data);
+        }
+    }
+
     /**
-     * 保存数据到文件
+     * 保存数据到文件（异步刷盘，避免阻塞主线程）
      *
      * @param context
      * @param key
      * @param data
      */
     public static void saveData(Context context, String key, Object data) {
-
-        String type = data.getClass().getSimpleName();
+        if (context == null || key == null || data == null) return;
         SharedPreferences sharedPreferences = context
                 .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE);
         Editor editor = sharedPreferences.edit();
+        putTypedData(editor, key, data);
+        editor.apply();
+    }
 
-        if ("Integer".equals(type)) {
-            editor.putInt(key, (Integer) data);
-        } else if ("Boolean".equals(type)) {
-            editor.putBoolean(key, (Boolean) data);
-        } else if ("String".equals(type)) {
-            editor.putString(key, (String) data);
-        } else if ("Float".equals(type)) {
-            editor.putFloat(key, (Float) data);
-        } else if ("Long".equals(type)) {
-            editor.putLong(key, (Long) data);
-        }
-
+    /**
+     * 同步保存数据到文件（仅用于崩溃退出前等必须立即落盘的场景）
+     */
+    public static void saveDataSync(Context context, String key, Object data) {
+        if (context == null || key == null || data == null) return;
+        SharedPreferences sharedPreferences = context
+                .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE);
+        Editor editor = sharedPreferences.edit();
+        putTypedData(editor, key, data);
         editor.commit();
     }
 
@@ -44,14 +57,10 @@ public class SharedPreferencesUtil {
      * @param key
      */
     public static void deleteData(Context context, String key) {
-
+        if (context == null || key == null) return;
         SharedPreferences sharedPreferences = context
                 .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE);
-        Editor editor = sharedPreferences.edit();
-
-        editor.remove(key);
-
-        editor.commit();
+        sharedPreferences.edit().remove(key).apply();
     }
 
     /**
@@ -63,21 +72,21 @@ public class SharedPreferencesUtil {
      * @return
      */
     public static Object getData(Context context, String key, Object defValue) {
-
-        String type = defValue.getClass().getSimpleName();
+        if (defValue == null) return null;
+        if (context == null || key == null) return defValue;
         SharedPreferences sharedPreferences = context.getSharedPreferences
                 (FILE_NAME, Context.MODE_PRIVATE);
 
         //defValue为为默认值，如果当前获取不到数据就返回它
-        if ("Integer".equals(type)) {
+        if (defValue instanceof Integer) {
             return sharedPreferences.getInt(key, (Integer) defValue);
-        } else if ("Boolean".equals(type)) {
+        } else if (defValue instanceof Boolean) {
             return sharedPreferences.getBoolean(key, (Boolean) defValue);
-        } else if ("String".equals(type)) {
+        } else if (defValue instanceof String) {
             return sharedPreferences.getString(key, (String) defValue);
-        } else if ("Float".equals(type)) {
+        } else if (defValue instanceof Float) {
             return sharedPreferences.getFloat(key, (Float) defValue);
-        } else if ("Long".equals(type)) {
+        } else if (defValue instanceof Long) {
             return sharedPreferences.getLong(key, (Long) defValue);
         }
 
@@ -90,9 +99,10 @@ public class SharedPreferencesUtil {
      * @param context
      */
     public static void clearData(Context context) {
+        if (context == null) return;
         SharedPreferences sharedPreferences = context
                 .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE);
-        sharedPreferences.edit().clear().commit();
+        sharedPreferences.edit().clear().apply();
     }
 
 

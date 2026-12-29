@@ -9,6 +9,7 @@ import com.google.gson.Gson;
 import java.util.ArrayList;
 import java.util.List;
 
+import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Collection;
 import ml.puredark.hviewer.beans.LocalCollection;
 
@@ -25,6 +26,10 @@ public class HistoryHolder {
         dbHelper.open(context);
     }
 
+    private static Gson gson() {
+        return HViewerApplication.getGson();
+    }
+
     public synchronized void addHistory(LocalCollection item) {
         if (item == null) return;
         deleteHistory(item);
@@ -32,8 +37,9 @@ public class HistoryHolder {
         contentValues.put("idCode", item.idCode);
         contentValues.put("title", item.title);
         contentValues.put("referer", item.referer);
-        contentValues.put("json", new Gson().toJson(item));
+        contentValues.put("json", gson().toJson(item));
         dbHelper.insert(dbName, contentValues);
+        trimHistory();
     }
 
     public synchronized void clear() {
@@ -41,8 +47,30 @@ public class HistoryHolder {
     }
 
     public synchronized void deleteHistory(Collection item) {
-        dbHelper.delete(dbName, "`idCode` = ? AND `title` = ? AND `referer` = ?",
-                new String[]{item.idCode, item.title, item.referer});
+        if (item == null) return;
+        List<String> args = new ArrayList<>(3);
+        StringBuilder where = new StringBuilder();
+        if (item.idCode == null) {
+            where.append("`idCode` IS NULL");
+        } else {
+            where.append("`idCode` = ?");
+            args.add(item.idCode);
+        }
+        where.append(" AND ");
+        if (item.title == null) {
+            where.append("`title` IS NULL");
+        } else {
+            where.append("`title` = ?");
+            args.add(item.title);
+        }
+        where.append(" AND ");
+        if (item.referer == null) {
+            where.append("`referer` IS NULL");
+        } else {
+            where.append("`referer` = ?");
+            args.add(item.referer);
+        }
+        dbHelper.delete(dbName, where.toString(), args.toArray(new String[0]));
     }
 
     public synchronized void trimHistory() {
@@ -53,24 +81,30 @@ public class HistoryHolder {
         List<Collection> histories = new ArrayList<>();
 
         Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " ORDER BY `hid` DESC");
-        while (cursor.moveToNext()) {
+        if (cursor == null) return histories;
+        try {
+            Gson gson = gson();
             int i = cursor.getColumnIndex("json");
-            int id = cursor.getInt(0);
-            if (i >= 0) {
-                String json = cursor.getString(i);
-                Collection collection = new Gson().fromJson(json, LocalCollection.class);
-                collection.cid = id;
-                histories.add(collection);
+            while (cursor.moveToNext()) {
+                int id = cursor.getInt(0);
+                if (i >= 0) {
+                    String json = cursor.getString(i);
+                    Collection collection = (json != null) ? gson.fromJson(json, LocalCollection.class) : null;
+                    if (collection != null) {
+                        collection.cid = id;
+                        histories.add(collection);
+                    }
+                }
             }
+        } finally {
+            cursor.close();
         }
-        cursor.close();
 
         return histories;
     }
 
     public void onDestroy() {
         if (dbHelper != null) {
-            trimHistory();
             dbHelper.close();
         }
     }

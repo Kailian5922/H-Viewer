@@ -10,14 +10,37 @@ import ml.puredark.hviewer.helpers.Logger;
 
 public class DBHelper {
     private final static String dbName = "hviewer.db";
+    private static volatile boolean indexesEnsured = false;
     private SQLiteHelper mSqliteHelper = null;
 
     public DBHelper() {
     }
 
     public synchronized void open(Context context) {
+        if (context == null) return;
         close();
-        mSqliteHelper = new SQLiteHelper(context, dbName, null, 8);
+        mSqliteHelper = new SQLiteHelper(context.getApplicationContext(), dbName, null, 8);
+    }
+
+    public synchronized void beginTransaction() {
+        if (mSqliteHelper == null) return;
+        mSqliteHelper.getWritableDatabase().beginTransaction();
+    }
+
+    public synchronized void setTransactionSuccessful() {
+        if (mSqliteHelper == null) return;
+        SQLiteDatabase db = mSqliteHelper.getWritableDatabase();
+        if (db.inTransaction()) {
+            db.setTransactionSuccessful();
+        }
+    }
+
+    public synchronized void endTransaction() {
+        if (mSqliteHelper == null) return;
+        SQLiteDatabase db = mSqliteHelper.getWritableDatabase();
+        if (db.inTransaction()) {
+            db.endTransaction();
+        }
     }
 
     public synchronized void insert(String sql) {
@@ -32,6 +55,13 @@ public class DBHelper {
             return -1;
         }
         return mSqliteHelper.getWritableDatabase().insert(table, null, values);
+    }
+
+    public synchronized long insertWithOnConflict(String table, ContentValues values, int conflictAlgorithm) {
+        if (mSqliteHelper == null) {
+            return -1;
+        }
+        return mSqliteHelper.getWritableDatabase().insertWithOnConflict(table, null, values, conflictAlgorithm);
     }
 
     public synchronized int update(String table, ContentValues values,
@@ -97,6 +127,20 @@ public class DBHelper {
         }
     }
 
+    private static void ensureIndexes(SQLiteDatabase db) {
+        if (indexesEnsured || db == null || db.isReadOnly()) return;
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS `idx_sites_gid` ON `sites`(`gid`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `idx_favourites_gid` ON `favourites`(`gid`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `idx_favourites_key` ON `favourites`(`idCode`, `title`, `referer`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `idx_downloads_gid` ON `downloads`(`gid`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `idx_downloads_key` ON `downloads`(`idCode`, `title`, `referer`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `idx_histories_key` ON `histories`(`idCode`, `title`, `referer`)");
+            indexesEnsured = true;
+        } catch (Exception ignored) {
+        }
+    }
+
     public class SQLiteHelper extends SQLiteOpenHelper {
 
         public SQLiteHelper(Context context, String name, SQLiteDatabase.CursorFactory factory,
@@ -118,6 +162,13 @@ public class DBHelper {
             db.execSQL("CREATE TABLE `siteTags`(`sid` integer, `title` text, `url` text, FOREIGN KEY(`sid`) REFERENCES `sites`(`sid`), PRIMARY KEY(`sid`,`title`))");
             db.execSQL("CREATE TABLE `favorSiteTags`(`tid` integer primary key autoincrement, `title` text, `url` text, `index` integer)");
             db.execSQL("CREATE TABLE `marketSources`(`msid` integer primary key autoincrement, `name` text, `jsonUrl` text)");
+            ensureIndexes(db);
+        }
+
+        @Override
+        public void onOpen(SQLiteDatabase db) {
+            super.onOpen(db);
+            ensureIndexes(db);
         }
 
         @Override

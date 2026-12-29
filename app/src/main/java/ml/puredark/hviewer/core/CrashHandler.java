@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Environment;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
@@ -12,14 +12,20 @@ import android.widget.Toast;
 import com.umeng.analytics.MobclickAgent;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import ml.puredark.hviewer.HViewerApplication;
@@ -33,6 +39,7 @@ import ml.puredark.hviewer.utils.SimpleFileUtil;
  *         在Application中统一捕获异常，保存到文件中下次再打开时上传
  */
 public class CrashHandler implements Thread.UncaughtExceptionHandler {
+    private static final int MAX_CRASH_LOG_FILES = 10;
     /**
      * CrashHandler实例
      */
@@ -46,7 +53,7 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
      */
     private Context mContext;
 
-    private Map<String, String> infos = new HashMap<>();
+    private final Map<String, String> infos = Collections.synchronizedMap(new HashMap<>());
 
 
     /**
@@ -59,7 +66,7 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     /**
      * 获取CrashHandler实例 ,单例模式
      */
-    public static CrashHandler getInstance() {
+    public static synchronized CrashHandler getInstance() {
         if (INSTANCE == null) {
             INSTANCE = new CrashHandler();
         }
@@ -74,7 +81,7 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
      * @param ctx
      */
     public void init(Context ctx) {
-        mContext = ctx;
+        mContext = ctx.getApplicationContext();
         mDefaultHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(this);
         boolean unuploadedLog = (boolean) SharedPreferencesUtil.getData(mContext, "unupload_log", false);
@@ -86,8 +93,10 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
                     @Override
                     public void run() {
                         if (!HViewerApplication.DEBUG) {
-                            EmailUtil.sendEmail(EmailUtil.fromEmail, "v" + HViewerApplication.getVersionName() + " " + file.getName(),
-                                    SimpleFileUtil.readString(filePath, "utf-8"));
+                            String content = SimpleFileUtil.readString(filePath, "utf-8");
+                            if (content != null) {
+                                EmailUtil.sendEmail(EmailUtil.fromEmail, "v" + HViewerApplication.getVersionName() + " " + file.getName(), content);
+                            }
                         } else
                             SharedPreferencesUtil.saveData(mContext, "unupload_log", false);
                     }
@@ -95,6 +104,17 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
             } else {
                 SharedPreferencesUtil.saveData(mContext, "unupload_log", false);
             }
+        }
+    }
+
+    private static void pruneOldCrashLogs(File dir, int maxKeep) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles((d, name) -> name != null && name.endsWith(".log"));
+        if (files == null || files.length <= maxKeep) return;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
+        for (int i = maxKeep; i < files.length; i++) {
+            //noinspection ResultOfMethodCallIgnored
+            files[i].delete();
         }
     }
 
@@ -108,17 +128,20 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
             File dir = mContext.getExternalFilesDir("crash");
             if (dir == null) dir = new File(mContext.getCacheDir(), "crash");
             if (!dir.exists()) dir.mkdirs();
-            String time = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss").format(new Date());
+            String time = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.US).format(new Date());
             File f = new File(dir, "crash-" + time + ".log");
             StringWriter sw = new StringWriter();
-            PrintWriter pw = new PrintWriter(sw);
-            pw.println("thread=" + thread.getName() + " time=" + time);
-            ex.printStackTrace(pw);
-            pw.flush();
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
-            fos.write(sw.toString().getBytes("UTF-8"));
-            fos.close();
-            SharedPreferencesUtil.saveData(mContext, "last_crash_log_path", f.getAbsolutePath());
+            try (PrintWriter pw = new PrintWriter(sw)) {
+                pw.println("thread=" + thread.getName() + " time=" + time);
+                ex.printStackTrace(pw);
+                pw.flush();
+            }
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+            }
+            pruneOldCrashLogs(dir, MAX_CRASH_LOG_FILES);
+            SharedPreferencesUtil.saveDataSync(mContext, "last_crash_log_path", f.getAbsolutePath());
         } catch (Throwable ignored) {}
     }
 
@@ -150,8 +173,9 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
                     MobclickAgent.onKillProcess(mContext);
                     android.os.Process.killProcess(android.os.Process.myPid());
                     System.exit(10);
-                } else
+                } else if (mDefaultHandler != null) {
                     mDefaultHandler.uncaughtException(thread, ex);
+                }
             }
         }
     }
@@ -178,12 +202,19 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
             @Override
             public void run() {
                 Looper.prepare();
-                Toast.makeText(mContext, "程序出错，即将退出，报告已发送", Toast.LENGTH_LONG).show();
-                //添加信息发送或本地保存
-                getMobileInfo();//获取手机信息
-                getVersionInfo();//获取版本信息
-                getErrorInfo(ex);//获取错误信息
-                saveInfo2File();
+                Looper looper = Looper.myLooper();
+                try {
+                    Toast.makeText(mContext, "程序出错，即将退出，报告已发送", Toast.LENGTH_LONG).show();
+                    //添加信息发送或本地保存
+                    getMobileInfo();//获取手机信息
+                    getVersionInfo();//获取版本信息
+                    getErrorInfo(ex);//获取错误信息
+                    saveInfo2File();
+                } catch (Throwable ignored) {
+                }
+                if (looper != null) {
+                    new Handler(looper).postDelayed(looper::quitSafely, 2800);
+                }
                 Looper.loop();
             }
 
@@ -202,15 +233,11 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
      * @return 异常信息
      */
     private void getErrorInfo(Throwable e) {
-        Writer writer = new StringWriter();
-        PrintWriter pw = new PrintWriter(writer);
-        e.printStackTrace(pw);
-        pw.flush();
-        String error = writer.toString();
-        infos.put("error information", error);
-        try {
-            pw.close();
-            writer.close();
+        try (Writer writer = new StringWriter();
+             PrintWriter pw = new PrintWriter(writer)) {
+            e.printStackTrace(pw);
+            pw.flush();
+            infos.put("error information", writer.toString());
         } catch (IOException e1) {
             e1.printStackTrace();
         }
@@ -222,13 +249,14 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
      * @return
      */
     private String getMobileInfo() {
-        StringBuffer sb = new StringBuffer();
+        StringBuilder sb = new StringBuilder();
         //通过反射获取设备信息
         try {
             Field[] fields = Build.class.getDeclaredFields();
             for (Field field : fields) {
                 field.setAccessible(true);
-                infos.put(field.getName(), field.get(null).toString());
+                Object val = field.get(null);
+                infos.put(field.getName(), String.valueOf(val));
             }
         } catch (IllegalArgumentException e) {
             e.printStackTrace();
@@ -262,22 +290,23 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     }
 
     private void saveInfo2File() {
-        StringBuffer buffer = new StringBuffer();
-        for (Map.Entry<String, String> entry : infos.entrySet()) {
-            buffer.append(entry.getKey() + " = " + entry.getValue());
-            buffer.append("\n");
+        StringBuilder buffer = new StringBuilder();
+        synchronized (infos) {
+            for (Map.Entry<String, String> entry : infos.entrySet()) {
+                buffer.append(entry.getKey()).append(" = ").append(entry.getValue()).append("\n");
+            }
         }
 
-        String time = new SimpleDateFormat("yyyy-MM-dd-hh-mm-ss").format(new Date(System.currentTimeMillis()));
-        if (Environment.getExternalStorageState().equals(Environment.MEDIA_MOUNTED)) {
+        String time = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.US).format(new Date(System.currentTimeMillis()));
+        if (mContext != null && mContext.getCacheDir() != null) {
             String path = mContext.getCacheDir().getAbsolutePath();
             String name = "crash-" + time + ".log";
             String filePath = path + File.separator + name;
             SimpleFileUtil.createIfNotExist(filePath);
             try {
                 SimpleFileUtil.writeString(filePath, buffer.toString(), "utf-8");
-                SharedPreferencesUtil.saveData(mContext, "unupload_log", true);
-                SharedPreferencesUtil.saveData(mContext, "unupload_log_file_path", filePath);
+                SharedPreferencesUtil.saveDataSync(mContext, "unupload_log", true);
+                SharedPreferencesUtil.saveDataSync(mContext, "unupload_log_file_path", filePath);
                 Logger.d("CrashHandler", "get");
             } catch (Exception e) {
                 e.printStackTrace();

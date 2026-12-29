@@ -1,14 +1,16 @@
 package ml.puredark.hviewer.helpers;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import androidx.core.util.Pair;
 
-import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.CollectionGroup;
 import ml.puredark.hviewer.beans.LocalCollection;
 import ml.puredark.hviewer.beans.Site;
@@ -43,11 +45,14 @@ public class DataRestore {
             return "未在下载目录中找到设置备份";
         } else {
             try {
-                Map<String, ?> entries = new Gson().fromJson(json, new TypeToken<Map<String, ?>>() {
+                Map<String, ?> entries = HViewerApplication.getGson().fromJson(json, new TypeToken<Map<String, ?>>() {
                 }.getType());
                 if (entries == null) {
                     return "设置备份内容为空";
                 }
+                SharedPreferences.Editor editor = mContext
+                        .getSharedPreferences(SharedPreferencesUtil.FILE_NAME, Context.MODE_PRIVATE)
+                        .edit();
                 for (Map.Entry<String, ?> entry : entries.entrySet()) {
                     Object v = entry.getValue();
                     String key = entry.getKey();
@@ -60,16 +65,26 @@ public class DataRestore {
                         if (d == Math.floor(d) && !Double.isInfinite(d)) {
                             long l = (long) d;
                             if (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
-                                v = (int) l;
+                                editor.putInt(key, (int) l);
                             } else {
-                                v = l;
+                                editor.putLong(key, l);
                             }
                         } else {
-                            v = (float) d;
+                            editor.putFloat(key, (float) d);
                         }
+                    } else if (v instanceof Boolean) {
+                        editor.putBoolean(key, (Boolean) v);
+                    } else if (v instanceof String) {
+                        editor.putString(key, (String) v);
+                    } else if (v instanceof Integer) {
+                        editor.putInt(key, (Integer) v);
+                    } else if (v instanceof Long) {
+                        editor.putLong(key, (Long) v);
+                    } else if (v instanceof Float) {
+                        editor.putFloat(key, (Float) v);
                     }
-                    SharedPreferencesUtil.saveData(mContext, key, v);
                 }
+                editor.commit();
                 return "设置还原成功";
             } catch (Exception e) {
                 e.printStackTrace();
@@ -85,34 +100,39 @@ public class DataRestore {
         } else {
             siteHolder = new SiteHolder(mContext);
             try {
-                List<Pair<SiteGroup, List<Site>>> siteGroups = new Gson().fromJson(
+                List<Pair<SiteGroup, List<Site>>> siteGroups = HViewerApplication.getGson().fromJson(
                         json, new TypeToken<List<Pair<SiteGroup, List<Site>>>>() {}.getType());
                 if (siteGroups == null) {
                     return "站点备份内容为空";
                 }
-                for (int i = 0; i < siteGroups.size(); i++) {
-                    Pair<SiteGroup, List<Site>> pair = siteGroups.get(i);
-                    if (pair == null || pair.first == null) continue;
-                    SiteGroup siteGroup = pair.first;
-                    List<Site> sites = pair.second;
-                    SiteGroup existSiteGroup = siteHolder.getGroupByTitle(siteGroup.title);
-                    siteGroup.gid = (existSiteGroup == null)
-                            ? siteHolder.addSiteGroup(siteGroup)
-                            : existSiteGroup.gid;
-                    if (sites == null) continue;
-                    for (int j = 0; j < sites.size(); j++) {
-                        Site site = sites.get(j);
-                        if (site == null) continue;
-                        site.gid = siteGroup.gid;
-                        if (siteHolder.getSiteByTitle(site.title) == null) {
-                            sid = siteHolder.addSite(site);
-                            if (sid < 0) {
-                                return "插入数据库失败";
+                siteHolder.beginTransaction();
+                try {
+                    for (int i = 0; i < siteGroups.size(); i++) {
+                        Pair<SiteGroup, List<Site>> pair = siteGroups.get(i);
+                        if (pair == null || pair.first == null) continue;
+                        SiteGroup siteGroup = pair.first;
+                        List<Site> sites = pair.second;
+                        SiteGroup existSiteGroup = siteHolder.getGroupByTitle(siteGroup.title);
+                        siteGroup.gid = (existSiteGroup == null)
+                                ? siteHolder.addSiteGroup(siteGroup)
+                                : existSiteGroup.gid;
+                        if (sites == null) continue;
+                        for (int j = 0; j < sites.size(); j++) {
+                            Site site = sites.get(j);
+                            if (site == null) continue;
+                            site.gid = siteGroup.gid;
+                            if (siteHolder.getSiteByTitle(site.title) == null) {
+                                sid = siteHolder.addSite(site);
+                                if (sid < 0) {
+                                    return "插入数据库失败";
+                                }
+                                site.sid = sid;
                             }
-                            site.sid = sid;
-                            siteHolder.updateSiteIndex(site);
                         }
                     }
+                    siteHolder.setTransactionSuccessful();
+                } finally {
+                    siteHolder.endTransaction();
                 }
                 return "站点还原成功";
             } catch (Exception e) {
@@ -135,24 +155,30 @@ public class DataRestore {
             FavouriteHolder holder = null;
             try {
                 List<Pair<CollectionGroup, List<LocalCollection>>> favGroups =
-                        new Gson().fromJson(json, new TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<LocalCollection>>>>() {}.getType());
+                        HViewerApplication.getGson().fromJson(json, new TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<LocalCollection>>>>() {}.getType());
                 if (favGroups == null) {
                     return "收藏夹备份内容为空";
                 }
                 holder = new FavouriteHolder(mContext);
-                for (Pair<CollectionGroup, List<LocalCollection>> pair : favGroups) {
-                    if (pair == null || pair.first == null) continue;
-                    CollectionGroup group = holder.getGroupByTitle(pair.first.title);
-                    if (group == null) {
-                        group = pair.first;
-                        group.gid = holder.addFavGroup(group);
+                holder.beginTransaction();
+                try {
+                    for (Pair<CollectionGroup, List<LocalCollection>> pair : favGroups) {
+                        if (pair == null || pair.first == null) continue;
+                        CollectionGroup group = holder.getGroupByTitle(pair.first.title);
+                        if (group == null) {
+                            group = pair.first;
+                            group.gid = holder.addFavGroup(group);
+                        }
+                        if (pair.second == null) continue;
+                        for (LocalCollection collection : pair.second) {
+                            if (collection == null) continue;
+                            collection.gid = group.gid;
+                            holder.addFavourite(collection);
+                        }
                     }
-                    if (pair.second == null) continue;
-                    for (LocalCollection collection : pair.second) {
-                        if (collection == null) continue;
-                        collection.gid = group.gid;
-                        holder.addFavourite(collection);
-                    }
+                    holder.setTransactionSuccessful();
+                } finally {
+                    holder.endTransaction();
                 }
                 return "收藏夹还原成功";
             } catch (Exception e) {

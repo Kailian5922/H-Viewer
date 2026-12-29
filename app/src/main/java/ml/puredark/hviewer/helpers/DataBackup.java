@@ -1,13 +1,13 @@
 package ml.puredark.hviewer.helpers;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.core.util.Pair;
 
-import com.google.gson.Gson;
-
 import java.util.List;
 
+import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.SiteGroup;
 import ml.puredark.hviewer.configs.Names;
@@ -23,7 +23,6 @@ import static ml.puredark.hviewer.HViewerApplication.mContext;
  */
 
 public class DataBackup {
-    private SiteHolder siteHolder;
 
     public String DoBackup() {
         try {
@@ -41,26 +40,28 @@ public class DataBackup {
         DocumentFile file = FileHelper.createFileIfNotExist(Names.sitename, DownloadManager.getDownloadPath(), Names.backupdirname);
         if (file == null) {
             return "站点备份失败";
-        } else {
-            siteHolder = new SiteHolder(mContext);
+        }
+        SiteHolder siteHolder = new SiteHolder(mContext);
+        try {
             final List<Pair<SiteGroup, List<Site>>> siteGroups = siteHolder.getSites();
-            String json = new Gson().toJson(siteGroups);
-            FileHelper.writeString(json, file);
+            String json = HViewerApplication.getGson().toJson(siteGroups);
+            return FileHelper.writeString(json, file) ? "站点备份成功" : "站点备份失败";
+        } finally {
             siteHolder.onDestroy();
         }
-        return "站点备份成功";
     }
 
     public String FavouriteBackup() {
         DocumentFile file = FileHelper.createFileIfNotExist(Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname);
         if (file == null) {
             return "收藏夹备份失败";
-        } else {
-            FavouriteHolder holder = new FavouriteHolder(mContext);
-            String json = new Gson().toJson(holder.getFavourites());
-            FileHelper.writeString(json, file);
+        }
+        FavouriteHolder holder = new FavouriteHolder(mContext);
+        try {
+            String json = HViewerApplication.getGson().toJson(holder.getFavourites());
+            return FileHelper.writeString(json, file) ? "收藏夹备份成功" : "收藏夹备份失败";
+        } finally {
             holder.onDestroy();
-            return "收藏夹备份成功";
         }
     }
 
@@ -70,11 +71,9 @@ public class DataBackup {
             return "设置备份失败";
         }
 
-        SharedPreferences pref = mContext.getSharedPreferences(SharedPreferencesUtil.FILE_NAME, mContext.MODE_PRIVATE);
-        String json = new Gson().toJson(pref.getAll());
-        FileHelper.writeString(json, file);
-
-        return "设置备份成功";
+        SharedPreferences pref = mContext.getSharedPreferences(SharedPreferencesUtil.FILE_NAME, Context.MODE_PRIVATE);
+        String json = HViewerApplication.getGson().toJson(pref.getAll());
+        return FileHelper.writeString(json, file) ? "设置备份成功" : "设置备份失败";
     }
 
 }

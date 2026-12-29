@@ -1,11 +1,10 @@
 package ml.puredark.hviewer.core;
 
 import android.text.TextUtils;
+import android.util.LruCache;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.jayway.jsonpath.JsonPath;
@@ -22,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,22 +46,100 @@ import static java.util.regex.Pattern.DOTALL;
 
 public class RuleParser {
 
+    private static final int MAX_RECURSION_DEPTH = 4;
+
+    private static final Pattern URL_PARAM_SIMPLE = Pattern.compile("\\{([^{}]*?):([^{}]*?)\\}", DOTALL);
+    private static final Pattern URL_PARAM_NESTED = Pattern.compile("\\{([^{}]*?):([^{}]*?\\{[^{}]*?\\}[^{}]*?)\\}", DOTALL);
+    private static final Pattern URL_PARAM_JSON = Pattern.compile("\\{(json):(.*)\\}", DOTALL);
+
+    private static final Pattern URL_REPLACE_PAGE_STR = Pattern.compile("\\{pageStr:(.*?\\{.*?\\}.*?)\\}");
+    private static final Pattern URL_REPLACE_PAGE = Pattern.compile("\\{page:.*?\\}");
+    private static final Pattern URL_REPLACE_KEYWORD = Pattern.compile("\\{keyword:.*?\\}");
+    private static final Pattern URL_REPLACE_ID_CODE = Pattern.compile("\\{idCode:\\}");
+    private static final Pattern URL_REPLACE_DATE = Pattern.compile("\\{date:.*?\\}");
+    private static final Pattern URL_REPLACE_TIME = Pattern.compile("\\{time:.*?\\}");
+
+    private static final Pattern NON_DIGIT_PATTERN = Pattern.compile("[^0-9]");
+    private static final Pattern RATING_DECIMAL_PATTERN = Pattern.compile("\\d+(\\.\\d+)?");
+    private static final Pattern VIDEO_URL_PATTERN = Pattern.compile("https?[^\"'<>]*?[^\"'<>]+?\\.(?:mp4|flv)[^\"'<>]*", Pattern.CASE_INSENSITIVE);
+
+    private static final LruCache<String, Pattern> PATTERN_CACHE_DEFAULT = new LruCache<>(256);
+    private static final LruCache<String, Pattern> PATTERN_CACHE_DOTALL = new LruCache<>(256);
+    private static final LruCache<String, JsonPath> JSON_PATH_CACHE = new LruCache<>(128);
+
+    private static Pattern compilePattern(String regex, int flags) {
+        if (regex == null) return null;
+        LruCache<String, Pattern> cache = (flags == DOTALL) ? PATTERN_CACHE_DOTALL : PATTERN_CACHE_DEFAULT;
+        Pattern cached = cache.get(regex);
+        if (cached != null) return cached;
+        Pattern compiled = (flags == 0) ? Pattern.compile(regex) : Pattern.compile(regex, flags);
+        cache.put(regex, compiled);
+        return compiled;
+    }
+
+    private static JsonPath compileJsonPath(String path) {
+        if (path == null) return null;
+        JsonPath cached = JSON_PATH_CACHE.get(path);
+        if (cached != null) return cached;
+        JsonPath compiled = JsonPath.compile(path);
+        JSON_PATH_CACHE.put(path, compiled);
+        return compiled;
+    }
+
+    private static String applyReplacement(String template, Matcher matcher) {
+        if (template == null) return null;
+        if (template.indexOf('$') < 0) return template;
+        StringBuilder sb = new StringBuilder(template.length());
+        int len = template.length();
+        int groupCount = matcher.groupCount();
+        for (int i = 0; i < len; i++) {
+            char c = template.charAt(i);
+            if (c == '$' && i + 1 < len) {
+                int j = i + 1;
+                if (template.charAt(j) >= '0' && template.charAt(j) <= '9') {
+                    int num = 0;
+                    while (j < len && template.charAt(j) >= '0' && template.charAt(j) <= '9') {
+                        int next = num * 10 + (template.charAt(j) - '0');
+                        if (next > groupCount) break;
+                        num = next;
+                        j++;
+                    }
+                    if (num >= 1 && num <= groupCount) {
+                        String rep = matcher.group(num);
+                        if (rep != null) sb.append(rep);
+                        i = j - 1;
+                        continue;
+                    }
+                }
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static ReadContext toReadContext(Object source) {
+        if (source instanceof ReadContext) {
+            return (ReadContext) source;
+        }
+        if (source instanceof JsonElement) {
+            return JsonPath.parse(source);
+        }
+        return null;
+    }
+
     public static Map<String, String> parseUrl(String url) {
         Map<String, String> map = new HashMap<>();
         if (TextUtils.isEmpty(url))
             return map;
-        Pattern pattern = Pattern.compile("\\{([^{}]*?):([^{}]*?)\\}", DOTALL);
-        Matcher matcher = pattern.matcher(url);
+        Matcher matcher = URL_PARAM_SIMPLE.matcher(url);
         while (matcher.find()) {
             map.put(matcher.group(1), matcher.group(2));
         }
-        Pattern pattern2 = Pattern.compile("\\{([^{}]*?):([^{}]*?\\{[^{}]*?\\}[^{}]*?)\\}", DOTALL);
-        Matcher matcher2 = pattern2.matcher(url);
+        Matcher matcher2 = URL_PARAM_NESTED.matcher(url);
         while (matcher2.find()) {
             map.put(matcher2.group(1), matcher2.group(2));
         }
-        Pattern pattern3 = Pattern.compile("\\{(json):(.*)\\}", DOTALL);
-        Matcher matcher3 = pattern3.matcher(url);
+        Matcher matcher3 = URL_PARAM_JSON.matcher(url);
         while (matcher3.find()) {
             map.put(matcher3.group(1), matcher3.group(2));
         }
@@ -73,10 +151,14 @@ public class RuleParser {
     }
 
     public static String parseUrl(String url, int page, String idCode, String keyword, Object[] objs, boolean getJsonParams) {
+        if (url == null)
+            return null;
         Map<String, String> matchResult = RuleParser.parseUrl(url);
         if(getJsonParams && !matchResult.containsKey("json"))
             return null;
         String result = (getJsonParams) ? matchResult.get("json") : url;
+        if (result == null)
+            return null;
         String pageStr = matchResult.get("page");
         int startPage = 0;
         int pageStep = 1;
@@ -84,19 +166,29 @@ public class RuleParser {
             if ("minid".equals(pageStr) && objs != null) {
                 int min = Integer.MAX_VALUE;
                 for (Object obj : objs) {
-                    if (obj instanceof Collection)
-                        min = Math.min(min, Integer.parseInt(((Collection) obj).idCode.replaceAll("[^0-9]", "")));
-                    else if (obj instanceof Picture)
+                    if (obj instanceof Collection) {
+                        String cid = ((Collection) obj).idCode;
+                        if (cid != null) {
+                            String digits = NON_DIGIT_PATTERN.matcher(cid).replaceAll("");
+                            if (!digits.isEmpty()) min = Math.min(min, Integer.parseInt(digits));
+                        }
+                    } else if (obj instanceof Picture) {
                         min = Math.min(min, ((Picture) obj).pid);
+                    }
                 }
                 page = min;
             } else if ("maxid".equals(pageStr) && objs != null) {
                 int max = Integer.MIN_VALUE;
                 for (Object obj : objs) {
-                    if (obj instanceof Collection)
-                        max = Math.max(max, Integer.parseInt(((Collection) obj).idCode.replaceAll("[^0-9]", "")));
-                    else if (obj instanceof Picture)
+                    if (obj instanceof Collection) {
+                        String cid = ((Collection) obj).idCode;
+                        if (cid != null) {
+                            String digits = NON_DIGIT_PATTERN.matcher(cid).replaceAll("");
+                            if (!digits.isEmpty()) max = Math.max(max, Integer.parseInt(digits));
+                        }
+                    } else if (obj instanceof Picture) {
                         max = Math.max(max, ((Picture) obj).pid);
+                    }
                 }
                 page = max;
             } else if (pageStr != null) {
@@ -114,51 +206,69 @@ public class RuleParser {
         if (page < startPage)
             page = startPage;
         int realPage = page + (page - startPage) * (pageStep - 1);
-        result = result.replaceAll("\\{pageStr:(.*?\\{.*?\\}.*?)\\}", (realPage == startPage) ? "" : matchResult.get("pageStr"))
-                .replaceAll("\\{page:.*?\\}", "" + realPage)
-                .replaceAll("\\{keyword:.*?\\}", keyword)
-                .replaceAll("\\{idCode:\\}", idCode);
+        String pageStrVal = matchResult.get("pageStr");
+        String pageReplacement = (realPage == startPage || pageStrVal == null) ? "" : Matcher.quoteReplacement(pageStrVal);
+        String keywordReplacement = (keyword != null) ? Matcher.quoteReplacement(keyword) : "";
+        String idCodeReplacement = (idCode != null) ? Matcher.quoteReplacement(idCode) : "";
+        result = URL_REPLACE_PAGE_STR.matcher(result).replaceAll(pageReplacement);
+        result = URL_REPLACE_PAGE.matcher(result).replaceAll(String.valueOf(realPage));
+        result = URL_REPLACE_KEYWORD.matcher(result).replaceAll(keywordReplacement);
+        result = URL_REPLACE_ID_CODE.matcher(result).replaceAll(idCodeReplacement);
         if (matchResult.containsKey("date")) {
             String dateStr = matchResult.get("date");
-            int index = dateStr.lastIndexOf(':');
-            Calendar calendar = Calendar.getInstance();
-            SimpleDateFormat dateFormat;
-            try {
-                if (index > 0) {
-                    String firstParam = dateStr.substring(0, index);
-                    String lastParam = dateStr.substring(index + 1);
-                    int offset = Integer.parseInt(lastParam);
-                    calendar.add(Calendar.DAY_OF_MONTH, offset);
-                    dateFormat = new SimpleDateFormat(firstParam);
-                } else {
-                    dateFormat = new SimpleDateFormat(dateStr);
+            if (dateStr != null) {
+                int index = dateStr.lastIndexOf(':');
+                Calendar calendar = Calendar.getInstance();
+                SimpleDateFormat dateFormat = null;
+                try {
+                    if (index > 0) {
+                        String firstParam = dateStr.substring(0, index);
+                        String lastParam = dateStr.substring(index + 1);
+                        int offset = Integer.parseInt(lastParam);
+                        calendar.add(Calendar.DAY_OF_MONTH, offset);
+                        dateFormat = new SimpleDateFormat(firstParam, Locale.US);
+                    } else {
+                        dateFormat = new SimpleDateFormat(dateStr, Locale.US);
+                    }
+                } catch (Exception e) {
+                    try {
+                        dateFormat = new SimpleDateFormat(dateStr, Locale.US);
+                    } catch (Exception ignored) {
+                    }
                 }
-            } catch (Exception e) {
-                dateFormat = new SimpleDateFormat(dateStr);
+                if (dateFormat != null) {
+                    String currDate = dateFormat.format(calendar.getTime());
+                    result = URL_REPLACE_DATE.matcher(result).replaceAll(Matcher.quoteReplacement(currDate));
+                }
             }
-            String currDate = dateFormat.format(calendar.getTime());
-            result = result.replaceAll("\\{date:.*?\\}", currDate);
         }
         if (matchResult.containsKey("time")) {
             String timeStr = matchResult.get("time");
-            int index = timeStr.lastIndexOf(':');
-            Calendar calendar = Calendar.getInstance();
-            SimpleDateFormat dateFormat;
-            try {
-                if (index > 0) {
-                    String firstParam = timeStr.substring(0, index);
-                    String lastParam = timeStr.substring(index + 1);
-                    int offset = Integer.parseInt(lastParam);
-                    dateFormat = new SimpleDateFormat(firstParam);
-                    calendar.add(Calendar.SECOND, offset);
-                } else {
-                    dateFormat = new SimpleDateFormat(timeStr);
+            if (timeStr != null) {
+                int index = timeStr.lastIndexOf(':');
+                Calendar calendar = Calendar.getInstance();
+                SimpleDateFormat dateFormat = null;
+                try {
+                    if (index > 0) {
+                        String firstParam = timeStr.substring(0, index);
+                        String lastParam = timeStr.substring(index + 1);
+                        int offset = Integer.parseInt(lastParam);
+                        dateFormat = new SimpleDateFormat(firstParam, Locale.US);
+                        calendar.add(Calendar.SECOND, offset);
+                    } else {
+                        dateFormat = new SimpleDateFormat(timeStr, Locale.US);
+                    }
+                } catch (Exception e) {
+                    try {
+                        dateFormat = new SimpleDateFormat(timeStr, Locale.US);
+                    } catch (Exception ignored) {
+                    }
                 }
-            } catch (NumberFormatException e) {
-                dateFormat = new SimpleDateFormat(timeStr);
+                if (dateFormat != null) {
+                    String currTime = dateFormat.format(calendar.getTime());
+                    result = URL_REPLACE_TIME.matcher(result).replaceAll(Matcher.quoteReplacement(currTime));
+                }
             }
-            String currTime = dateFormat.format(calendar.getTime());
-            result = result.replaceAll("\\{time:.*?\\}", currTime);
         }
         return result;
     }
@@ -172,17 +282,19 @@ public class RuleParser {
 
     public static JsonArray getJsonArray(ReadContext ctx, String jsonPaths) {
         JsonArray items = new JsonArray();
+        if (ctx == null || TextUtils.isEmpty(jsonPaths))
+            return items;
         String[] paths = jsonPaths.split(",");
         for (int i = 0; i < paths.length; i++) {
             JsonElement element;
             try {
-                element = ctx.read(paths[i], JsonElement.class);
+                element = ctx.read(compileJsonPath(paths[i]), JsonElement.class);
             } catch (Exception e) {
                 Logger.d("RuleParser", "path[" + i + "]:" + paths[i]);
                 //e.printStackTrace();
                 try {
                     if (paths.length > i + 1) {
-                        element = ctx.read(paths[i] + paths[i + 1], JsonElement.class);
+                        element = ctx.read(compileJsonPath(paths[i] + paths[i + 1]), JsonElement.class);
                         i++;
                     } else
                         continue;
@@ -203,20 +315,29 @@ public class RuleParser {
     }
 
     public static List<Collection> getCollections(List<Collection> collections, String text, Rule rule, String sourceUrl) {
-        return getCollections(collections, text, rule, sourceUrl, false);
+        return getCollections(collections, text, rule, sourceUrl, false, 0);
     }
 
     public static List<Collection> getCollections(List<Collection> collections, String text, Rule rule, String sourceUrl, boolean noRegex) {
+        return getCollections(collections, text, rule, sourceUrl, noRegex, 0);
+    }
+
+    private static List<Collection> getCollections(List<Collection> collections, String text, Rule rule, String sourceUrl, boolean noRegex, int depth) {
+        if (collections == null || TextUtils.isEmpty(text) || rule == null || rule.item == null || depth > MAX_RECURSION_DEPTH)
+            return collections;
         try {
             Iterable items;
+            Pattern itemPattern = (!noRegex && rule.item.regex != null) ? compilePattern(rule.item.regex, 0) : null;
             if (!isJson(text)) {
+                if (TextUtils.isEmpty(rule.item.selector))
+                    return collections;
                 Document doc = Jsoup.parse(text);
                 items = doc.select(rule.item.selector);
                 for (Object item : items) {
                     String itemStr;
                     if (item instanceof Element) {
                         if ("attr".equals(rule.item.fun))
-                            itemStr = ((Element) item).attr(rule.title.param);
+                            itemStr = (rule.item.param != null) ? ((Element) item).attr(rule.item.param) : "";
                         else if ("html".equals(rule.item.fun))
                             itemStr = ((Element) item).html();
                         else if ("text".equals(rule.item.fun))
@@ -225,20 +346,15 @@ public class RuleParser {
                             itemStr = item.toString();
                     } else
                         continue;
-                    if (!noRegex && rule.item.regex != null) {
-                        Pattern pattern = Pattern.compile(rule.item.regex);
-                        Matcher matcher = pattern.matcher(itemStr);
+                    if (itemPattern != null) {
+                        Matcher matcher = itemPattern.matcher(itemStr);
                         Logger.d("RuleParser", "beforeMatch");
                         if (!matcher.find()) {
                             continue;
                         } else if (matcher.groupCount() >= 1) {
                             Logger.d("RuleParser", "matcher.groupCount() >= 1");
                             if (rule.item.replacement != null) {
-                                itemStr = rule.item.replacement;
-                                for (int i = 1; i <= matcher.groupCount(); i++) {
-                                    String replace = matcher.group(i);
-                                    itemStr = itemStr.replaceAll("\\$" + i, (replace != null) ? replace : "");
-                                }
+                                itemStr = applyReplacement(rule.item.replacement, matcher);
                             } else {
                                 itemStr = matcher.group(1);
                             }
@@ -246,7 +362,7 @@ public class RuleParser {
                     }
                     if (rule.item.path != null && isJson(itemStr)) {
                         Logger.d("RuleParser", "isJson : true");
-                        collections = getCollections(collections, itemStr, rule, sourceUrl, true);
+                        collections = getCollections(collections, itemStr, rule, sourceUrl, true, depth + 1);
                     } else {
                         Collection collection = new Collection(collections.size() + 1);
                         collection = getCollectionDetail(collection, item, rule, sourceUrl);
@@ -254,6 +370,8 @@ public class RuleParser {
                     }
                 }
             } else {
+                if (TextUtils.isEmpty(rule.item.path))
+                    return collections;
                 ReadContext ctx = JsonPath.parse(text);
                 items = getJsonArray(ctx, rule.item.path);
                 Logger.d("RuleParser", items.toString());
@@ -263,18 +381,13 @@ public class RuleParser {
                         itemStr = item.toString();
                     else
                         continue;
-                    if (!noRegex && rule.item.regex != null) {
-                        Pattern pattern = Pattern.compile(rule.item.regex);
-                        Matcher matcher = pattern.matcher(itemStr);
+                    if (itemPattern != null) {
+                        Matcher matcher = itemPattern.matcher(itemStr);
                         if (!matcher.find()) {
                             continue;
                         } else if (matcher.groupCount() >= 1) {
                             if (rule.item.replacement != null) {
-                                itemStr = rule.item.replacement;
-                                for (int i = 1; i <= matcher.groupCount(); i++) {
-                                    String replace = matcher.group(i);
-                                    itemStr = itemStr.replaceAll("\\$" + i, (replace != null) ? replace : "");
-                                }
+                                itemStr = applyReplacement(rule.item.replacement, matcher);
                             } else {
                                 itemStr = matcher.group(1);
                             }
@@ -282,7 +395,7 @@ public class RuleParser {
                     }
                     if (rule.item.selector != null && !isJson(itemStr)) {
                         Logger.d("RuleParser", "isJson : false");
-                        collections = getCollections(collections, itemStr, rule, sourceUrl, true);
+                        collections = getCollections(collections, itemStr, rule, sourceUrl, true, depth + 1);
                     } else {
                         Collection collection = new Collection(collections.size() + 1);
                         collection = getCollectionDetail(collection, item, rule, sourceUrl);
@@ -297,19 +410,20 @@ public class RuleParser {
     }
 
     public static Collection getCollectionDetail(Collection collection, String text, Rule rule, String sourceUrl) {
-        if (rule == null)
+        if (collection == null || rule == null || TextUtils.isEmpty(text))
             return collection;
         try {
             if (rule.item != null && rule.pictureRule != null && rule.pictureRule.item != null) {
-                List<Collection> collections = new ArrayList<>();
-                Collection newCollection = getCollections(collections, text, rule, sourceUrl).get(0);
-                collection.replace(newCollection);
+                List<Collection> collections = getCollections(new ArrayList<>(), text, rule, sourceUrl);
+                if (!collections.isEmpty()) {
+                    collection.replace(collections.get(0));
+                }
             } else {
                 if (!isJson(text)) {
                     Document element = Jsoup.parse(text);
                     collection = getCollectionDetail(collection, element, rule, sourceUrl);
                 } else {
-                    JsonElement elemet = new JsonParser().parse(text);
+                    JsonElement elemet = JsonParser.parseString(text);
                     collection = getCollectionDetail(collection, elemet, rule, sourceUrl);
                 }
             }
@@ -320,6 +434,8 @@ public class RuleParser {
     }
 
     public static Collection getCollectionDetail(Collection collection, Object source, Rule rule, String sourceUrl) throws Exception {
+        if (collection == null || source == null || rule == null)
+            return collection;
 
         String idCode = parseSingleProperty(source, rule.idCode, sourceUrl, false);
 
@@ -335,7 +451,7 @@ public class RuleParser {
 
         String description = parseSingleProperty(source, rule.description, sourceUrl, false);
 
-        if (source instanceof Element) {
+        if (source instanceof Element && !TextUtils.isEmpty(description)) {
             try {
                 Element element = Jsoup.parse(description);
                 element.select("iframe").remove();
@@ -348,31 +464,32 @@ public class RuleParser {
 
         String ratingStr = parseSingleProperty(source, rule.rating, sourceUrl, false);
 
-        float rating;
+        float rating = 0;
 
-        if (ratingStr.matches("\\d+(.\\d+)?") && ratingStr.indexOf(".") > 0) {
-            rating = Float.parseFloat(ratingStr);
-        } else if (StringUtil.isNumeric(ratingStr)) {
-            rating = Float.parseFloat(ratingStr);
-        } else {
-            String result = MathUtil.computeString(ratingStr);
-            try {
-                rating = result.contains("NaN") ? 0 : Float.parseFloat(result);
-            } catch (NumberFormatException e) {
-                rating = Math.min(ratingStr.replace(" ", "").length(), 5);
+        if (!TextUtils.isEmpty(ratingStr)) {
+            if (RATING_DECIMAL_PATTERN.matcher(ratingStr).matches()) {
+                rating = Float.parseFloat(ratingStr);
+            } else if (StringUtil.isNumeric(ratingStr)) {
+                rating = Float.parseFloat(ratingStr);
+            } else {
+                String result = MathUtil.computeString(ratingStr);
+                try {
+                    rating = (TextUtils.isEmpty(result) || result.contains("NaN")) ? 0 : Float.parseFloat(result);
+                } catch (NumberFormatException e) {
+                    rating = Math.min(ratingStr.replace(" ", "").length(), 5);
+                }
             }
         }
 
         Iterable temp;
-        JsonParser jsonParser = new JsonParser();
 
         List<Tag> tags = new ArrayList<>();
         if (rule.tagRule != null && rule.tagRule.item != null) {
             temp = parseItemMatchAll(source, rule.tagRule.item, sourceUrl);
+            Pattern tagItemPattern = compilePattern(rule.tagRule.item.regex, 0);
             for (Object element : temp) {
-                if (rule.tagRule.item.regex != null) {
-                    Pattern pattern = Pattern.compile(rule.tagRule.item.regex);
-                    Matcher matcher = pattern.matcher(element.toString());
+                if (tagItemPattern != null) {
+                    Matcher matcher = tagItemPattern.matcher(element.toString());
                     if (!matcher.find()) {
                         continue;
                     }
@@ -411,10 +528,10 @@ public class RuleParser {
         if (pictureUrl != null && pictureThumbnail != null) {
             if (pictureItem != null) {
                 temp = parseItemMatchAll(source, pictureItem, sourceUrl);
+                Pattern picItemPattern = compilePattern(pictureItem.regex, 0);
                 for (Object element : temp) {
-                    if (pictureItem.regex != null) {
-                        Pattern pattern = Pattern.compile(pictureItem.regex);
-                        Matcher matcher = pattern.matcher(element.toString());
+                    if (picItemPattern != null) {
+                        Matcher matcher = picItemPattern.matcher(element.toString());
                         if (!matcher.find()) {
                             continue;
                         }
@@ -458,10 +575,10 @@ public class RuleParser {
         List<Video> videos = new ArrayList<>();
         if (rule.videoRule != null && rule.videoRule.item != null) {
             temp = parseItemMatchAll(source, rule.videoRule.item, sourceUrl);
+            Pattern videoItemPattern = compilePattern(rule.videoRule.item.regex, 0);
             for (Object element : temp) {
-                if (rule.videoRule.item.regex != null) {
-                    Pattern pattern = Pattern.compile(rule.videoRule.item.regex);
-                    Matcher matcher = pattern.matcher(element.toString());
+                if (videoItemPattern != null) {
+                    Matcher matcher = videoItemPattern.matcher(element.toString());
                     if (!matcher.find()) {
                         continue;
                     }
@@ -499,10 +616,10 @@ public class RuleParser {
         }
         if (commentItem != null && commentContent != null) {
             temp = parseItemMatchAll(source, commentItem, sourceUrl);
+            Pattern commentItemPattern = compilePattern(commentItem.regex, 0);
             for (Object element : temp) {
-                if (commentItem.regex != null) {
-                    Pattern pattern = Pattern.compile(commentItem.regex);
-                    Matcher matcher = pattern.matcher(element.toString());
+                if (commentItemPattern != null) {
+                    Matcher matcher = commentItemPattern.matcher(element.toString());
                     if (!matcher.find()) {
                         continue;
                     }
@@ -557,14 +674,17 @@ public class RuleParser {
 
         if (selector != null) {
             String prop;
+            Pattern regexPattern = compilePattern(selector.regex, 0);
             if (source instanceof Element) {
+                if (TextUtils.isEmpty(selector.selector))
+                    return items;
                 Elements temp = ("this".equals(selector.selector)) ? new Elements((Element) source) : ((Element) source).select(selector.selector);
                 if (temp != null) {
                     boolean doJsonParse = !TextUtils.isEmpty(selector.path);
                     for (Element elem : temp) {
                         if(doJsonParse){
                             if ("attr".equals(selector.fun)) {
-                                prop = elem.attr(selector.param);
+                                prop = (selector.param != null) ? elem.attr(selector.param) : "";
                             } else if ("html".equals(selector.fun)) {
                                 prop = elem.html();
                             } else if ("text".equals(selector.fun)) {
@@ -581,9 +701,8 @@ public class RuleParser {
                                 }
                             }
                         } else {
-                            if (selector.regex != null) {
-                                Pattern pattern = Pattern.compile(selector.regex);
-                                Matcher matcher = pattern.matcher(elem.toString());
+                            if (regexPattern != null) {
+                                Matcher matcher = regexPattern.matcher(elem.toString());
                                 if (!matcher.find()) {
                                     continue;
                                 }
@@ -592,32 +711,33 @@ public class RuleParser {
                         }
                     }
                 }
-            } else if (source instanceof JsonElement) {
-                ReadContext ctx = JsonPath.parse(source.toString());
-                JsonArray temp = getJsonArray(ctx, selector.path);
-                if (temp != null) {
-                    boolean doDocument = !TextUtils.isEmpty(selector.selector);
-                    for (JsonElement item : temp) {
-                        if (doDocument) {
-                            try {
-                                if (item instanceof JsonPrimitive)
-                                    prop = item.getAsString();
-                                else
-                                    continue;
-                                Elements elements = ("this".equals(selector.selector)) ? new Elements(Jsoup.parse(prop)) : Jsoup.parse(prop).select(selector.selector);
-                                items.addAll(elements);
-                            } catch (Exception e) {
-                                e.printStackTrace();
-                            }
-                        } else{
-                            if (selector.regex != null) {
-                                Pattern pattern = Pattern.compile(selector.regex);
-                                Matcher matcher = pattern.matcher(item.toString());
-                                if (!matcher.find()) {
-                                    continue;
+            } else {
+                ReadContext ctx = toReadContext(source);
+                if (ctx != null && !TextUtils.isEmpty(selector.path)) {
+                    JsonArray temp = getJsonArray(ctx, selector.path);
+                    if (temp != null) {
+                        boolean doDocument = !TextUtils.isEmpty(selector.selector);
+                        for (JsonElement item : temp) {
+                            if (doDocument) {
+                                try {
+                                    if (item instanceof JsonPrimitive)
+                                        prop = item.getAsString();
+                                    else
+                                        continue;
+                                    Elements elements = ("this".equals(selector.selector)) ? new Elements(Jsoup.parse(prop)) : Jsoup.parse(prop).select(selector.selector);
+                                    items.addAll(elements);
+                                } catch (Exception e) {
+                                    e.printStackTrace();
                                 }
+                            } else {
+                                if (regexPattern != null) {
+                                    Matcher matcher = regexPattern.matcher(item.toString());
+                                    if (!matcher.find()) {
+                                        continue;
+                                    }
+                                }
+                                items.add(item);
                             }
-                            items.add(item);
                         }
                     }
                 }
@@ -637,12 +757,14 @@ public class RuleParser {
         if (selector != null) {
             String prop;
             if (source instanceof Element) {
+                if (TextUtils.isEmpty(selector.selector))
+                    return props;
                 Elements temp = ("this".equals(selector.selector)) ? new Elements((Element) source) : ((Element) source).select(selector.selector);
                 if (temp != null) {
                     boolean doJsonParse = !TextUtils.isEmpty(selector.path);
                     for (Element elem : temp) {
                         if ("attr".equals(selector.fun)) {
-                            prop = elem.attr(selector.param);
+                            prop = (selector.param != null) ? elem.attr(selector.param) : "";
                         } else if ("html".equals(selector.fun)) {
                             prop = elem.html();
                         } else if ("text".equals(selector.fun)) {
@@ -659,6 +781,7 @@ public class RuleParser {
                         try {
                             for (int i = 0; i < props.size(); i++) {
                                 prop = props.get(i);
+                                if (TextUtils.isEmpty(prop)) continue;
                                 ReadContext ctx = JsonPath.parse(prop);
                                 JsonArray tempArray = getJsonArray(ctx, selector.path);
                                 if (tempArray.size() > 0) {
@@ -679,35 +802,37 @@ public class RuleParser {
                         }
                     }
                 }
-            } else if (source instanceof JsonElement) {
-                ReadContext ctx = JsonPath.parse(source.toString());
-                JsonArray temp = getJsonArray(ctx, selector.path);
-                if (temp != null) {
-                    boolean doDocument = !TextUtils.isEmpty(selector.selector);
-                    for (JsonElement item : temp) {
-                        if (item instanceof JsonPrimitive)
-                            prop = item.getAsString();
-                        else
-                            prop = item.toString();
-                        if (doDocument) {
-                            try {
-                                Elements element = ("this".equals(selector.selector)) ? new Elements(Jsoup.parse(prop)) : Jsoup.parse(prop).select(selector.selector);
-                                if ("attr".equals(selector.fun)) {
-                                    prop = element.attr(selector.param);
-                                } else if ("html".equals(selector.fun)) {
-                                    prop = element.html();
-                                } else if ("text".equals(selector.fun)) {
-                                    prop = element.text();
-                                } else {
-                                    prop = element.toString();
+            } else {
+                ReadContext ctx = toReadContext(source);
+                if (ctx != null && !TextUtils.isEmpty(selector.path)) {
+                    JsonArray temp = getJsonArray(ctx, selector.path);
+                    if (temp != null) {
+                        boolean doDocument = !TextUtils.isEmpty(selector.selector);
+                        for (JsonElement item : temp) {
+                            if (item instanceof JsonPrimitive)
+                                prop = item.getAsString();
+                            else
+                                prop = item.toString();
+                            if (doDocument) {
+                                try {
+                                    Elements element = ("this".equals(selector.selector)) ? new Elements(Jsoup.parse(prop)) : Jsoup.parse(prop).select(selector.selector);
+                                    if ("attr".equals(selector.fun)) {
+                                        prop = (selector.param != null) ? element.attr(selector.param) : "";
+                                    } else if ("html".equals(selector.fun)) {
+                                        prop = element.html();
+                                    } else if ("text".equals(selector.fun)) {
+                                        prop = element.text();
+                                    } else {
+                                        prop = element.toString();
+                                    }
+                                    if (!TextUtils.isEmpty(prop))
+                                        props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
+                                } catch (Exception e) {
+                                    e.printStackTrace();
                                 }
-                                if (!TextUtils.isEmpty(prop))
-                                    props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
-                            } catch (Exception e) {
-                                e.printStackTrace();
+                            } else if (!TextUtils.isEmpty(prop) && !"null".equals(prop.trim())) {
+                                props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
                             }
-                        } else if (!TextUtils.isEmpty(prop) && !"null".equals(prop.trim())) {
-                            props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
                         }
                     }
                 }
@@ -717,43 +842,50 @@ public class RuleParser {
     }
 
     public static List<String> getPropertyAfterRegex(List<String> props, String prop, Selector selector, String sourceUrl, boolean isUrl) {
+        if (prop == null)
+            prop = "";
         if (selector.regex != null) {
-            Pattern pattern = Pattern.compile(selector.regex, DOTALL);
+            Pattern pattern = compilePattern(selector.regex, DOTALL);
             Matcher matcher = pattern.matcher(prop);
             while (matcher.find() && matcher.groupCount() >= 1) {
+                String matched;
                 if (selector.replacement != null) {
-                    prop = selector.replacement;
-                    for (int i = 1; i <= matcher.groupCount(); i++) {
-                        String replace = matcher.group(i);
-                        prop = prop.replaceAll("\\$" + i, (replace != null) ? replace : "");
-                    }
+                    matched = applyReplacement(selector.replacement, matcher);
                 } else {
-                    prop = matcher.group(1);
+                    matched = matcher.group(1);
                 }
+                if (matched == null)
+                    matched = "";
                 if (isUrl) {
-                    if (TextUtils.isEmpty(prop))
+                    if (TextUtils.isEmpty(matched))
                         break;
-                    prop = RegexValidateUtil.getAbsoluteUrlFromRelative(prop, sourceUrl);
+                    matched = RegexValidateUtil.getAbsoluteUrlFromRelative(matched, sourceUrl);
                 }
-                props.add(StringEscapeUtils.unescapeHtml(prop.trim()));
+                if (matched != null) {
+                    props.add(StringEscapeUtils.unescapeHtml(matched.trim()));
+                }
             }
         } else {
             if (isUrl && !TextUtils.isEmpty(prop)) {
                 prop = RegexValidateUtil.getAbsoluteUrlFromRelative(prop, sourceUrl);
             }
-            props.add(StringEscapeUtils.unescapeHtml(prop.trim()));
+            if (prop != null) {
+                props.add(StringEscapeUtils.unescapeHtml(prop.trim()));
+            }
         }
         return props;
     }
 
     public static String getPictureUrl(String text, Selector selector, String sourceUrl) {
+        if (TextUtils.isEmpty(text) || selector == null)
+            return "";
         try {
             if (!isJson(text)) {
                 Document doc = Jsoup.parse(text);
                 return parseSingleProperty(doc, selector, sourceUrl, true);
             } else {
-                ReadContext ctx = JsonPath.parse(text);
-                return parseSingleProperty(ctx, selector, sourceUrl, true);
+                JsonElement element = JsonParser.parseString(text);
+                return parseSingleProperty(element, selector, sourceUrl, true);
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -763,9 +895,10 @@ public class RuleParser {
 
     public static List<String> getVideoUrl(String html, String sourceUrl) {
         List<String> videoUrls = new ArrayList<>();
+        if (TextUtils.isEmpty(html))
+            return videoUrls;
         try {
-            Pattern p = Pattern.compile("https?[^\"'<>]*?[^\"'<>]+?\\.(?:mp4|flv)[^\"'<>]*", Pattern.CASE_INSENSITIVE);
-            Matcher matcher = p.matcher(html);
+            Matcher matcher = VIDEO_URL_PATTERN.matcher(html);
             while (matcher.find()) {
                 String videoUrl = matcher.group();
                 if (TextUtils.isEmpty(videoUrl))

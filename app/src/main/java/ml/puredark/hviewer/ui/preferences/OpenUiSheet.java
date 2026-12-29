@@ -40,6 +40,15 @@ public final class OpenUiSheet {
 
     private OpenUiSheet() {}
 
+    private static boolean isContextDead(Context ctx) {
+        if (ctx == null) return true;
+        if (ctx instanceof Activity) {
+            Activity a = (Activity) ctx;
+            return a.isFinishing() || a.isDestroyed();
+        }
+        return false;
+    }
+
     public interface OptionCallback {
         void onSelected(int index);
     }
@@ -109,7 +118,7 @@ public final class OpenUiSheet {
         TextView titleTv = new TextView(ctx);
         titleTv.setText(title);
         titleTv.setTextSize(19);
-        titleTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        titleTv.setTextColor(ContextCompat.getColor(ctx, R.color.m3e_on_surface));
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         header.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -146,7 +155,7 @@ public final class OpenUiSheet {
         TextView cancelBtn = new TextView(ctx);
         cancelBtn.setText(cancelText);
         cancelBtn.setTextSize(15);
-        cancelBtn.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        cancelBtn.setTextColor(ContextCompat.getColor(ctx, R.color.m3e_on_surface));
         cancelBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         cancelBtn.setGravity(Gravity.CENTER);
         cancelBtn.setBackgroundResource(R.drawable.bg_openui_btn_secondary);
@@ -180,9 +189,13 @@ public final class OpenUiSheet {
     /** Family-style floating single-choice option sheet. */
     public static void showOptions(Context ctx, String title, CharSequence[] entries,
                                    int selectedIndex, final OptionCallback callback) {
+        if (isContextDead(ctx) || entries == null) return;
         final Dialog[] holder = new Dialog[1];
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = createSheetRoot(ctx, title, holder);
+
+        int onSurface = ContextCompat.getColor(ctx, R.color.m3e_on_surface);
+        int selectedText = ContextCompat.getColor(ctx, R.color.oi_selected_text);
 
         for (int i = 0; i < entries.length; i++) {
             final int idx = i;
@@ -200,7 +213,7 @@ public final class OpenUiSheet {
             TextView tv = new TextView(ctx);
             tv.setText(entries[i]);
             tv.setTextSize(15.5f);
-            tv.setTextColor(selected ? ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.oi_selected_text) : ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+            tv.setTextColor(selected ? selectedText : onSurface);
             tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -234,10 +247,15 @@ public final class OpenUiSheet {
                                          int current, final int min, final int max,
                                          final int step, int[] presets,
                                          final NumberCallback callback) {
+        if (isContextDead(ctx)) return;
         final Dialog[] holder = new Dialog[1];
         final int[] value = {Math.max(min, Math.min(max, current))};
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = createSheetRoot(ctx, title, holder);
+
+        int onSurface = ContextCompat.getColor(ctx, R.color.m3e_on_surface);
+        int onSurfaceVar = ContextCompat.getColor(ctx, R.color.m3e_on_surface_variant);
+        int selectedText = ContextCompat.getColor(ctx, R.color.oi_selected_text);
 
         // Counter row: [ − ]   44sp Value + unit   [ + ]
         LinearLayout counterRow = new LinearLayout(ctx);
@@ -252,7 +270,7 @@ public final class OpenUiSheet {
         final TextView minusBtn = new TextView(ctx);
         minusBtn.setText("−");
         minusBtn.setTextSize(24);
-        minusBtn.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        minusBtn.setTextColor(onSurface);
         minusBtn.setGravity(Gravity.CENTER);
         minusBtn.setBackgroundResource(R.drawable.bg_openui_circle_btn);
         minusBtn.setClickable(true);
@@ -268,7 +286,7 @@ public final class OpenUiSheet {
         final TextView numTv = new TextView(ctx);
         numTv.setText(String.valueOf(value[0]));
         numTv.setTextSize(42);
-        numTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        numTv.setTextColor(onSurface);
         numTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         numTv.setGravity(Gravity.CENTER);
         centerBox.addView(numTv);
@@ -277,7 +295,7 @@ public final class OpenUiSheet {
             TextView unitTv = new TextView(ctx);
             unitTv.setText(unit);
             unitTv.setTextSize(13);
-            unitTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+            unitTv.setTextColor(onSurfaceVar);
             unitTv.setGravity(Gravity.CENTER);
             centerBox.addView(unitTv);
         }
@@ -285,7 +303,7 @@ public final class OpenUiSheet {
         final TextView plusBtn = new TextView(ctx);
         plusBtn.setText("+");
         plusBtn.setTextSize(24);
-        plusBtn.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        plusBtn.setTextColor(onSurface);
         plusBtn.setGravity(Gravity.CENTER);
         plusBtn.setBackgroundResource(R.drawable.bg_openui_circle_btn);
         plusBtn.setClickable(true);
@@ -311,7 +329,7 @@ public final class OpenUiSheet {
                     boolean active = (presets[i] == value[0]);
                     presetViews[i].setBackgroundResource(active
                             ? R.drawable.bg_openui_row_selected : R.drawable.bg_openui_row);
-                    presetViews[i].setTextColor(active ? ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.oi_selected_text) : ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+                    presetViews[i].setTextColor(active ? selectedText : onSurfaceVar);
                 }
             }
         };
@@ -370,7 +388,7 @@ public final class OpenUiSheet {
                 boolean active = (presets[i] == value[0]);
                 presetViews[i].setBackgroundResource(active
                         ? R.drawable.bg_openui_row_selected : R.drawable.bg_openui_row);
-                presetViews[i].setTextColor(active ? ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.oi_selected_text) : ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+                presetViews[i].setTextColor(active ? selectedText : onSurfaceVar);
             }
         }
 
@@ -389,6 +407,7 @@ public final class OpenUiSheet {
     public static void showConfirm(Context ctx, String title, String message,
                                    String confirmText, boolean destructive,
                                    final Runnable onConfirm) {
+        if (isContextDead(ctx)) return;
         final Dialog[] holder = new Dialog[1];
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = createSheetRoot(ctx, title, holder);
@@ -398,7 +417,7 @@ public final class OpenUiSheet {
             msgTv.setText(message);
             msgTv.setTextSize(14);
             msgTv.setLineSpacing(3 * d, 1f);
-            msgTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+            msgTv.setTextColor(ContextCompat.getColor(ctx, R.color.m3e_on_surface_variant));
             msgTv.setBackgroundResource(R.drawable.bg_openui_input);
             msgTv.setPadding((int) (16 * d), (int) (14 * d), (int) (16 * d), (int) (14 * d));
             root.addView(msgTv, new LinearLayout.LayoutParams(
@@ -422,6 +441,7 @@ public final class OpenUiSheet {
      */
     public static void showErrorReport(Context ctx, String title, String message,
                                        final ErrorReportCallback callback) {
+        if (isContextDead(ctx)) return;
         final Dialog[] holder = new Dialog[1];
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = createSheetRoot(ctx, title, holder);
@@ -431,7 +451,7 @@ public final class OpenUiSheet {
             msgTv.setText(message);
             msgTv.setTextSize(14);
             msgTv.setLineSpacing(3 * d, 1f);
-            msgTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+            msgTv.setTextColor(ContextCompat.getColor(ctx, R.color.m3e_on_surface_variant));
             msgTv.setBackgroundResource(R.drawable.bg_openui_input);
             msgTv.setPadding((int) (16 * d), (int) (14 * d), (int) (16 * d), (int) (14 * d));
             LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
@@ -479,8 +499,7 @@ public final class OpenUiSheet {
         btn.setTextSize(15);
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         btn.setGravity(Gravity.CENTER);
-        btn.setTextColor(primary ? 0xFFFFFFFF
-                : ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        btn.setTextColor(primary ? 0xFFFFFFFF : ContextCompat.getColor(ctx, R.color.m3e_on_surface));
         btn.setBackgroundResource(primary
                 ? R.drawable.bg_openui_btn_primary : R.drawable.bg_openui_btn_secondary);
         btn.setClickable(true);
@@ -498,7 +517,7 @@ public final class OpenUiSheet {
         btn.setText(text);
         btn.setTextSize(14);
         btn.setGravity(Gravity.CENTER);
-        btn.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+        btn.setTextColor(ContextCompat.getColor(ctx, R.color.m3e_on_surface_variant));
         btn.setClickable(true);
         btn.setFocusable(true);
         PreferenceCardHelper.attachPressFeedback(btn);
@@ -518,16 +537,20 @@ public final class OpenUiSheet {
     public static void showInput(Context ctx, String title, String subtitle,
                                  String hint, String initialText, boolean multiline,
                                  int inputType, String confirmText, final InputCallback callback) {
+        if (isContextDead(ctx)) return;
         final Dialog[] holder = new Dialog[1];
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = createSheetRoot(ctx, title, holder);
+
+        int onSurface = ContextCompat.getColor(ctx, R.color.m3e_on_surface);
+        int onSurfaceVar = ContextCompat.getColor(ctx, R.color.m3e_on_surface_variant);
 
         if (!TextUtils.isEmpty(subtitle)) {
             TextView subTv = new TextView(ctx);
             subTv.setText(subtitle);
             subTv.setTextSize(13);
             subTv.setLineSpacing(2 * d, 1f);
-            subTv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+            subTv.setTextColor(onSurfaceVar);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.bottomMargin = (int) (12 * d);
@@ -541,8 +564,8 @@ public final class OpenUiSheet {
             input.setSelection(initialText.length());
         }
         input.setTextSize(15f);
-        input.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
-        input.setHintTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface_variant));
+        input.setTextColor(onSurface);
+        input.setHintTextColor(onSurfaceVar);
         input.setBackgroundResource(R.drawable.bg_openui_input);
         input.setPadding((int) (16 * d), (int) (14 * d), (int) (16 * d), (int) (14 * d));
         if (multiline) {
@@ -571,6 +594,7 @@ public final class OpenUiSheet {
     /** Family-style floating monospace log viewer sheet. */
     public static void showLog(Context ctx, String title, String logText,
                                final Runnable onCopy) {
+        if (isContextDead(ctx)) return;
         final Dialog[] holder = new Dialog[1];
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = createSheetRoot(ctx, title, holder);
@@ -581,7 +605,7 @@ public final class OpenUiSheet {
         tv.setText(logText);
         tv.setTextSize(11.5f);
         tv.setTypeface(Typeface.MONOSPACE);
-        tv.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+        tv.setTextColor(ContextCompat.getColor(ctx, R.color.m3e_on_surface));
         tv.setLineSpacing(2 * d, 1f);
         tv.setTextIsSelectable(true);
         tv.setPadding((int) (14 * d), (int) (12 * d), (int) (14 * d), (int) (12 * d));
@@ -618,7 +642,8 @@ public final class OpenUiSheet {
      * Replaces Android's sharp-cornered white system overflow ListPopupWindow.
      */
     public static void showPopoverMenu(Activity activity, View anchor, PopoverItem[] items) {
-        if (activity == null || anchor == null || items == null || items.length == 0) return;
+        if (isContextDead(activity) || anchor == null || !anchor.isAttachedToWindow() || items == null || items.length == 0)
+            return;
         float d = activity.getResources().getDisplayMetrics().density;
         final PopupWindow[] holder = new PopupWindow[1];
 
@@ -635,6 +660,7 @@ public final class OpenUiSheet {
         card.setPadding(innerPad, innerPad, innerPad, innerPad);
         ViewCompat.setElevation(card, 14 * d);
 
+        int onSurface = ContextCompat.getColor(activity, R.color.m3e_on_surface);
         int menuWidth = (int) (212 * d);
         for (int i = 0; i < items.length; i++) {
             final PopoverItem item = items[i];
@@ -663,7 +689,7 @@ public final class OpenUiSheet {
             TextView label = new TextView(activity);
             label.setText(item.title);
             label.setTextSize(15);
-            label.setTextColor(ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
+            label.setTextColor(onSurface);
             label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 

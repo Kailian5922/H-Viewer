@@ -1,5 +1,7 @@
 package ml.puredark.hviewer.core;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -24,7 +26,10 @@ public class HtmlContentParser {
     }
 
     public static CharSequence getClickableHtml(Context context, String html, String sourceUrl, Html.ImageGetter imageGetter, Html.TagHandler tagHandler) {
-        Spanned spannedHtml = Html.fromHtml(html, imageGetter, tagHandler);
+        if (TextUtils.isEmpty(html)) {
+            return "";
+        }
+        Spanned spannedHtml = Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY, imageGetter, tagHandler);
         SpannableStringBuilder clickableHtmlBuilder = new SpannableStringBuilder(spannedHtml);
         URLSpan[] urls = clickableHtmlBuilder.getSpans(0, spannedHtml.length(), URLSpan.class);
         for (final URLSpan span : urls) {
@@ -38,14 +43,24 @@ public class HtmlContentParser {
         int start = clickableHtmlBuilder.getSpanStart(urlSpan);
         int end = clickableHtmlBuilder.getSpanEnd(urlSpan);
         int flags = clickableHtmlBuilder.getSpanFlags(urlSpan);
+        clickableHtmlBuilder.removeSpan(urlSpan);
+        if (start < 0 || end < start) return;
         ClickableSpan clickableSpan = new ClickableSpan() {
+            @Override
             public void onClick(View view) {
-                Intent intent = new Intent();
-                intent.setAction("android.intent.action.VIEW");
+                Context launchCtx = context != null ? context : view.getContext();
+                if (launchCtx == null) return;
                 String url = urlSpan.getURL();
                 url = TextUtils.isEmpty(url) ? "" : RegexValidateUtil.getAbsoluteUrlFromRelative(url, sourceUrl);
-                intent.setData(Uri.parse(url));
-                context.startActivity(intent);
+                if (TextUtils.isEmpty(url)) return;
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                if (!(launchCtx instanceof Activity)) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                }
+                try {
+                    launchCtx.startActivity(intent);
+                } catch (ActivityNotFoundException ignored) {
+                }
             }
         };
         clickableHtmlBuilder.setSpan(clickableSpan, start, end, flags);

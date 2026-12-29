@@ -8,6 +8,8 @@ import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.RequiresApi;
 import com.google.android.material.appbar.AppBarLayout;
@@ -33,7 +35,6 @@ import com.nineoldandroids.animation.Animator;
 import com.umeng.analytics.MobclickAgent;
 
 import ml.puredark.hviewer.R;
-import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.download.DownloadService;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
@@ -59,6 +60,9 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     private AppBarLayout appBar;
     private FloatingActionMenu fabMenu;
     private DownloadReceiver receiver;
+    private boolean receiverRegistered = false;
+    private final Handler baseHandler = new Handler(Looper.getMainLooper());
+    private final Runnable resetBackCountRunnable = () -> backCount = 0;
     //按下返回键次数
     private int backCount = 0;
 
@@ -168,7 +172,9 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
 
     protected void setReturnButton(ImageView btnReturn) {
         this.btnReturn = btnReturn;
-        btnReturn.setImageDrawable(btnReturnIcon);
+        if (btnReturn != null) {
+            btnReturn.setImageDrawable(btnReturnIcon);
+        }
     }
 
     protected void setContainer(View container) {
@@ -196,7 +202,20 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     protected void setDownloadReceiver(DownloadReceiver receiver) {
+        if (this.receiver == receiver) return;
+        unregisterDownloadReceiver();
         this.receiver = receiver;
+    }
+
+    private void unregisterDownloadReceiver() {
+        if (receiverRegistered && receiver != null) {
+            try {
+                unregisterReceiver(receiver);
+            } catch (IllegalArgumentException ignored) {
+            } finally {
+                receiverRegistered = false;
+            }
+        }
     }
 
     protected void setAnalyze(boolean analyze) {
@@ -238,6 +257,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     public void showSnackBar(String content) {
+        if (content == null || isFinishing() || isDestroyed()) return;
         if (container == null) {
             // Compose pages never set a container; don't swallow the message.
             android.widget.Toast.makeText(this, content, android.widget.Toast.LENGTH_LONG).show();
@@ -252,6 +272,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     public void showSnackBar(String content, String actionText, View.OnClickListener listener) {
+        if (content == null || isFinishing() || isDestroyed()) return;
         if (container == null) {
             android.widget.Toast.makeText(this, content, android.widget.Toast.LENGTH_LONG).show();
             return;
@@ -266,6 +287,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     }
 
     public void alert(String title, String message) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle(title)
                 .setMessage(message)
                 .setPositiveButton(getString(R.string.ok), null).show();
@@ -331,7 +353,8 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
                 else
                     finish();
             }
-            new Handler().postDelayed(() -> backCount = 0, 1000);
+            baseHandler.removeCallbacks(resetBackCountRunnable);
+            baseHandler.postDelayed(resetBackCountRunnable, 1000);
         } else
             finish();
     }
@@ -354,16 +377,19 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
             MobclickAgent.onPageStart(this.getClass().getSimpleName());
             MobclickAgent.onResume(this);
         }
-        IntentFilter downloadIntentFilter = new IntentFilter();
-        downloadIntentFilter.addAction(DownloadService.ON_START);
-        downloadIntentFilter.addAction(DownloadService.ON_PAUSE);
-        downloadIntentFilter.addAction(DownloadService.ON_PROGRESS);
-        downloadIntentFilter.addAction(DownloadService.ON_COMPLETE);
-        downloadIntentFilter.addAction(DownloadService.ON_FAILURE);
-        try {
-            ContextCompat.registerReceiver(this, receiver, downloadIntentFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
-        } catch (Throwable t) {
-            t.printStackTrace();
+        if (!receiverRegistered && receiver != null) {
+            IntentFilter downloadIntentFilter = new IntentFilter();
+            downloadIntentFilter.addAction(DownloadService.ON_START);
+            downloadIntentFilter.addAction(DownloadService.ON_PAUSE);
+            downloadIntentFilter.addAction(DownloadService.ON_PROGRESS);
+            downloadIntentFilter.addAction(DownloadService.ON_COMPLETE);
+            downloadIntentFilter.addAction(DownloadService.ON_FAILURE);
+            try {
+                ContextCompat.registerReceiver(this, receiver, downloadIntentFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+                receiverRegistered = true;
+            } catch (Throwable t) {
+                t.printStackTrace();
+            }
         }
         if (appBar != null)
             appBar.addOnOffsetChangedListener(this);
@@ -394,10 +420,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
             MobclickAgent.onPageEnd(this.getClass().getSimpleName());
             MobclickAgent.onPause(this);
         }
-        try {
-            unregisterReceiver(receiver);
-        } catch (IllegalArgumentException ignored) {
-        }
+        unregisterDownloadReceiver();
         if (appBar != null)
             appBar.removeOnOffsetChangedListener(this);
     }
@@ -405,7 +428,11 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     public void onDestroy() {
         super.onDestroy();
-        new DownloadTaskHolder(this).onDestroy();
+        baseHandler.removeCallbacksAndMessages(null);
+        unregisterDownloadReceiver();
+        if (pushEdgeShadow != null) {
+            pushEdgeShadow.animate().cancel();
+        }
         if (appBar != null)
             appBar.removeOnOffsetChangedListener(this);
     }
@@ -427,17 +454,20 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
 
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent.getAction().equals(DownloadService.ON_START) ||
-                    intent.getAction().equals(DownloadService.ON_PROGRESS)) {
-            } else if (intent.getAction().equals(DownloadService.ON_PAUSE)) {
-            } else if (intent.getAction().equals(DownloadService.ON_FAILURE)) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (action == null) return;
+            if (DownloadService.ON_START.equals(action) ||
+                    DownloadService.ON_PROGRESS.equals(action)) {
+            } else if (DownloadService.ON_PAUSE.equals(action)) {
+            } else if (DownloadService.ON_FAILURE.equals(action)) {
                 String message = intent.getStringExtra("message");
-                message = ("".equals(message)) ? "当前任务下载失败，请重试" : message;
+                message = TextUtils.isEmpty(message) ? "当前任务下载失败，请重试" : message;
                 showSnackBar(message);
-            } else if (intent.getAction().equals(DownloadService.ON_COMPLETE)) {
+            } else if (DownloadService.ON_COMPLETE.equals(action)) {
                 showSnackBar("一个任务下载成功");
             }
-            Logger.d("DownloadReceiver", intent.getAction());
+            Logger.d("DownloadReceiver", action);
         }
 
     }

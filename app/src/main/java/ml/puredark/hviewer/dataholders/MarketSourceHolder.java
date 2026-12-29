@@ -46,6 +46,7 @@ public class MarketSourceHolder {
     }
 
     public synchronized void deleteSource(MarketSource item) {
+        if (item == null) return;
         dbHelper.delete(dbName, "`msid` = ?",
                 new String[]{item.msid+""});
     }
@@ -54,14 +55,18 @@ public class MarketSourceHolder {
         List<MarketSource> sources = new ArrayList<>();
 
         Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " ORDER BY `msid` ASC");
-        while (cursor.moveToNext()) {
-            int msid = cursor.getInt(0);
-            String name = cursor.getString(1);
-            String jsonUrl = cursor.getString(2);
-            MarketSource source = new MarketSource(msid, name, jsonUrl);
-            sources.add(source);
+        if (cursor == null) return sources;
+        try {
+            while (cursor.moveToNext()) {
+                int msid = cursor.getInt(0);
+                String name = cursor.getString(1);
+                String jsonUrl = cursor.getString(2);
+                MarketSource source = new MarketSource(msid, name, jsonUrl);
+                sources.add(source);
+            }
+        } finally {
+            cursor.close();
         }
-        cursor.close();
 
         return sources;
     }

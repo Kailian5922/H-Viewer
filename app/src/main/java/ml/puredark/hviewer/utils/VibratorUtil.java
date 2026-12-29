@@ -2,6 +2,8 @@ package ml.puredark.hviewer.utils;
 
 import android.app.Service;
 import android.content.Context;
+import android.os.Build;
+import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 
@@ -14,8 +16,14 @@ public class VibratorUtil {
      * @param milliseconds 震动时长，单位是毫秒
      */
     public static void Vibrate(Context context, long milliseconds) {
+        if (context == null || milliseconds <= 0) return;
         Vibrator vib = (Vibrator) context.getSystemService(Service.VIBRATOR_SERVICE);
-        vib.vibrate(milliseconds);
+        if (vib == null || !vib.hasVibrator()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vib.vibrate(VibrationEffect.createOneShot(milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+        } else {
+            vib.vibrate(milliseconds);
+        }
     }
 
 
@@ -27,8 +35,15 @@ public class VibratorUtil {
      * @param isRepeat 是否重复震动
      */
     public static void Vibrate(Context context, long[] pattern, boolean isRepeat) {
+        if (context == null || pattern == null || pattern.length == 0) return;
         Vibrator vib = (Vibrator) context.getSystemService(Service.VIBRATOR_SERVICE);
-        vib.vibrate(pattern, isRepeat ? 1 : -1);
+        if (vib == null || !vib.hasVibrator()) return;
+        int repeat = isRepeat ? 1 : -1;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vib.vibrate(VibrationEffect.createWaveform(pattern, repeat));
+        } else {
+            vib.vibrate(pattern, repeat);
+        }
     }
 
 }

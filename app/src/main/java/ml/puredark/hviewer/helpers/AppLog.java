@@ -11,15 +11,22 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -47,12 +54,27 @@ import okhttp3.Response;
 public final class AppLog {
     public static final String UPLOAD_URL = "https://logs.cilin.dpdns.org/upload";
     private static final int MAX_FILE = 512 * 1024;
+    private static final int MAX_FAILURE_HOSTS = 64;
     private static final Object LOCK = new Object();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Context appContext;
-    private static Activity currentActivity;
+    private static WeakReference<Activity> currentActivityRef;
     private static long lastPromptAt = 0;
-    private static final List<Long> failureTimes = new ArrayList<>();
-    private static final Map<String, Integer> failureHosts = new LinkedHashMap<>();
+    private static final Deque<Long> failureTimes = new ArrayDeque<>();
+    private static final Map<String, Integer> failureHosts = new LinkedHashMap<String, Integer>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+            return size() > MAX_FAILURE_HOSTS;
+        }
+    };
+    private static volatile OkHttpClient uploadClient;
+
+    private static final ThreadLocal<SimpleDateFormat> LINE_DATE_FORMAT = new ThreadLocal<SimpleDateFormat>() {
+        @Override
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
+        }
+    };
 
     private static final Pattern[] REDACT = {
             Pattern.compile("(?i)(cookie|set-cookie|authorization|token|password|passwd|secret|api[_-]?key)\\s*[:=]\\s*[^\\s;,]+"),
@@ -63,18 +85,37 @@ public final class AppLog {
 
     private AppLog() {}
 
+    private static OkHttpClient getUploadClient() {
+        OkHttpClient c = uploadClient;
+        if (c == null) {
+            synchronized (AppLog.class) {
+                c = uploadClient;
+                if (c == null) {
+                    c = new OkHttpClient.Builder()
+                            .connectTimeout(20, TimeUnit.SECONDS)
+                            .readTimeout(30, TimeUnit.SECONDS)
+                            .build();
+                    uploadClient = c;
+                }
+            }
+        }
+        return c;
+    }
+
     public static void init(Application app) {
         appContext = app.getApplicationContext();
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
-            @Override public void onActivityResumed(Activity a) { currentActivity = a; }
+            @Override public void onActivityResumed(Activity a) { currentActivityRef = new WeakReference<>(a); }
             @Override public void onActivityPaused(Activity a) {
-                if (currentActivity == a) currentActivity = null;
+                if (currentActivityRef != null && currentActivityRef.get() == a) currentActivityRef.clear();
             }
             @Override public void onActivityCreated(Activity a, Bundle b) {}
             @Override public void onActivityStarted(Activity a) {}
             @Override public void onActivityStopped(Activity a) {}
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
-            @Override public void onActivityDestroyed(Activity a) {}
+            @Override public void onActivityDestroyed(Activity a) {
+                if (currentActivityRef != null && currentActivityRef.get() == a) currentActivityRef.clear();
+            }
         });
         append("app", "start version=" + HViewerApplication.getVersionName()
                 + " device=" + Build.MANUFACTURER + " " + Build.MODEL
@@ -84,6 +125,7 @@ public final class AppLog {
 
     public static String sanitize(String s) {
         if (s == null) return "";
+        if (s.indexOf(':') < 0 && s.indexOf('=') < 0) return s;
         String out = s;
         for (Pattern p : REDACT) out = p.matcher(out).replaceAll("$1=***");
         return out;
@@ -100,7 +142,8 @@ public final class AppLog {
     public static void append(String tag, String message) {
         if (appContext == null) return;
         try {
-            String ts = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
+            SimpleDateFormat sdf = LINE_DATE_FORMAT.get();
+            String ts = sdf != null ? sdf.format(new Date()) : "";
             String line = ts + " [" + tag + "] " + sanitize(message) + "\n";
             synchronized (LOCK) {
                 File f = new File(appContext.getFilesDir(), "app.log");
@@ -112,7 +155,7 @@ public final class AppLog {
                     f.renameTo(old);
                 }
                 try (FileOutputStream fos = new FileOutputStream(f, true)) {
-                    fos.write(line.getBytes("UTF-8"));
+                    fos.write(line.getBytes(StandardCharsets.UTF_8));
                 }
             }
         } catch (Throwable ignored) {}
@@ -154,14 +197,19 @@ public final class AppLog {
         long now = System.currentTimeMillis();
         boolean prompt;
         synchronized (failureTimes) {
-            failureTimes.add(now);
-            failureTimes.removeIf(t -> now - t > 60_000);
+            while (!failureTimes.isEmpty() && now - failureTimes.peekFirst() > 60_000) {
+                failureTimes.pollFirst();
+            }
+            while (failureTimes.size() >= 64) {
+                failureTimes.pollFirst();
+            }
+            failureTimes.addLast(now);
             if (host != null) failureHosts.merge(host, 1, Integer::sum);
             prompt = failureTimes.size() >= 5 && now - lastPromptAt > 10 * 60_000;
             if (prompt) lastPromptAt = now;
         }
         if (prompt) {
-            new Handler(Looper.getMainLooper()).post(() -> showFailurePrompt(kind, detail));
+            MAIN.post(() -> showFailurePrompt(kind, detail));
         }
     }
 
@@ -178,7 +226,7 @@ public final class AppLog {
     }
 
     private static void showFailurePrompt(String kind, String detail) {
-        Activity a = currentActivity;
+        Activity a = currentActivityRef != null ? currentActivityRef.get() : null;
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
         if (isErrorPromptMuted(a)) return;
         String assessment = assess();
@@ -219,6 +267,7 @@ public final class AppLog {
     }
 
     private static void openIssuePage(Activity a, String title, String uploadMsg) {
+        if (a == null || a.isFinishing() || a.isDestroyed()) return;
         try {
             StringBuilder body = new StringBuilder();
             body.append("## 问题描述\n\n（在这里写发生了什么）\n\n");
@@ -237,6 +286,11 @@ public final class AppLog {
         } catch (Throwable e) {
             toast(a, "打不开 GitHub，请检查浏览器");
         }
+    }
+
+    private static void closeQuietly(java.io.Closeable c) {
+        if (c == null) return;
+        try { c.close(); } catch (Throwable ignored) {}
     }
 
     /** Quick network/software assessment shown before uploading. */
@@ -270,8 +324,10 @@ public final class AppLog {
 
     public static String networkSummary() {
         try {
+            if (appContext == null) return "未知";
             ConnectivityManager cm = (ConnectivityManager)
                     appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "未知";
             Network n = cm.getActiveNetwork();
             if (n == null) return "无网络";
             NetworkCapabilities cap = cm.getNetworkCapabilities(n);
@@ -336,7 +392,7 @@ public final class AppLog {
                     if (n < 0) break;
                     off += n;
                 }
-                sb.append(sanitize(new String(buf, 0, off, "UTF-8")));
+                sb.append(sanitize(new String(buf, 0, off, StandardCharsets.UTF_8)));
             }
         } catch (Throwable e) {
             sb.append("(read failed: ").append(e.getMessage()).append(")\n");
@@ -344,8 +400,9 @@ public final class AppLog {
     }
 
     private static String logcatTail() {
+        Process p = null;
         try {
-            Process p = Runtime.getRuntime().exec(
+            p = Runtime.getRuntime().exec(
                     new String[]{"logcat", "-d", "-t", "600", "--pid=" + android.os.Process.myPid()});
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -355,17 +412,29 @@ public final class AppLog {
                 out.write(buf, 0, n);
                 if (out.size() > 200 * 1024) break;
             }
-            p.destroy();
             return out.toString("UTF-8");
         } catch (Throwable e) {
             return "(logcat unavailable: " + e.getMessage() + ")";
+        } finally {
+            if (p != null) {
+                closeQuietly(p.getInputStream());
+                closeQuietly(p.getErrorStream());
+                closeQuietly(p.getOutputStream());
+                p.destroyForcibly();
+                try { p.waitFor(); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }
         }
     }
 
     /** One-tap upload; toast + optional callback with the log code. */
     public static void upload(Context ctx, UploadCallback cb) {
+        if (ctx == null) return;
         final Context app = ctx.getApplicationContext();
-        toast(ctx, "正在发送日志…");
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            toast(app, "正在发送日志…");
+        } else {
+            MAIN.post(() -> toast(app, "正在发送日志…"));
+        }
         new Thread(() -> {
             boolean ok = false;
             String msg;
@@ -375,10 +444,7 @@ public final class AppLog {
                     msg = "此构建未配置日志上传";
                 } else {
                     String bundle = buildBundle(app);
-                    OkHttpClient client = new OkHttpClient.Builder()
-                            .connectTimeout(20, TimeUnit.SECONDS)
-                            .readTimeout(30, TimeUnit.SECONDS)
-                            .build();
+                    OkHttpClient client = getUploadClient();
                     Request req = new Request.Builder()
                             .url(UPLOAD_URL)
                             .header("x-log-token", token)
@@ -388,7 +454,18 @@ public final class AppLog {
                     try (Response resp = client.newCall(req).execute()) {
                         String body = resp.body() != null ? resp.body().string() : "";
                         if (resp.isSuccessful()) {
-                            String code = body.replaceAll(".*\"code\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+                            String code = null;
+                            try {
+                                JsonElement el = JsonParser.parseString(body);
+                                if (el != null && el.isJsonObject()) {
+                                    JsonElement codeEl = el.getAsJsonObject().get("code");
+                                    if (codeEl != null && !codeEl.isJsonNull()) {
+                                        code = codeEl.getAsString();
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            if (code == null || code.isEmpty()) code = "ok";
                             ok = true;
                             msg = "日志已发送，编号 " + code;
                             append("upload", "ok code=" + code);
@@ -407,7 +484,7 @@ public final class AppLog {
             }
             final boolean fok = ok;
             final String fmsg = msg;
-            new Handler(Looper.getMainLooper()).post(() -> {
+            MAIN.post(() -> {
                 toast(app, fmsg);
                 if (cb != null) cb.onResult(fok, fmsg);
             });

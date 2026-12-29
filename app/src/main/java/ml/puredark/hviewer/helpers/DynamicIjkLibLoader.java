@@ -57,7 +57,9 @@ public class DynamicIjkLibLoader implements IjkLibLoader {
     }
 
     public static void printDirectory(File file) {
+        if (file == null) return;
         File[] childFiles = file.listFiles();
+        if (childFiles == null) return;
         for (File childFile : childFiles) {
             if (childFile.isDirectory()) {
                 printDirectory(childFile);

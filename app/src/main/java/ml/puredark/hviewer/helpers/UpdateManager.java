@@ -5,26 +5,21 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Environment;
 import android.os.Handler;
-import android.os.Message;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.TextUtils;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.MalformedURLException;
-import java.net.URL;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import ml.puredark.hviewer.HViewerApplication;
-import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder;
 import ml.puredark.hviewer.configs.UrlConfig;
 import ml.puredark.hviewer.http.DownloadUtil;
@@ -34,6 +29,9 @@ import ml.puredark.hviewer.ui.compose.UpdateDialogHost;
 
 public class UpdateManager {
 
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Pattern MD_LINK_PATTERN = Pattern.compile("\\[.*?\\]\\((.*?)\\)");
+
     private Context mContext;
     private String title = "新版本";
     private String updateMsg = "应用更新了哦，亲快下载吧~";
@@ -41,7 +39,7 @@ public class UpdateManager {
     private Dialog noticeDialog;
     private Dialog downloadDialog;
     private final UpdateDialogHost.ProgressState progressState = new UpdateDialogHost.ProgressState();
-    private boolean interceptFlag = false;
+    private volatile boolean interceptFlag = false;
 
     private String getCacheDirPath() {
         return ImagePipelineConfigBuilder.getDiskCacheDir(mContext).getAbsolutePath();
@@ -54,31 +52,52 @@ public class UpdateManager {
         this.updateMsg = updateMsg;
     }
 
+    private boolean isActivityDead() {
+        if (!(mContext instanceof Activity)) return false;
+        Activity a = (Activity) mContext;
+        return a.isFinishing() || a.isDestroyed();
+    }
+
     public static void checkUpdate(final Context context) {
+        if (context == null) return;
         String url = UrlConfig.updateUrl;
         HViewerHttpClient.get(url, null, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
+                if (!(result instanceof String)) return;
+                if (context instanceof Activity) {
+                    Activity a = (Activity) context;
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                }
                 try {
-                    JsonObject version = new JsonParser().parse((String) result).getAsJsonObject();
-                    boolean prerelease = version.get("prerelease").getAsBoolean();
-                    if (prerelease)
+                    JsonElement root = JsonParser.parseString((String) result);
+                    if (root == null || !root.isJsonObject()) return;
+                    JsonObject version = root.getAsJsonObject();
+                    if (version.has("prerelease") && !version.get("prerelease").isJsonNull()
+                            && version.get("prerelease").getAsBoolean())
                         return;
-                    JsonArray assets = version.get("assets").getAsJsonArray();
+                    if (!version.has("assets") || !version.get("assets").isJsonArray()) return;
+                    JsonArray assets = version.getAsJsonArray("assets");
                     if (assets.size() > 0) {
                         String oldVersion = HViewerApplication.getVersionName();
-                        String newVersion = version.get("tag_name").getAsString().substring(1);
-                        String url = assets.get(0).getAsJsonObject().get("browser_download_url").getAsString();
-                        String detail = version.get("body").getAsString();
-                        String regex = "\\[.*?\\]\\((.*?)\\)";
-                        Pattern pattern = Pattern.compile(regex);
-                        Matcher matcher = pattern.matcher(detail);
+                        String tagName = (version.has("tag_name") && !version.get("tag_name").isJsonNull())
+                                ? version.get("tag_name").getAsString() : "";
+                        if (TextUtils.isEmpty(tagName)) return;
+                        String newVersion = (tagName.startsWith("v") || tagName.startsWith("V"))
+                                ? tagName.substring(1) : tagName;
+                        JsonObject firstAsset = assets.get(0).getAsJsonObject();
+                        if (!firstAsset.has("browser_download_url") || firstAsset.get("browser_download_url").isJsonNull())
+                            return;
+                        String dlUrl = firstAsset.get("browser_download_url").getAsString();
+                        String detail = (version.has("body") && !version.get("body").isJsonNull())
+                                ? version.get("body").getAsString() : "";
+                        Matcher matcher = MD_LINK_PATTERN.matcher(detail);
                         Logger.d("UpdateManager", detail);
                         if (matcher.find() && matcher.groupCount() > 0) {
-                            url = matcher.group(1);
-                            detail = detail.replaceAll(regex, "");
+                            dlUrl = matcher.group(1);
+                            detail = matcher.replaceAll("");
                         }
-                        new UpdateManager(context, url, newVersion + "版本更新", detail)
+                        new UpdateManager(context, dlUrl, newVersion + "版本更新", detail)
                                 .checkUpdateInfo(oldVersion, newVersion);
                     }
                 } catch (Exception e) {
@@ -92,14 +111,33 @@ public class UpdateManager {
         });
     }
 
+    private static int parseVersionSegment(String seg) {
+        if (TextUtils.isEmpty(seg)) return 0;
+        int end = 0;
+        while (end < seg.length() && Character.isDigit(seg.charAt(end))) {
+            end++;
+        }
+        if (end == 0) return 0;
+        try {
+            return Integer.parseInt(seg.substring(0, end));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     public static boolean compareVersion(String oldVersion, String newVersion) {
-        if (newVersion == null || "".equals(newVersion)) return false;
-        String[] l1 = newVersion.split("\\.");
-        String[] l2 = oldVersion.split("\\.");
+        if (TextUtils.isEmpty(newVersion)) return false;
+        if (oldVersion == null) oldVersion = "";
+        String cleanNew = (newVersion.startsWith("v") || newVersion.startsWith("V"))
+                ? newVersion.substring(1) : newVersion;
+        String cleanOld = (oldVersion.startsWith("v") || oldVersion.startsWith("V"))
+                ? oldVersion.substring(1) : oldVersion;
+        String[] l1 = cleanNew.split("\\.");
+        String[] l2 = cleanOld.split("\\.");
         int len = Math.max(l1.length, l2.length);
         for (int i = 0; i < len; i++) {
-            int n1 = (l1.length > i) ? Integer.parseInt(l1[i]) : 0;
-            int n2 = (l2.length > i) ? Integer.parseInt(l2[i]) : 0;
+            int n1 = (l1.length > i) ? parseVersionSegment(l1[i]) : 0;
+            int n2 = (l2.length > i) ? parseVersionSegment(l2[i]) : 0;
             if (n1 > n2) {
                 return true;//需要更新
             } else if (n1 < n2) {
@@ -118,13 +156,13 @@ public class UpdateManager {
     }
 
     private void showNoticeDialog() {
-        if (!(mContext instanceof Activity)) return;
+        if (!(mContext instanceof Activity) || isActivityDead()) return;
         noticeDialog = UpdateDialogHost.showNotice(
                 (Activity) mContext, title, updateMsg, this::showDownloadDialog);
     }
 
     private void showDownloadDialog() {
-        if (!(mContext instanceof Activity)) return;
+        if (!(mContext instanceof Activity) || isActivityDead()) return;
         interceptFlag = false;
         progressState.update(0, "");
         downloadDialog = UpdateDialogHost.showDownload(
@@ -138,36 +176,48 @@ public class UpdateManager {
 
     private void downloadApk() {
         HViewerHttpClient.getDownloadUtil().download(apkUrl, getCacheDirPath(), new DownloadUtil.OnDownloadListener() {
+            private int lastProgress = -1;
+            private long lastUiUpdateMs = 0L;
+
             @Override
             public void onDownloadSuccess(File file) {
-                if (downloadDialog != null) downloadDialog.dismiss();
                 Logger.d("UpdateManager", "file.getAbsolutePath():" + file.getAbsolutePath());
-                installApk(file);
+                MAIN.post(() -> {
+                    if (downloadDialog != null && downloadDialog.isShowing()) {
+                        try { downloadDialog.dismiss(); } catch (Exception ignored) {}
+                    }
+                    if (!isActivityDead()) {
+                        installApk(file);
+                    }
+                });
             }
 
             @Override
             public boolean onDownloading(int progress, long downloadedBytes, long totalBytes) {
-                new Handler(mContext.getMainLooper()).post(new Runnable() {
-                    @Override
-                    public void run() {
-                        String downloadedSize = (downloadedBytes / (1024)) + "KB/" + (totalBytes / (1024)) + "KB";
-                        progressState.update(progress, downloadedSize);
-                    }
-                });
+                long now = SystemClock.uptimeMillis();
+                if (progress != lastProgress && (progress >= 100 || now - lastUiUpdateMs >= 80)) {
+                    lastProgress = progress;
+                    lastUiUpdateMs = now;
+                    final String downloadedSize = (downloadedBytes / 1024) + "KB/" + (totalBytes / 1024) + "KB";
+                    MAIN.post(() -> {
+                        if (!isActivityDead()) {
+                            progressState.update(progress, downloadedSize);
+                        }
+                    });
+                }
                 return !interceptFlag;
             }
 
             @Override
             public void onDownloadFailed(Exception e) {
                 e.printStackTrace();
-                if (downloadDialog != null) downloadDialog.dismiss();
-                new Handler(mContext.getMainLooper()).post(new Runnable() {
-                    @Override
-                    public void run() {
-                        Logger.d("UpdateManager", "apkUrl: " + apkUrl);
-                        if (mContext instanceof BaseActivity)
-                            ((BaseActivity) mContext).alert("下载失败", "网络错误");
+                MAIN.post(() -> {
+                    if (downloadDialog != null && downloadDialog.isShowing()) {
+                        try { downloadDialog.dismiss(); } catch (Exception ignored) {}
                     }
+                    Logger.d("UpdateManager", "apkUrl: " + apkUrl);
+                    if (!isActivityDead() && mContext instanceof BaseActivity)
+                        ((BaseActivity) mContext).alert("下载失败", "网络错误");
                 });
             }
         });
