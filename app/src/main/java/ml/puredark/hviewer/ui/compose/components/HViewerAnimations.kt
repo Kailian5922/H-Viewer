@@ -6,10 +6,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -61,6 +65,43 @@ fun Modifier.staggerEnter(
         scaleY = s
         rotationZ = (1f - p) * -1.6f
     }
+}
+
+/**
+ * [staggerEnter] wrapper with play-once semantics, shared by the main
+ * list cards and the gallery detail thumbnails so both entrances are
+ * identical. [seenKeys] is owned by the screen: first composition of a
+ * key animates, scroll-back / tab revisit / appended pages do not
+ * replay keys already seen. [active] gates the start (e.g. pager page
+ * not yet settled) without consuming the one play.
+ */
+@Composable
+fun EnterAnim(
+    index: Int,
+    replayKey: Any = Unit,
+    seenKeys: MutableSet<String>,
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    // remember{} keeps the first-composition verdict stable while this item
+    // stays composed; after lazy disposal + scroll-back, seenKeys already
+    // contains the key, so the entrance does not replay.
+    val shouldAnimate = remember(replayKey) { seenKeys.add(replayKey.toString()) }
+    // Latch the first activation: staggerEnter restarts from 0 whenever
+    // `active` flips, so once a pager page has activated an item it must
+    // stay "active" or returning to the tab would replay the entrance.
+    var activated by remember(replayKey) { mutableStateOf(false) }
+    SideEffect { if (active) activated = true }
+    Box(
+        modifier = modifier
+            .staggerEnter(
+                index,
+                replayKey = replayKey,
+                active = active || activated,
+                animate = shouldAnimate,
+            ),
+    ) { content() }
 }
 
 /** FAB / hero pop-in: scale 0.4 -> 1 with strong overshoot, after a beat. */

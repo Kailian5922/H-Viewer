@@ -8,8 +8,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -44,8 +48,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +81,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
@@ -101,6 +109,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.util.Pair
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Category
 import ml.puredark.hviewer.beans.Collection
@@ -112,7 +121,7 @@ import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
 import ml.puredark.hviewer.ui.compose.components.sheetEnter
 import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.components.pressScale
-import ml.puredark.hviewer.ui.compose.components.staggerEnter
+import ml.puredark.hviewer.ui.compose.components.EnterAnim
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 import ml.puredark.hviewer.utils.SharedPreferencesUtil
 
@@ -150,6 +159,12 @@ object MainComposeHost {
         val isGrid = mutableStateOf(false)
         val gridColumns = mutableStateOf(1)
         val loading = mutableStateOf(false)
+        // Next-page state, driven by MainActivity: loadingMore shows
+        // skeleton placeholders at the grid tail, loadMoreFailed shows
+        // a tap-to-retry row, hasMore gates prefetching.
+        val loadingMore = mutableStateOf(false)
+        val loadMoreFailed = mutableStateOf(false)
+        val hasMore = mutableStateOf(false)
         val hasCategories = mutableStateOf(false)
         // "title\nurl" of the category currently being browsed, so the
         // category drawer can highlight it (including a restored one).
@@ -186,6 +201,9 @@ object MainComposeHost {
 }
 
 private const val KEY_DRAWER_COLLAPSED_GROUPS = "drawer_collapsed_groups"
+
+// Rows from the end at which the next page is prefetched.
+private const val PREFETCH_ROWS = 6
 
 /**
  * Left site drawer state, driven directly by finger drags.
@@ -791,8 +809,41 @@ private fun MainScreen(
                     // switching layout keeps the same items/scroll state
                     // and animateItem springs each card to its new slot.
                     key(controller.currentSiteId.value) {
+                    val gridState = rememberLazyGridState()
+                    val columns = controller.gridColumns.value.coerceAtLeast(1)
+                    // Read here (composition) so toggling them recomposes
+                    // the grid content lambda below.
+                    val loadingMore = controller.loadingMore.value
+                    val loadMoreFailed = controller.loadMoreFailed.value
+                    // Prefetch the next page ~6 rows before the end
+                    // (roughly 1-2 screens depending on column count)
+                    // instead of the old last-4-items trigger, which
+                    // left a blank gap while the page loaded. Guards
+                    // in MainActivity (isLoadingMore/onePage/end) plus
+                    // the loadingMore/loadMoreFailed checks here keep
+                    // flings from re-requesting the same page; after a
+                    // failure only the tap-to-retry row re-triggers.
+                    LaunchedEffect(gridState, columns) {
+                        snapshotFlow {
+                            val lastVisible =
+                                gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            Triple(
+                                lastVisible,
+                                controller.collections.size,
+                                controller.loadingMore.value || controller.loadMoreFailed.value ||
+                                    !controller.hasMore.value,
+                            )
+                        }.distinctUntilChanged().collect { (lastVisible, size, blocked) ->
+                            if (!blocked && size > 0 &&
+                                lastVisible >= size - 1 - columns * PREFETCH_ROWS
+                            ) {
+                                callbacks.onLoadMore()
+                            }
+                        }
+                    }
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(controller.gridColumns.value.coerceAtLeast(1)),
+                        state = gridState,
+                        columns = GridCells.Fixed(columns),
                         contentPadding = PaddingValues(
                             start = 10.dp,
                             end = 10.dp,
@@ -804,11 +855,6 @@ private fun MainScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         itemsIndexed(controller.collections, key = { idx, item -> "${idx}_${item.idCode}_${item.title}" }) { idx, item ->
-                            if (idx >= controller.collections.lastIndex - 3) {
-                                LaunchedEffect(controller.collections.size) {
-                                    callbacks.onLoadMore()
-                                }
-                            }
                             if (item.cover.isNullOrEmpty()) {
                                 LaunchedEffect(item.idCode, item.cover) {
                                     callbacks.onRequestCover(item)
@@ -838,6 +884,44 @@ private fun MainScreen(
                                         collection = item,
                                         compact = controller.gridColumns.value >= 3,
                                         onClick = { callbacks.onCollectionClick(item) },
+                                    )
+                                }
+                            }
+                        }
+                        // Skeleton placeholders while the next page is
+                        // in flight: same size/corner as real cards so
+                        // the tail does not jump when data lands and
+                        // the real cards play their entrance. This is
+                        // the only bottom loading indicator (the top
+                        // progress bar is first-page/refresh only).
+                        if (loadingMore && controller.collections.isNotEmpty()) {
+                            items(
+                                count = columns * 2,
+                                key = { "skeleton_$it" },
+                            ) {
+                                SkeletonCard(columns = columns)
+                            }
+                        }
+                        if (loadMoreFailed && controller.collections.isNotEmpty()) {
+                            item(
+                                key = "load_more_retry",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        )
+                                        .clickable { callbacks.onLoadMore() }
+                                        .padding(vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "加载失败，点击重试",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -1173,24 +1257,6 @@ private fun GroupDeleteConfirmSheet(
 }
 
 @Composable
-private fun EnterAnim(
-    index: Int,
-    replayKey: Any = Unit,
-    seenKeys: MutableSet<String>,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    // remember{} keeps the first-composition verdict stable while this item
-    // stays composed; after lazy disposal + scroll-back, seenKeys already
-    // contains the key, so the entrance does not replay.
-    val shouldAnimate = remember(replayKey) { seenKeys.add(replayKey.toString()) }
-    Box(
-        modifier = modifier
-            .staggerEnter(index, replayKey = replayKey, animate = shouldAnimate),
-    ) { content() }
-}
-
-@Composable
 private fun CircleTopBtn(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
@@ -1368,6 +1434,90 @@ private fun GridCollectionCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 7.dp),
             )
+        }
+    }
+}
+
+/**
+ * Placeholder card shown at the grid tail while the next page loads.
+ * Mirrors GridCollectionCard/ListCollectionCard geometry (same corner
+ * radius, cover aspect, title block) so replacing it with real cards
+ * does not shift the grid. Breathing alpha in theme surface colors,
+ * so dark mode follows automatically.
+ */
+@Composable
+private fun SkeletonCard(columns: Int) {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.8f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "skeletonAlpha",
+    )
+    val block = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = alpha)
+    if (columns <= 1) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = HViewerTheme.extendedColors.oiSurface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(74.dp)
+                        .height(98.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(block),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.75f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(block),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(block),
+                    )
+                }
+            }
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = HViewerTheme.extendedColors.oiSurface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.74f)
+                        .background(block),
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 9.dp)
+                        .fillMaxWidth(0.7f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(block),
+                )
+            }
         }
     }
 }

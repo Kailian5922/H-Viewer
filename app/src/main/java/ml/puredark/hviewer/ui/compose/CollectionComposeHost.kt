@@ -86,6 +86,7 @@ import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerCard
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+import ml.puredark.hviewer.ui.compose.components.EnterAnim
 import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.components.staggerEnter
 
@@ -190,6 +191,9 @@ private fun CollectionDetailScreen(
         }
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabTitles.size })
+    // Play-once keys for thumbnail entrances, same logic as the main
+    // list cards: new pages animate, scroll-back does not replay.
+    val seenThumbKeys = remember { mutableSetOf<String>() }
     val scope = rememberCoroutineScope()
     var fabExpanded by remember { mutableStateOf(false) }
     // Hero top bar collapses as content scrolls up, expands back at top.
@@ -425,21 +429,41 @@ private fun CollectionDetailScreen(
                                     .fillMaxSize()
                                     .navigationBarsPadding(),
                             ) {
-                                itemsIndexed(controller.pictures) { idx, pic ->
-                                    ThumbnailCell(
-                                        imageUrl = pic.thumbnail ?: pic.url,
-                                        badge = "${idx + 1}",
-                                        isVideo = false,
-                                        onClick = { callbacks.onPictureClick(idx) },
-                                    )
+                                itemsIndexed(
+                                    controller.pictures,
+                                    key = { idx, pic -> "pic_${idx}_${pic.thumbnail ?: pic.url}" },
+                                ) { idx, pic ->
+                                    EnterAnim(
+                                        index = idx,
+                                        replayKey = "pic_${idx}_${pic.thumbnail ?: pic.url}",
+                                        seenKeys = seenThumbKeys,
+                                        active = pagerState.currentPage == page,
+                                    ) {
+                                        ThumbnailCell(
+                                            imageUrl = pic.thumbnail ?: pic.url,
+                                            badge = "${idx + 1}",
+                                            isVideo = false,
+                                            onClick = { callbacks.onPictureClick(idx) },
+                                        )
+                                    }
                                 }
-                                itemsIndexed(controller.videos) { idx, vid ->
-                                    ThumbnailCell(
-                                        imageUrl = vid.thumbnail,
-                                        badge = "视频 ${idx + 1}",
-                                        isVideo = true,
-                                        onClick = { callbacks.onVideoClick(idx) },
-                                    )
+                                itemsIndexed(
+                                    controller.videos,
+                                    key = { idx, vid -> "vid_${idx}_${vid.thumbnail}" },
+                                ) { idx, vid ->
+                                    EnterAnim(
+                                        index = picCount + idx,
+                                        replayKey = "vid_${idx}_${vid.thumbnail}",
+                                        seenKeys = seenThumbKeys,
+                                        active = pagerState.currentPage == page,
+                                    ) {
+                                        ThumbnailCell(
+                                            imageUrl = vid.thumbnail,
+                                            badge = "视频 ${idx + 1}",
+                                            isVideo = true,
+                                            onClick = { callbacks.onVideoClick(idx) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -455,14 +479,24 @@ private fun CollectionDetailScreen(
                                 .fillMaxSize()
                                 .navigationBarsPadding(),
                         ) {
-                            itemsIndexed(controller.videos) { idx, vid ->
-                                ThumbnailCell(
-                                    imageUrl = vid.thumbnail,
-                                    badge = "视频 ${idx + 1}",
-                                    isVideo = true,
-                                    aspectRatio = 16f / 10f,
-                                    onClick = { callbacks.onVideoClick(idx) },
-                                )
+                            itemsIndexed(
+                                controller.videos,
+                                key = { idx, vid -> "vid_${idx}_${vid.thumbnail}" },
+                            ) { idx, vid ->
+                                EnterAnim(
+                                    index = idx,
+                                    replayKey = "vid_${idx}_${vid.thumbnail}",
+                                    seenKeys = seenThumbKeys,
+                                    active = pagerState.currentPage == page,
+                                ) {
+                                    ThumbnailCell(
+                                        imageUrl = vid.thumbnail,
+                                        badge = "视频 ${idx + 1}",
+                                        isVideo = true,
+                                        aspectRatio = 16f / 10f,
+                                        onClick = { callbacks.onVideoClick(idx) },
+                                    )
+                                }
                             }
                         }
                     }

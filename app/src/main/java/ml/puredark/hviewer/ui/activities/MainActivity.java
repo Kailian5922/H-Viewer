@@ -94,6 +94,17 @@ public class MainActivity extends BaseActivity {
     private final Deque<NavState> navStack = new ArrayDeque<>();
     private int fetchGeneration = 0;
 
+    // Next-page UI state mirrored into Compose (skeleton placeholders,
+    // tap-to-retry row, prefetch gate).
+    private void setLoadingMore(boolean v) {
+        isLoadingMore = v;
+        composeController.getLoadingMore().setValue(v);
+    }
+
+    private void updateHasMore() {
+        composeController.getHasMore().setValue(!onePage && !isEndReached);
+    }
+
     private void pushCurrentNavState() {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
         NavState st = new NavState();
@@ -154,7 +165,9 @@ public class MainActivity extends BaseActivity {
         currPage = st.currPage;
         onePage = st.onePage;
         isEndReached = st.endReached;
-        isLoadingMore = false;
+        setLoadingMore(false);
+        composeController.getLoadMoreFailed().setValue(false);
+        updateHasMore();
         composeController.getCurrentSiteId().setValue(currSite.sid);
         composeController.getCurrentTitle().setValue(
                 st.title != null ? st.title : currSite.title);
@@ -295,7 +308,8 @@ public class MainActivity extends BaseActivity {
             @Override
             public void onLoadMore() {
                 if (!onePage && !isLoadingMore && !isEndReached && currSite != null) {
-                    isLoadingMore = true;
+                    composeController.getLoadMoreFailed().setValue(false);
+                    setLoadingMore(true);
                     fetchCollections(currPage + 1);
                 }
             }
@@ -614,11 +628,13 @@ public class MainActivity extends BaseActivity {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
         fetchGeneration++;
         isEndReached = false;
-        isLoadingMore = false;
+        setLoadingMore(false);
+        composeController.getLoadMoreFailed().setValue(false);
         coverRequests.clear();
         collectionList.clear();
         composeController.setCollections(collectionList);
         parseUrl(currUrl);
+        updateHasMore();
         composeController.getLoading().setValue(true);
         fetchCollections(startPage);
     }
@@ -626,6 +642,7 @@ public class MainActivity extends BaseActivity {
     private void fetchCollections(final int page) {
         if (currSite == null || TextUtils.isEmpty(currUrl)) {
             composeController.getLoading().setValue(false);
+            setLoadingMore(false);
             return;
         }
         String encodedKeyword = currKeyword;
@@ -642,7 +659,9 @@ public class MainActivity extends BaseActivity {
         if (currSite.hasFlag(Site.FLAG_JS_NEEDED_ALL) || currSite.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
             if (mWebView == null) {
                 composeController.getLoading().setValue(false);
-                isLoadingMore = false;
+                setLoadingMore(false);
+                if (page > startPage)
+                    composeController.getLoadMoreFailed().setValue(true);
                 return;
             }
             final boolean isScroll = currSite.hasFlag(Site.FLAG_JS_SCROLL);
@@ -674,7 +693,9 @@ public class MainActivity extends BaseActivity {
                             if (generation != fetchGeneration) return;
                             runOnUiThread(() -> {
                                 composeController.getLoading().setValue(false);
-                                isLoadingMore = false;
+                                setLoadingMore(false);
+                                if (page > startPage)
+                                    composeController.getLoadMoreFailed().setValue(true);
                                 if (error != null) showSnackBar(error.getErrorString());
                             });
                         }
@@ -695,7 +716,8 @@ public class MainActivity extends BaseActivity {
                 java.util.Collections.shuffle(parsed);
             runOnUiThread(() -> {
                 composeController.getLoading().setValue(false);
-                isLoadingMore = false;
+                setLoadingMore(false);
+                composeController.getLoadMoreFailed().setValue(false);
                 if (page == startPage) {
                     collectionList.clear();
                 }
@@ -715,6 +737,7 @@ public class MainActivity extends BaseActivity {
                         currPage = page;
                     }
                 }
+                updateHasMore();
                 composeController.setCollections(collectionList);
                 MobclickAgent.onEvent(HViewerApplication.mContext, "LoadCollections");
             });
