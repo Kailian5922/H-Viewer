@@ -325,13 +325,13 @@ private fun MainScreen(
                                     ) {
                                         Text(
                                             text = group.title ?: "未分组",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.5.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f),
                                         )
                                         Text(
                                             text = "${sites.size}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.5.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                         )
                                         Spacer(Modifier.width(4.dp))
@@ -391,6 +391,7 @@ private fun MainScreen(
                                                     Text(
                                                         text = site.title ?: "站点",
                                                         style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontSize = 15.5.sp,
                                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                                         ),
                                                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
@@ -1200,7 +1201,7 @@ private fun DrawerFooterRow(
         Spacer(Modifier.width(14.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.5.sp),
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
