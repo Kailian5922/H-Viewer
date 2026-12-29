@@ -1,6 +1,8 @@
 package ml.puredark.hviewer.ui.compose
 
-import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -48,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,11 +58,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.util.Pair
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
-import ml.puredark.hviewer.HViewerApplication
 import ml.puredark.hviewer.beans.CollectionGroup
 import ml.puredark.hviewer.beans.DownloadTask
 import ml.puredark.hviewer.ui.activities.BaseActivity
-import ml.puredark.hviewer.ui.activities.DownloadTaskActivity
 import ml.puredark.hviewer.ui.compose.components.ConfirmSheetDialog
 import ml.puredark.hviewer.ui.compose.components.FloatingSheetDialog
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
@@ -76,6 +75,8 @@ import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
  * Pure native Jetpack Compose UI for DownloadActivity.
  */
 object DownloadComposeHost {
+
+    private const val PROGRESS_THROTTLE_MS = 200L
 
     interface Callbacks {
         fun onDownloadingClick(task: DownloadTask)
@@ -92,20 +93,48 @@ object DownloadComposeHost {
         val downloadedGroups = mutableStateListOf<Pair<CollectionGroup, List<DownloadTask>>>()
         val refreshTick = mutableIntStateOf(0)
 
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private var lastBumpAt = 0L
+        private var pendingBump = false
+        private val bumpRunnable = Runnable {
+            pendingBump = false
+            lastBumpAt = SystemClock.uptimeMillis()
+            refreshTick.intValue++
+        }
+
         fun updateDownloading(list: List<DownloadTask>) {
             downloadingTasks.clear()
             downloadingTasks.addAll(list)
-            refreshTick.intValue++
+            bumpImmediate()
         }
 
         fun updateDownloaded(groups: List<Pair<CollectionGroup, List<DownloadTask>>>) {
             downloadedGroups.clear()
             downloadedGroups.addAll(groups)
+            bumpImmediate()
+        }
+
+        fun bumpImmediate() {
+            mainHandler.removeCallbacks(bumpRunnable)
+            pendingBump = false
+            lastBumpAt = SystemClock.uptimeMillis()
             refreshTick.intValue++
         }
 
         fun bumpProgress() {
-            refreshTick.intValue++
+            val now = SystemClock.uptimeMillis()
+            val elapsed = now - lastBumpAt
+            if (elapsed >= PROGRESS_THROTTLE_MS) {
+                bumpImmediate()
+            } else if (!pendingBump) {
+                pendingBump = true
+                mainHandler.postDelayed(bumpRunnable, PROGRESS_THROTTLE_MS - elapsed)
+            }
+        }
+
+        fun destroy() {
+            mainHandler.removeCallbacksAndMessages(null)
+            pendingBump = false
         }
 
         fun attach(callbacks: Callbacks) {
@@ -114,7 +143,7 @@ object DownloadComposeHost {
                     DownloadScreen(
                         downloading = downloadingTasks,
                         downloadedGroups = downloadedGroups,
-                        tick = refreshTick.intValue,
+                        tickProvider = { refreshTick.intValue },
                         onBack = { activity.onBackPressedDispatcher.onBackPressed() },
                         callbacks = callbacks,
                     )
@@ -128,7 +157,7 @@ object DownloadComposeHost {
 private fun DownloadScreen(
     downloading: List<DownloadTask>,
     downloadedGroups: List<Pair<CollectionGroup, List<DownloadTask>>>,
-    tick: Int,
+    tickProvider: () -> Int,
     onBack: () -> Unit,
     callbacks: DownloadComposeHost.Callbacks,
 ) {
@@ -142,10 +171,6 @@ private fun DownloadScreen(
     var groupActionTarget by remember { mutableStateOf<CollectionGroup?>(null) }
     var renameGroupTarget by remember { mutableStateOf<CollectionGroup?>(null) }
     var deleteGroupTarget by remember { mutableStateOf<CollectionGroup?>(null) }
-
-    // Reference tick so progress updates trigger recomposition
-    @Suppress("UNUSED_VARIABLE")
-    val _tick = tick
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -202,9 +227,14 @@ private fun DownloadScreen(
                             .fillMaxSize()
                             .navigationBarsPadding(),
                     ) {
-                        items(downloading, key = { it.did }) { task ->
+                        items(
+                            items = downloading,
+                            key = { it.did },
+                            contentType = { "downloading_task" },
+                        ) { task ->
                             DownloadingTaskCard(
                                 task = task,
+                                tickProvider = tickProvider,
                                 onClick = { callbacks.onDownloadingClick(task) },
                                 onLongClick = { actionTask = task },
                             )
@@ -229,7 +259,7 @@ private fun DownloadScreen(
                             val group = pair.first
                             val items = pair.second ?: emptyList()
                             val isExpanded = expandedGroups[group.gid] ?: true
-                            item(key = "group_${group.gid}") {
+                            item(key = "group_${group.gid}", contentType = "downloaded_group") {
                                 DownloadGroupHeader(
                                     title = group.title ?: "未分组",
                                     count = items.size,
@@ -239,7 +269,11 @@ private fun DownloadScreen(
                                 )
                             }
                             if (isExpanded) {
-                                items(items.size, key = { i -> "dl_${group.gid}_${items[i].did}" }) { i ->
+                                items(
+                                    count = items.size,
+                                    key = { i -> "dl_${group.gid}_${items[i].did}" },
+                                    contentType = { "downloaded_task" },
+                                ) { i ->
                                     val task = items[i]
                                     DownloadedTaskCard(
                                         task = task,
@@ -455,9 +489,12 @@ private fun SegmentedDownloadTabs(
 @Composable
 private fun DownloadingTaskCard(
     task: DownloadTask,
+    tickProvider: () -> Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val tick = tickProvider()
     val picDone = task.getDownloadedPictureCount()
     val picTotal = task.collection?.pictures?.size ?: 0
     val vidDone = task.getDownloadedVideoCount()

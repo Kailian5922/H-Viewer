@@ -4,6 +4,8 @@ import android.content.Intent;
 import android.os.Bundle;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Collection;
@@ -14,16 +16,17 @@ import ml.puredark.hviewer.ui.compose.HistoryComposeHost;
 public class HistoryActivity extends BaseActivity {
 
     private HistoryHolder historyHolder;
+    private HistoryComposeHost.Controller composeController;
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        historyHolder = new HistoryHolder(this);
-        List<Collection> collections = historyHolder.getHistories();
+        composeController = new HistoryComposeHost.Controller();
 
-        HistoryComposeHost.attach(
+        HistoryComposeHost.attachController(
                 this,
-                collections,
+                composeController,
                 this::onBackPressed,
                 collection -> {
                     if (collection instanceof LocalCollection) {
@@ -35,16 +38,43 @@ public class HistoryActivity extends BaseActivity {
                         android.widget.Toast.makeText(this, "该历史数据有误，请删除重新添加", android.widget.Toast.LENGTH_SHORT).show();
                     }
                 },
-                collection -> historyHolder.deleteHistory(collection),
-                () -> historyHolder.clear(),
-                () -> historyHolder.getHistories()
+                collection -> runDbAndReload(() -> historyHolder.deleteHistory(collection)),
+                () -> runDbAndReload(() -> historyHolder.clear())
         );
+
+        runDbAndReload(null);
+    }
+
+    private void runDbAndReload(Runnable mutation) {
+        if (dbExecutor.isShutdown() || isFinishing() || isDestroyed()) return;
+        dbExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (historyHolder == null) {
+                historyHolder = new HistoryHolder(getApplicationContext());
+            }
+            if (mutation != null) {
+                mutation.run();
+            }
+            final List<Collection> histories = historyHolder.getHistories();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && composeController != null) {
+                    composeController.updateItems(histories);
+                }
+            });
+        });
     }
 
     @Override
     public void onDestroy() {
-        if (historyHolder != null)
-            historyHolder.onDestroy();
+        if (!dbExecutor.isShutdown()) {
+            dbExecutor.execute(() -> {
+                if (historyHolder != null) {
+                    historyHolder.onDestroy();
+                    historyHolder = null;
+                }
+            });
+            dbExecutor.shutdown();
+        }
         super.onDestroy();
     }
 }

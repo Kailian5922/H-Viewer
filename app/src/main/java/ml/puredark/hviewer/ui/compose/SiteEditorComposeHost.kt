@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.ui.compose
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,6 +68,14 @@ object SiteEditorComposeHost {
     const val MODE_JSON = 1
     const val MODE_QR = 2
 
+    data class SiteJsonFields(
+        val indexRuleJson: String,
+        val galleryRuleJson: String,
+        val searchRuleJson: String,
+        val extraRuleJson: String,
+        val rawJson: String,
+    )
+
     interface Callbacks {
         fun onBack()
         fun onSubmit(site: Site)
@@ -110,7 +119,15 @@ object SiteEditorComposeHost {
             }
         }
 
-        fun fillFromSite(site: Site) {
+        fun prepareSiteJson(site: Site): SiteJsonFields = SiteJsonFields(
+            indexRuleJson = site.indexRule?.let { gson.toJson(it) } ?: "",
+            galleryRuleJson = site.galleryRule?.let { gson.toJson(it) } ?: "",
+            searchRuleJson = site.searchRule?.let { gson.toJson(it) } ?: "",
+            extraRuleJson = site.extraRule?.let { gson.toJson(it) } ?: "",
+            rawJson = gson.toJson(site),
+        )
+
+        fun applyPreparedSite(site: Site, fields: SiteJsonFields) {
             selectedGid.value = site.gid
             siteTitle.value = site.title ?: ""
             indexUrl.value = site.indexUrl ?: ""
@@ -120,11 +137,15 @@ object SiteEditorComposeHost {
             cookie.value = site.cookie ?: ""
             header.value = site.header ?: ""
             flag.value = site.flag ?: ""
-            indexRuleJson.value = site.indexRule?.let { gson.toJson(it) } ?: ""
-            galleryRuleJson.value = site.galleryRule?.let { gson.toJson(it) } ?: ""
-            searchRuleJson.value = site.searchRule?.let { gson.toJson(it) } ?: ""
-            extraRuleJson.value = site.extraRule?.let { gson.toJson(it) } ?: ""
-            rawJson.value = gson.toJson(site)
+            indexRuleJson.value = fields.indexRuleJson
+            galleryRuleJson.value = fields.galleryRuleJson
+            searchRuleJson.value = fields.searchRuleJson
+            extraRuleJson.value = fields.extraRuleJson
+            rawJson.value = fields.rawJson
+        }
+
+        fun fillFromSite(site: Site) {
+            applyPreparedSite(site, prepareSiteJson(site))
         }
 
         fun buildSiteOrNull(): Site? {
@@ -208,6 +229,10 @@ private fun SiteEditorScreen(
 ) {
     var showGroupSheet by remember { mutableStateOf(false) }
     val currentMode = controller.mode.value
+
+    BackHandler(enabled = currentMode != SiteEditorComposeHost.MODE_FORM) {
+        controller.mode.value = SiteEditorComposeHost.MODE_FORM
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,

@@ -114,8 +114,12 @@ fun CollectionListScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                itemsIndexed(items, key = { idx, item -> "c_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
-                    val cardKey = "c_${idx}_${item.idCode}_${item.title}"
+                itemsIndexed(
+                    items = items,
+                    key = { _, item -> "c_${item.cid}_${item.idCode ?: ""}" },
+                    contentType = { _, _ -> "collection_item" },
+                ) { idx, item ->
+                    val cardKey = "c_${item.cid}_${item.idCode ?: ""}"
                     val shouldAnimate = remember(cardKey) { seenCardKeys.add(cardKey) }
                     CollectionItemCard(
                         modifier = Modifier.staggerEnter(idx, replayKey = cardKey, animate = shouldAnimate),

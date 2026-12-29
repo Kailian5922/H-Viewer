@@ -15,6 +15,15 @@ import ml.puredark.hviewer.ui.compose.screens.CollectionListScreen
  */
 object HistoryComposeHost {
 
+    class Controller {
+        val items = mutableStateListOf<Collection>()
+
+        fun updateItems(list: List<Collection>) {
+            items.clear()
+            items.addAll(list)
+        }
+    }
+
     @JvmStatic
     fun attach(
         activity: Activity,
@@ -25,16 +34,39 @@ object HistoryComposeHost {
         onClearAll: Runnable,
         onReload: ReloadSupplier,
     ) {
+        val controller = Controller().apply { updateItems(initialItems) }
+        attachController(
+            activity = activity,
+            controller = controller,
+            onBack = onBack,
+            onItemClick = onItemClick,
+            onDeleteItem = { target ->
+                onDeleteItem.onCollection(target)
+                controller.updateItems(onReload.reload())
+            },
+            onClearAll = {
+                onClearAll.run()
+                controller.updateItems(onReload.reload())
+            },
+        )
+    }
+
+    @JvmStatic
+    fun attachController(
+        activity: Activity,
+        controller: Controller,
+        onBack: Runnable,
+        onItemClick: CollectionCallback,
+        onDeleteItem: CollectionCallback,
+        onClearAll: Runnable,
+    ) {
         ComposeHost.setComposeContent(activity) {
-            val items = remember {
-                mutableStateListOf<Collection>().apply { addAll(initialItems) }
-            }
             var pendingDelete by remember { mutableStateOf<Collection?>(null) }
             var showClearDialog by remember { mutableStateOf(false) }
 
             CollectionListScreen(
                 title = "历史记录",
-                items = items,
+                items = controller.items,
                 emptyText = "暂无浏览历史",
                 onBack = { onBack.run() },
                 onClearAll = { showClearDialog = true },
@@ -48,11 +80,7 @@ object HistoryComposeHost {
                     message = "删除后将无法恢复，确定删除这条历史记录吗？",
                     confirmText = "删除",
                     destructive = true,
-                    onConfirm = {
-                        onDeleteItem.onCollection(target)
-                        items.clear()
-                        items.addAll(onReload.reload())
-                    },
+                    onConfirm = { onDeleteItem.onCollection(target) },
                     onDismiss = { pendingDelete = null },
                 )
             }
@@ -63,11 +91,7 @@ object HistoryComposeHost {
                     message = "清空后所有浏览历史将无法恢复，确定继续吗？",
                     confirmText = "清空",
                     destructive = true,
-                    onConfirm = {
-                        onClearAll.run()
-                        items.clear()
-                        items.addAll(onReload.reload())
-                    },
+                    onConfirm = { onClearAll.run() },
                     onDismiss = { showClearDialog = false },
                 )
             }

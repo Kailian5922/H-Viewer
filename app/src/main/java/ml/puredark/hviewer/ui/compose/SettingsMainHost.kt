@@ -8,25 +8,27 @@ import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.util.Pair
+import androidx.documentfile.provider.DocumentFile
 import coil3.SingletonImageLoader
 import com.facebook.common.util.ByteConstants
 import com.facebook.drawee.backends.pipeline.Fresco
-import java.io.File
-import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import androidx.core.util.Pair
-import androidx.documentfile.provider.DocumentFile
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import ml.puredark.hviewer.R
 import ml.puredark.hviewer.beans.CollectionGroup
 import ml.puredark.hviewer.beans.LocalCollection
+import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder
 import ml.puredark.hviewer.configs.Names
 import ml.puredark.hviewer.dataholders.FavouriteHolder
 import ml.puredark.hviewer.download.DownloadManager
 import ml.puredark.hviewer.helpers.DataBackup
 import ml.puredark.hviewer.helpers.DataRestore
-import ml.puredark.hviewer.helpers.WebDavBackup
 import ml.puredark.hviewer.helpers.FileHelper
+import ml.puredark.hviewer.helpers.WebDavBackup
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.activities.LicenseActivity
 import ml.puredark.hviewer.ui.activities.PrivacyActivity
@@ -48,54 +50,87 @@ object SettingsMainHost {
     class Controller(private val activity: BaseActivity) {
         val uiState = mutableStateOf(SettingsMainUiState())
         private val prefs = activity.getSharedPreferences(SharedPreferencesUtil.FILE_NAME, Context.MODE_PRIVATE)
+        private val vlessPrefs = activity.getSharedPreferences("vless_nodes", Context.MODE_PRIVATE)
         private val webDavPrefs = activity.getSharedPreferences("webdav_backup", Context.MODE_PRIVATE)
         private val directionEntries = activity.resources.getStringArray(R.array.settings_view_direction_option).toList()
         private val directionValues = activity.resources.getStringArray(R.array.settings_view_direction_values).toList()
         private val playerEntries = activity.resources.getStringArray(R.array.settings_view_video_player_option).toList()
         private val playerValues = activity.resources.getStringArray(R.array.settings_view_video_player_values).toList()
         private var currentHeroPage = if (VlessManager.get(activity).isEnabledPref) 1 else 0
+        private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
-        // Legacy Fresco cache size, measured by walking its dirs off-thread
-        // (Fresco's own getSize() returns -1 until initialized). -1 = unknown.
         @Volatile private var frescoCacheBytes = -1L
-        @Volatile private var frescoMeasureRunning = false
+        @Volatile private var coilCacheBytes = -1L
+        @Volatile private var cachedDownloadPath: String? = null
+        @Volatile private var storageMeasureRunning = false
+        @Volatile private var ioBusy = false
+        @Volatile private var destroyed = false
 
-        private fun coilCacheBytes(): Long = try {
-            SingletonImageLoader.get(activity).diskCache?.size?.coerceAtLeast(0L) ?: 0L
-        } catch (_: Throwable) { 0L }
+        private fun isAlive(): Boolean =
+            !destroyed && !activity.isFinishing && !activity.isDestroyed
+
+        private fun postUi(block: () -> Unit) {
+            if (destroyed) return
+            activity.runOnUiThread {
+                if (isAlive()) block()
+            }
+        }
 
         private fun cacheUsedLabel(): String {
             val fresco = frescoCacheBytes.coerceAtLeast(0L)
-            val total = coilCacheBytes() + fresco
-            return String.format("%.2f MB", total.toFloat() / ByteConstants.MB)
+            val coil = coilCacheBytes.coerceAtLeast(0L)
+            return String.format("%.2f MB", (coil + fresco).toFloat() / ByteConstants.MB)
         }
 
-        private fun measureFrescoCacheAsync() {
-            if (frescoMeasureRunning) return
-            frescoMeasureRunning = true
-            Thread {
-                var total = 0L
-                try {
-                    val base = ImagePipelineConfigBuilder.getDiskCacheDir(activity)
-                    for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
-                        val dir = File(base, name)
-                        if (dir.isDirectory) {
-                            dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
+        private fun measureStorageAsync(forcePath: Boolean = false) {
+            if (destroyed || (storageMeasureRunning && !forcePath)) return
+            storageMeasureRunning = true
+            try {
+                ioExecutor.execute {
+                    var frescoTotal = 0L
+                    try {
+                        val base = ImagePipelineConfigBuilder.getDiskCacheDir(activity)
+                        for (name in listOf("ImagePipelineCacheDefault", "ImagePipelineCacheSmall")) {
+                            val dir = File(base, name)
+                            if (dir.isDirectory) {
+                                dir.walkTopDown().forEach { if (it.isFile) frescoTotal += it.length() }
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                    val coilTotal = try {
+                        SingletonImageLoader.get(activity).diskCache?.size?.coerceAtLeast(0L) ?: 0L
+                    } catch (_: Throwable) { 0L }
+                    val dlPath = try {
+                        DownloadManager.getDownloadPath()?.let { Uri.decode(it) } ?: ""
+                    } catch (_: Throwable) { "" }
+                    frescoCacheBytes = frescoTotal
+                    coilCacheBytes = coilTotal
+                    cachedDownloadPath = dlPath
+                    storageMeasureRunning = false
+                    postUi {
+                        val label = cacheUsedLabel()
+                        val cur = uiState.value
+                        if (cur.cacheUsedLabel != label || cur.downloadPathDisplay != dlPath) {
+                            uiState.value = cur.copy(
+                                cacheUsedLabel = label,
+                                downloadPathDisplay = dlPath,
+                            )
                         }
                     }
-                } catch (_: Throwable) {}
-                frescoCacheBytes = total
-                frescoMeasureRunning = false
-                activity.runOnUiThread {
-                    val label = cacheUsedLabel()
-                    if (uiState.value.cacheUsedLabel != label) {
-                        uiState.value = uiState.value.copy(cacheUsedLabel = label)
-                    }
                 }
-            }.start()
+            } catch (_: Throwable) {
+                storageMeasureRunning = false
+            }
         }
 
-        fun refresh() {
+        fun destroy() {
+            destroyed = true
+            ioExecutor.shutdownNow()
+        }
+
+        @JvmOverloads
+        fun refresh(recheckStorage: Boolean = false) {
+            if (destroyed) return
             val warp = WarpManager.get(activity)
             val vless = VlessManager.get(activity)
             if (vless.isEnabledPref) currentHeroPage = 1
@@ -126,12 +161,11 @@ object SettingsMainHost {
             val playerVal = prefs.getString(SettingFragment.KEY_PREF_VIEW_VIDEO_PLAYER, playerValues.firstOrNull() ?: "0")
             val playerIdx = playerValues.indexOf(playerVal).coerceAtLeast(0)
 
-            // Compose UI loads images via Coil, so the disk cache that
-            // actually grows is Coil's; Fresco only holds legacy data.
-            // Count both (previously only Fresco main cache was read and
-            // its -1 "unknown" was clamped to 0, hence always 0.00 MB).
-            if (frescoCacheBytes < 0L) measureFrescoCacheAsync()
+            if (recheckStorage || frescoCacheBytes < 0L || coilCacheBytes < 0L || cachedDownloadPath == null) {
+                measureStorageAsync(forcePath = recheckStorage)
+            }
             val cacheUsed = cacheUsedLabel()
+            val dlPath = cachedDownloadPath ?: uiState.value.downloadPathDisplay
 
             val lockSummary = when (LockMethodFragment.getCurrentLockMethod(activity)) {
                 LockMethodFragment.METHOD_PATTERN -> "图案"
@@ -158,7 +192,7 @@ object SettingsMainHost {
                 videoPlayerEntries = playerEntries,
                 downloadHighRes = prefs.getBoolean(SettingFragment.KEY_PREF_DOWNLOAD_HIGH_RES, true),
                 downloadNoMedia = prefs.getBoolean(SettingFragment.KEY_PREF_DOWNLOAD_NOMEDIA, true),
-                downloadPathDisplay = DownloadManager.getDownloadPath()?.let { Uri.decode(it) } ?: "",
+                downloadPathDisplay = dlPath,
                 cacheSizeMb = prefs.getInt(SettingFragment.KEY_PREF_CACHE_SIZE, 300),
                 cacheUsedLabel = cacheUsed,
                 lockSummary = lockSummary,
@@ -171,6 +205,29 @@ object SettingsMainHost {
             )
         }
 
+        private fun runIoTask(startToast: String? = null, block: () -> Unit) {
+            if (destroyed) return
+            if (ioBusy) {
+                Toast.makeText(activity, "已有任务正在执行，请稍候…", Toast.LENGTH_SHORT).show()
+                return
+            }
+            ioBusy = true
+            if (!startToast.isNullOrEmpty()) {
+                Toast.makeText(activity, startToast, Toast.LENGTH_SHORT).show()
+            }
+            try {
+                ioExecutor.execute {
+                    try {
+                        block()
+                    } finally {
+                        ioBusy = false
+                    }
+                }
+            } catch (_: Throwable) {
+                ioBusy = false
+            }
+        }
+
         fun createView(
             onWarpDialog: Runnable,
             onVlessDialog: Runnable,
@@ -180,7 +237,7 @@ object SettingsMainHost {
             onOpenLockMethods: Runnable,
             onOpenAbout: Runnable,
         ): ComposeView {
-            refresh()
+            refresh(recheckStorage = true)
             return ComposeView(activity).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
@@ -197,7 +254,7 @@ object SettingsMainHost {
                                 override fun onWarpToggle(enable: Boolean) {
                                     if (enable) {
                                         VlessManager.get(activity).setEnabled(false)
-                                        prefs.edit().putString(VlessManager.KEY_MODE, "warp").apply()
+                                        vlessPrefs.edit().putString(VlessManager.KEY_MODE, "warp").apply()
                                     }
                                     WarpManager.get(activity).setEnabled(enable)
                                     refresh()
@@ -208,7 +265,7 @@ object SettingsMainHost {
                                 override fun onVlessToggle(enable: Boolean) {
                                     if (enable) {
                                         WarpManager.get(activity).setEnabled(false)
-                                        prefs.edit().putString(VlessManager.KEY_MODE, "vless").apply()
+                                        vlessPrefs.edit().putString(VlessManager.KEY_MODE, "vless").apply()
                                     }
                                     VlessManager.get(activity).setEnabled(enable)
                                     refresh()
@@ -242,46 +299,69 @@ object SettingsMainHost {
                                 override fun onDownloadImport() = onImportDownload.run()
 
                                 override fun onFavouriteExport() {
-                                    val file: DocumentFile? = FileHelper.createFileIfNotExist(
-                                        Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname
-                                    )
-                                    if (file != null) {
-                                        val holder = FavouriteHolder(activity)
-                                        FileHelper.writeString(Gson().toJson(holder.favourites), file)
-                                        holder.onDestroy()
-                                        Toast.makeText(activity, "导出收藏夹成功", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(activity, "创建文件失败，请检查下载目录", Toast.LENGTH_SHORT).show()
+                                    runIoTask("正在导出收藏夹…") {
+                                        val msg = try {
+                                            val file: DocumentFile? = FileHelper.createFileIfNotExist(
+                                                Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname
+                                            )
+                                            if (file != null) {
+                                                val holder = FavouriteHolder(activity)
+                                                val ok = try {
+                                                    FileHelper.writeString(Gson().toJson(holder.favourites), file)
+                                                } finally {
+                                                    holder.onDestroy()
+                                                }
+                                                if (ok) "导出收藏夹成功" else "写入收藏夹备份失败"
+                                            } else {
+                                                "创建文件失败，请检查下载目录"
+                                            }
+                                        } catch (e: Exception) {
+                                            "导出收藏夹失败"
+                                        }
+                                        postUi { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
                                     }
                                 }
 
                                 override fun onFavouriteImport() {
-                                    val json = FileHelper.readString(
-                                        Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname
-                                    )
-                                    if (json == null) {
-                                        Toast.makeText(activity, "未在下载目录中找到收藏夹备份", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        try {
-                                            val type = object : TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<LocalCollection>>>>() {}.type
-                                            val favGroups: List<Pair<CollectionGroup, List<LocalCollection>>> = Gson().fromJson(json, type)
-                                            val holder = FavouriteHolder(activity)
-                                            for (pair in favGroups) {
-                                                var group = holder.getGroupByTitle(pair.first.title)
-                                                if (group == null) {
-                                                    group = pair.first
-                                                    group.gid = holder.addFavGroup(group)
-                                                }
-                                                for (col in pair.second) {
-                                                    col.gid = group.gid
-                                                    holder.addFavourite(col)
+                                    runIoTask("正在导入收藏夹…") {
+                                        val msg = try {
+                                            val json = FileHelper.readString(
+                                                Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname
+                                            )
+                                            if (json.isNullOrEmpty()) {
+                                                "未在下载目录中找到收藏夹备份"
+                                            } else {
+                                                val type = object : TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<LocalCollection>>>>() {}.type
+                                                val favGroups: List<Pair<CollectionGroup, List<LocalCollection>>>? = Gson().fromJson(json, type)
+                                                if (favGroups == null) {
+                                                    "收藏夹备份内容为空"
+                                                } else {
+                                                    val holder = FavouriteHolder(activity)
+                                                    try {
+                                                        for (pair in favGroups) {
+                                                            val srcGroup = pair?.first ?: continue
+                                                            var group = holder.getGroupByTitle(srcGroup.title)
+                                                            if (group == null) {
+                                                                group = srcGroup
+                                                                group.gid = holder.addFavGroup(group)
+                                                            }
+                                                            val list = pair.second ?: continue
+                                                            for (col in list) {
+                                                                if (col == null) continue
+                                                                col.gid = group.gid
+                                                                holder.addFavourite(col)
+                                                            }
+                                                        }
+                                                    } finally {
+                                                        holder.onDestroy()
+                                                    }
+                                                    "导入收藏夹成功"
                                                 }
                                             }
-                                            holder.onDestroy()
-                                            Toast.makeText(activity, "导入收藏夹成功", Toast.LENGTH_SHORT).show()
                                         } catch (e: Exception) {
-                                            Toast.makeText(activity, "导入收藏夹失败", Toast.LENGTH_SHORT).show()
+                                            "导入收藏夹失败"
                                         }
+                                        postUi { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
                                     }
                                 }
 
@@ -291,10 +371,7 @@ object SettingsMainHost {
                                 }
 
                                 override fun onCleanCache() {
-                                    // Clear Coil (what the Compose UI actually
-                                    // uses) as well as legacy Fresco, off the
-                                    // main thread; DiskCache.clear() does IO.
-                                    Thread {
+                                    runIoTask {
                                         try {
                                             val loader = SingletonImageLoader.get(activity)
                                             loader.diskCache?.clear()
@@ -305,27 +382,47 @@ object SettingsMainHost {
                                             Fresco.getImagePipeline().clearMemoryCaches()
                                         } catch (_: Throwable) {}
                                         frescoCacheBytes = -1L
-                                        activity.runOnUiThread {
+                                        coilCacheBytes = -1L
+                                        postUi {
                                             Toast.makeText(activity, "缓存清理成功", Toast.LENGTH_SHORT).show()
-                                            refresh()
+                                            refresh(recheckStorage = true)
                                         }
-                                    }.start()
+                                    }
                                 }
 
                                 override fun onBackup() {
-                                    val msg = DataBackup().DoBackup()
-                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                    runIoTask("正在备份…") {
+                                        val msg = DataBackup().DoBackup()
+                                        postUi { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                                    }
                                 }
 
                                 override fun onRestore() {
-                                    val msg = DataRestore().DoRestore()
-                                    activity.setResult(Activity.RESULT_OK, Intent())
-                                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                                    activity.finish()
+                                    runIoTask("正在恢复备份…") {
+                                        val msg = DataRestore().DoRestore()
+                                        postUi {
+                                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                            if (msg.contains("还原成功")) {
+                                                activity.setResult(Activity.RESULT_OK, Intent())
+                                                activity.finish()
+                                            } else {
+                                                refresh(recheckStorage = true)
+                                            }
+                                        }
+                                    }
                                 }
 
                                 override fun onWebDavConfig(url: String, user: String, pass: String) {
-                                    val e = webDavPrefs.edit().putString("url", url).putString("user", user)
+                                    val trimmedUrl = url.trim()
+                                    if (trimmedUrl.isEmpty()) {
+                                        Toast.makeText(activity, "请输入 WebDAV 地址", Toast.LENGTH_SHORT).show()
+                                        return
+                                    }
+                                    if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
+                                        Toast.makeText(activity, "WebDAV 地址需以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
+                                        return
+                                    }
+                                    val e = webDavPrefs.edit().putString("url", trimmedUrl).putString("user", user.trim())
                                     if (pass.isNotEmpty()) e.putString("pass", pass)
                                     e.apply()
                                     Toast.makeText(activity, "WebDAV 已绑定", Toast.LENGTH_SHORT).show()
@@ -338,17 +435,12 @@ object SettingsMainHost {
                                         Toast.makeText(activity, "请先绑定 WebDAV", Toast.LENGTH_SHORT).show()
                                         return
                                     }
-                                    Toast.makeText(activity, "正在备份到 WebDAV…", Toast.LENGTH_SHORT).show()
-                                    Thread {
-                                        val msg = WebDavBackup.upload(
-                                            url,
-                                            webDavPrefs.getString("user", "") ?: "",
-                                            webDavPrefs.getString("pass", "") ?: "",
-                                        )
-                                        activity.runOnUiThread {
-                                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                                        }
-                                    }.start()
+                                    val user = webDavPrefs.getString("user", "") ?: ""
+                                    val pass = webDavPrefs.getString("pass", "") ?: ""
+                                    runIoTask("正在备份到 WebDAV…") {
+                                        val msg = WebDavBackup.upload(url, user, pass)
+                                        postUi { Toast.makeText(activity, msg, Toast.LENGTH_LONG).show() }
+                                    }
                                 }
 
                                 override fun onWebDavRestore() {
@@ -357,22 +449,19 @@ object SettingsMainHost {
                                         Toast.makeText(activity, "请先绑定 WebDAV", Toast.LENGTH_SHORT).show()
                                         return
                                     }
-                                    Toast.makeText(activity, "正在从 WebDAV 恢复…", Toast.LENGTH_SHORT).show()
-                                    Thread {
-                                        val msg = WebDavBackup.downloadAndRestore(
-                                            url,
-                                            webDavPrefs.getString("user", "") ?: "",
-                                            webDavPrefs.getString("pass", "") ?: "",
-                                            webDavPrefs.getInt("strategy", 0) == 1,
-                                        )
-                                        activity.runOnUiThread {
+                                    val user = webDavPrefs.getString("user", "") ?: ""
+                                    val pass = webDavPrefs.getString("pass", "") ?: ""
+                                    val overwrite = webDavPrefs.getInt("strategy", 0) == 1
+                                    runIoTask("正在从 WebDAV 恢复…") {
+                                        val msg = WebDavBackup.downloadAndRestore(url, user, pass, overwrite)
+                                        postUi {
                                             Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                                             if (msg == "恢复成功") {
                                                 activity.setResult(Activity.RESULT_OK, Intent())
                                                 activity.finish()
                                             }
                                         }
-                                    }.start()
+                                    }
                                 }
 
                                 override fun onRestoreStrategyChange(index: Int) {

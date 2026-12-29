@@ -149,6 +149,7 @@ public class LockActivity extends AppCompatActivity {
                     new BiometricAuthHelper.AuthCallback() {
                         @Override
                         public void onSucceeded() {
+                            biometricCancelSignal = null;
                             if (!success) {
                                 onSuccessUnlock();
                             }
@@ -163,6 +164,7 @@ public class LockActivity extends AppCompatActivity {
 
                         @Override
                         public void onCanceled() {
+                            biometricCancelSignal = null;
                             if (!success && isFingerprintOnly) {
                                 setFingerprintButtonsVisible(true);
                                 stateHolder.setMessage("已取消，点「解锁」重试");
@@ -171,6 +173,7 @@ public class LockActivity extends AppCompatActivity {
 
                         @Override
                         public void onError(String message) {
+                            biometricCancelSignal = null;
                             if (!success && isFingerprintOnly) {
                                 setFingerprintButtonsVisible(true);
                                 showErrorMessage(message, false);
@@ -195,6 +198,9 @@ public class LockActivity extends AppCompatActivity {
             } catch (Throwable ignored) {
             }
             biometricCancelSignal = null;
+            if (!success && isFingerprintOnly && !isFinishing() && !isDestroyed()) {
+                setFingerprintButtonsVisible(true);
+            }
         }
     }
 

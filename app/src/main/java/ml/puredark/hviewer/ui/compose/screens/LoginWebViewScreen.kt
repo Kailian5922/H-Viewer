@@ -134,7 +134,27 @@ fun LoginWebViewScreen(
                                     request: WebResourceRequest?,
                                 ): Boolean {
                                     request?.url?.let { host.loadUrl(it.toString()) }
+                                    v?.post {
+                                        try {
+                                            v.stopLoading()
+                                            v.destroy()
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
                                     return true
+                                }
+
+                                override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                    if (!url.isNullOrEmpty()) {
+                                        host.loadUrl(url)
+                                    }
+                                    v?.post {
+                                        try {
+                                            v.stopLoading()
+                                            v.destroy()
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
                                 }
                             }
                             transport.webView = popup
@@ -156,6 +176,15 @@ fun LoginWebViewScreen(
                     }
                     onWebViewReady(this)
                     loadUrl(loginUrl)
+                }
+            },
+            onRelease = { wv ->
+                try {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.removeAllViews()
+                    wv.destroy()
+                } catch (_: Throwable) {
                 }
             },
         )

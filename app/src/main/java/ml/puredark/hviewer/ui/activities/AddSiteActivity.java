@@ -23,8 +23,13 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
+import ml.puredark.hviewer.beans.SiteGroup;
 import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
@@ -36,13 +41,13 @@ public class AddSiteActivity extends BaseActivity {
 
     private SiteEditorComposeHost.Controller composeController;
     private SiteHolder siteHolder;
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private boolean submitting = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        siteHolder = new SiteHolder(this);
         composeController = new SiteEditorComposeHost.Controller(this, false, "添加站点");
-        composeController.setGroups(siteHolder.getGroups());
         composeController.attach(new SiteEditorComposeHost.Callbacks() {
             @Override
             public void onBack() {
@@ -56,10 +61,7 @@ public class AddSiteActivity extends BaseActivity {
 
             @Override
             public void onParseJson(String json) {
-                Site newSite = parseSite(json);
-                if (newSite == null) return;
-                composeController.fillFromSite(newSite);
-                composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+                parseAndFillAsync(json);
             }
 
             @Override
@@ -78,6 +80,32 @@ public class AddSiteActivity extends BaseActivity {
             @Override
             public void onSaveQr(Bitmap bitmap) {
             }
+        });
+
+        ioExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            siteHolder = new SiteHolder(getApplicationContext());
+            final List<SiteGroup> groups = siteHolder.getGroups();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && composeController != null && groups != null) {
+                    composeController.setGroups(groups);
+                }
+            });
+        });
+    }
+
+    private void parseAndFillAsync(final String json) {
+        if (ioExecutor.isShutdown()) return;
+        ioExecutor.execute(() -> {
+            final Site newSite = parseSite(json);
+            if (newSite == null || isFinishing() || isDestroyed()) return;
+            final SiteEditorComposeHost.SiteJsonFields fields = composeController.prepareSiteJson(newSite);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && composeController != null) {
+                    composeController.applyPreparedSite(newSite, fields);
+                    composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+                }
+            });
         });
     }
 
@@ -188,6 +216,13 @@ public class AddSiteActivity extends BaseActivity {
         scanWatchdog = null;
     }
 
+    private void clearResumeGrace() {
+        if (resumeGrace != null) {
+            scanHandler.removeCallbacks(resumeGrace);
+            resumeGrace = null;
+        }
+    }
+
     private void startGoogleScan(GmsBarcodeScanner scanner) {
         googleScanLaunched = true;
         googlePausedDuringScan = false;
@@ -195,15 +230,6 @@ public class AddSiteActivity extends BaseActivity {
         // foreground re-lock; that covers the page the result lands on.
         PrivacyGuard.suppressNextRelock();
         scanLog("startScan after " + (System.currentTimeMillis() - scanStartedAt) + "ms");
-        // On this device startScan's task can stay pending with no scanner
-        // UI ever appearing (module reports available, nothing opens, no
-        // callback). The old 30s watchdog made that look like a dead tap:
-        // a second tap only toasted "请稍候". A real scanner UI pauses this
-        // activity within a second, so: still resumed after 4s means Google
-        // never took over -> fall back to the bundled scanner right away.
-        // If we did pause, the UI (or a transparent Play activity) is up;
-        // onResume then decides (see resume grace below), with a 180s
-        // absolute reset so scanInProgress can never stick forever.
         armScanWatchdog(4000, () -> {
             if (!googlePhase) return;
             if (resumed) {
@@ -222,6 +248,7 @@ public class AddSiteActivity extends BaseActivity {
                     scanLog("google success");
                     if (!googlePhase) return; // fallback already took over
                     disarmScanWatchdog();
+                    clearResumeGrace();
                     googleScanLaunched = false;
                     googlePhase = false;
                     scanInProgress = false;
@@ -236,12 +263,14 @@ public class AddSiteActivity extends BaseActivity {
                     scanLog("google canceled");
                     if (!googlePhase) return;
                     disarmScanWatchdog();
+                    clearResumeGrace();
                     googleScanLaunched = false;
                     googlePhase = false;
                     scanInProgress = false;
                 })
                 .addOnFailureListener(e -> {
                     scanLog("google failed: " + e);
+                    clearResumeGrace();
                     if (googlePhase) fallbackScan("Google 扫码失败，改用内置扫码");
                 });
     }
@@ -249,7 +278,7 @@ public class AddSiteActivity extends BaseActivity {
     private void fallbackScan(String message) {
         if (!scanInProgress) return;
         disarmScanWatchdog();
-        if (resumeGrace != null) scanHandler.removeCallbacks(resumeGrace);
+        clearResumeGrace();
         googleScanLaunched = false;
         googlePhase = false;
         if (isFinishing() || isDestroyed() || !resumed) {
@@ -293,13 +322,8 @@ public class AddSiteActivity extends BaseActivity {
         super.onResume();
         resumed = true;
         if (googleScanLaunched && googlePausedDuringScan && scanInProgress) {
-            // We paused for the Google scanner and came back. A real result
-            // or cancel callback lands within moments of resume; if nothing
-            // arrives in 1s, the Play activity came and went without ever
-            // showing UI or completing the task (the stuck state she hit:
-            // back on this page, every tap toasting "请稍候"). Fall back.
             scanLog("resumed after google pause, 1s grace for callback");
-            if (resumeGrace != null) scanHandler.removeCallbacks(resumeGrace);
+            clearResumeGrace();
             resumeGrace = () -> {
                 if (googlePhase && googleScanLaunched && scanInProgress && resumed) {
                     scanLog("no google callback after resume, fallback");
@@ -324,37 +348,47 @@ public class AddSiteActivity extends BaseActivity {
     @Override
     public void onDestroy() {
         disarmScanWatchdog();
-        if (resumeGrace != null) scanHandler.removeCallbacks(resumeGrace);
+        clearResumeGrace();
+        scanHandler.removeCallbacksAndMessages(null);
+        if (!ioExecutor.isShutdown()) {
+            ioExecutor.execute(() -> {
+                if (siteHolder != null) {
+                    siteHolder.onDestroy();
+                    siteHolder = null;
+                }
+            });
+            ioExecutor.shutdown();
+        }
         super.onDestroy();
     }
 
     private void handleScannedContent(String contents) {
         if (contents.startsWith("{")) {
-            Site newSite = parseSite(contents);
-            if (newSite == null) return;
-            composeController.fillFromSite(newSite);
-            composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
+            parseAndFillAsync(contents);
             return;
         }
         HViewerHttpClient.get(contents, null, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                final Site newSite = parseSite((String) result);
-                if (newSite == null) return;
-                runOnUiThread(() -> {
-                    composeController.fillFromSite(newSite);
-                    composeController.getMode().setValue(SiteEditorComposeHost.MODE_FORM);
-                });
+                if (isFinishing() || isDestroyed()) return;
+                if (!(result instanceof String)) {
+                    showSnackBar("输入规则格式错误");
+                    return;
+                }
+                parseAndFillAsync((String) result);
             }
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
-                showSnackBar(error.getErrorString());
+                if (!isFinishing() && !isDestroyed() && error != null) {
+                    showSnackBar(error.getErrorString());
+                }
             }
         });
     }
 
-    private void submit(Site newSite) {
+    private void submit(final Site newSite) {
+        if (submitting) return;
         if (newSite == null || newSite.indexUrl == null || newSite.indexUrl.isEmpty()
                 || newSite.indexRule == null) {
             showSnackBar("规则缺少必要参数，请检查");
@@ -365,46 +399,75 @@ public class AddSiteActivity extends BaseActivity {
             return;
         }
 
-        Site existing = siteHolder.getSiteByTitle(newSite.title);
-        if (existing != null) {
-            String oldCookie = existing.cookie;
-            String oldHeader = existing.header;
-            existing.replace(newSite);
-            if (existing.cookie == null || existing.cookie.isEmpty())
-                existing.cookie = oldCookie;
-            if (existing.header == null || existing.header.isEmpty())
-                existing.header = oldHeader;
-            siteHolder.updateSite(existing);
-            siteHolder.deleteDuplicateSites(existing.title, existing.sid);
-            newSite = existing;
-        } else {
-            int sid = siteHolder.addSite(newSite);
-            if (sid < 0) {
-                showSnackBar("插入数据库失败");
-                return;
+        submitting = true;
+        ioExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (siteHolder == null) {
+                siteHolder = new SiteHolder(getApplicationContext());
             }
-            newSite.sid = sid;
-            newSite.index = sid;
-            siteHolder.updateSiteIndex(newSite);
-        }
+            Site target = newSite;
+            Site existing = siteHolder.getSiteByTitle(target.title);
+            if (existing != null) {
+                String oldCookie = existing.cookie;
+                String oldHeader = existing.header;
+                existing.replace(target);
+                if (existing.cookie == null || existing.cookie.isEmpty())
+                    existing.cookie = oldCookie;
+                if (existing.header == null || existing.header.isEmpty())
+                    existing.header = oldHeader;
+                siteHolder.updateSite(existing);
+                siteHolder.deleteDuplicateSites(existing.title, existing.sid);
+                target = existing;
+            } else {
+                int sid = siteHolder.addSite(target);
+                if (sid < 0) {
+                    runOnUiThread(() -> {
+                        submitting = false;
+                        if (!isFinishing() && !isDestroyed()) {
+                            showSnackBar("插入数据库失败");
+                        }
+                    });
+                    return;
+                }
+                target.sid = sid;
+                target.index = sid;
+                siteHolder.updateSiteIndex(target);
+            }
 
-        HViewerApplication.temp = newSite;
-        setResult(RESULT_OK, new Intent());
-        finish();
+            final Site finalSite = target;
+            runOnUiThread(() -> {
+                submitting = false;
+                if (isFinishing() || isDestroyed()) return;
+                HViewerApplication.temp = finalSite;
+                setResult(RESULT_OK, new Intent());
+                finish();
+            });
+        });
     }
 
     private Site parseSite(String json) {
+        if (json == null) {
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) showSnackBar("输入规则格式错误");
+            });
+            return null;
+        }
         try {
             Site site = new Gson().fromJson(json, Site.class);
             if (site == null || site.indexUrl == null || site.indexRule == null ||
                     site.indexRule.item == null || site.indexRule.idCode == null) {
-                showSnackBar("输入的规则缺少信息");
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) showSnackBar("输入的规则缺少信息");
+                });
+                return null;
             }
             return site;
         } catch (JsonSyntaxException e) {
             e.printStackTrace();
             Logger.d("AddSiteActivity", json);
-            showSnackBar("输入规则格式错误");
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) showSnackBar("输入规则格式错误");
+            });
             return null;
         }
     }

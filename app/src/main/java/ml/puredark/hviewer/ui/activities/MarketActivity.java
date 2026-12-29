@@ -4,6 +4,8 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Toast;
 
+import androidx.core.util.Pair;
+
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
@@ -11,9 +13,14 @@ import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.beans.MarketSiteCategory;
 import ml.puredark.hviewer.beans.MarketSource;
@@ -26,6 +33,7 @@ import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.MarketComposeHost;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
+import okhttp3.Call;
 
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.KEY_PREF_MODE_R18_ENABLED;
 
@@ -35,8 +43,13 @@ public class MarketActivity extends BaseActivity {
     private MarketSourceHolder marketSourceHolder;
     private final LinkedHashMap<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> siteCategories = new LinkedHashMap<>();
     private final List<MarketSource> sourceList = new ArrayList<>();
+    private final Map<String, Integer> installedVersions = new ConcurrentHashMap<>();
     private final MarketComposeHost.MarketState marketState = new MarketComposeHost.MarketState();
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private final Gson gson = new Gson();
     private boolean getting = false;
+    private int sourceGeneration = 0;
+    private Call currentSourceCall = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,24 +69,37 @@ public class MarketActivity extends BaseActivity {
                     }
                 },
                 (name, url) -> {
-                    String normalized = url.startsWith("http") ? url : "http://" + url;
-                    MarketSource newSource = new MarketSource(0, name, normalized);
-                    newSource.msid = marketSourceHolder.addSource(newSource);
-                    loadSources(sourceList.size());
+                    final String normalized = url.startsWith("http") ? url : "http://" + url;
+                    bgExecutor.execute(() -> {
+                        if (marketSourceHolder == null || isFinishing() || isDestroyed()) return;
+                        MarketSource newSource = new MarketSource(0, name, normalized);
+                        newSource.msid = marketSourceHolder.addSource(newSource);
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                loadSources(sourceList.size());
+                            }
+                        });
+                    });
                 },
-                source -> {
+                source -> bgExecutor.execute(() -> {
+                    if (marketSourceHolder == null || isFinishing() || isDestroyed()) return;
                     marketSourceHolder.deleteSource(source);
-                    loadSources(0);
-                },
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            loadSources(0);
+                        }
+                    });
+                }),
                 (marketSite, categoryTitle) -> {
                     if (marketSite != null && !getting) {
                         updateSite(marketSite, categoryTitle, false, 0);
                     }
                 },
                 marketSite -> {
-                    Site curr = siteHolder.getSiteByTitle(marketSite.title);
-                    if (curr == null) return "添加";
-                    if (curr.versionCode >= marketSite.versionCode) return "已有";
+                    if (marketSite == null || marketSite.title == null) return "添加";
+                    Integer ver = installedVersions.get(marketSite.title);
+                    if (ver == null) return "添加";
+                    if (ver >= marketSite.versionCode) return "已有";
                     return "更新";
                 }
         );
@@ -82,27 +108,67 @@ public class MarketActivity extends BaseActivity {
     }
 
     private void toast(String msg) {
-        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void loadInstalledVersionsSync() {
+        if (siteHolder == null) return;
+        Map<String, Integer> map = new HashMap<>();
+        List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+        if (groups != null) {
+            for (Pair<SiteGroup, List<Site>> g : groups) {
+                if (g == null || g.second == null) continue;
+                for (Site s : g.second) {
+                    if (s == null || s.title == null) continue;
+                    Integer cur = map.get(s.title);
+                    if (cur == null || s.versionCode > cur) {
+                        map.put(s.title, s.versionCode);
+                    }
+                }
+            }
+        }
+        installedVersions.clear();
+        installedVersions.putAll(map);
     }
 
     private void loadSources(int selected) {
-        sourceList.clear();
-        sourceList.addAll(marketSourceHolder.getMarketSources());
-        sourceList.add(0, new MarketSource(0, "官方市场", UrlConfig.siteSourceUrl));
-        sourceList.add(0, new MarketSource(0, "凯琳市场", UrlConfig.ourMarketUrl));
-        sourceList.add(new MarketSource(-1, "添加来源", ""));
+        if (bgExecutor.isShutdown()) return;
+        marketState.setLoading(true);
+        bgExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed() || marketSourceHolder == null) return;
+            loadInstalledVersionsSync();
+            final List<MarketSource> loaded = new ArrayList<>();
+            List<MarketSource> custom = marketSourceHolder.getMarketSources();
+            if (custom != null) loaded.addAll(custom);
+            loaded.add(0, new MarketSource(0, "官方市场", UrlConfig.siteSourceUrl));
+            loaded.add(0, new MarketSource(0, "凯琳市场", UrlConfig.ourMarketUrl));
+            loaded.add(new MarketSource(-1, "添加来源", ""));
 
-        int safeIdx = Math.min(Math.max(selected, 0), Math.max(sourceList.size() - 2, 0));
-        marketState.updateSources(new ArrayList<>(sourceList), safeIdx);
-        if (safeIdx < sourceList.size() && sourceList.get(safeIdx).msid >= 0) {
-            getSitesFromSource(sourceList.get(safeIdx));
-        }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                sourceList.clear();
+                sourceList.addAll(loaded);
+                int safeIdx = Math.min(Math.max(selected, 0), Math.max(sourceList.size() - 2, 0));
+                marketState.updateSources(new ArrayList<>(sourceList), safeIdx);
+                marketState.notifySitesChanged();
+                if (safeIdx < sourceList.size() && sourceList.get(safeIdx).msid >= 0) {
+                    getSitesFromSource(sourceList.get(safeIdx));
+                } else {
+                    marketState.setLoading(false);
+                }
+            });
+        });
     }
 
-    private void publishCategories() {
-        boolean modeR18Enabled = (boolean) SharedPreferencesUtil.getData(this, KEY_PREF_MODE_R18_ENABLED, false);
+    private List<MarketSiteCategory> buildFilteredCategories(
+            LinkedHashMap<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> map,
+            boolean modeR18Enabled) {
         List<MarketSiteCategory> filtered = new ArrayList<>();
-        for (MarketSiteCategory category : siteCategories.keySet()) {
+        for (MarketSiteCategory category : map.keySet()) {
             if (category.r18 && !modeR18Enabled) continue;
             MarketSiteCategory copy = new MarketSiteCategory();
             copy.cid = category.cid;
@@ -115,113 +181,186 @@ public class MarketActivity extends BaseActivity {
             }
             filtered.add(copy);
         }
-        marketState.updateCategories(filtered);
-        marketState.setLoading(false);
+        return filtered;
     }
 
     public void getSitesFromSource(MarketSource source) {
+        final int gen = ++sourceGeneration;
+        if (currentSourceCall != null) {
+            currentSourceCall.cancel();
+            currentSourceCall = null;
+        }
         siteCategories.clear();
         marketState.updateCategories(new ArrayList<>());
         marketState.setLoading(true);
         Logger.d("MarketActivity", "getSitesFromSource: " + source.jsonUrl);
-        HViewerHttpClient.get(source.jsonUrl, null, new HViewerHttpClient.OnResponseListener() {
+        final boolean modeR18Enabled = Boolean.TRUE.equals(
+                SharedPreferencesUtil.getData(this, KEY_PREF_MODE_R18_ENABLED, false));
+        currentSourceCall = HViewerHttpClient.getCall(source.jsonUrl, null, false, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                if (result == null || "".equals(result)) {
+                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                if (!(result instanceof String) || "".equals(result)) {
                     marketState.setLoading(false);
                     return;
                 }
-                try {
-                    JsonArray siteSources = new JsonParser().parse((String) result).getAsJsonArray();
-                    if (siteSources.size() > 0 && siteSources.get(0).isJsonPrimitive()) {
-                        String[] urls = new String[siteSources.size()];
-                        for (int i = 0; i < siteSources.size(); i++) {
-                            urls[i] = siteSources.get(i).getAsString();
+                final String jsonStr = (String) result;
+                if (bgExecutor.isShutdown()) return;
+                bgExecutor.execute(() -> {
+                    if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                    try {
+                        JsonArray siteSources = JsonParser.parseString(jsonStr).getAsJsonArray();
+                        if (siteSources.size() > 0 && siteSources.get(0).isJsonPrimitive()) {
+                            final String[] urls = new String[siteSources.size()];
+                            for (int i = 0; i < siteSources.size(); i++) {
+                                urls[i] = siteSources.get(i).getAsString();
+                            }
+                            runOnUiThread(() -> {
+                                if (gen == sourceGeneration && !isFinishing() && !isDestroyed()) {
+                                    getSitesFromMutiUrl(urls, new List[urls.length], 0, urls.length, gen, modeR18Enabled);
+                                }
+                            });
+                        } else if (siteSources.size() > 0 && siteSources.get(0).isJsonObject()) {
+                            List<MarketSiteCategory> list = gson.fromJson(jsonStr,
+                                    new TypeToken<List<MarketSiteCategory>>() {}.getType());
+                            final LinkedHashMap<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> merged = new LinkedHashMap<>();
+                            mergeCategoriesInto(merged, list);
+                            final List<MarketSiteCategory> filtered = buildFilteredCategories(merged, modeR18Enabled);
+                            runOnUiThread(() -> {
+                                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                                siteCategories.clear();
+                                siteCategories.putAll(merged);
+                                marketState.updateCategories(filtered);
+                                marketState.setLoading(false);
+                            });
+                        } else {
+                            onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                         }
-                        getSitesFromMutiUrl(urls, new List[urls.length], 0, urls.length);
-                    } else if (siteSources.size() > 0 && siteSources.get(0).isJsonObject()) {
-                        List<MarketSiteCategory> list = new Gson().fromJson((String) result,
-                                new TypeToken<List<MarketSiteCategory>>() {}.getType());
-                        mergeCategories(list);
-                        publishCategories();
-                    } else {
+                    } catch (JsonSyntaxException e) {
+                        onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
+                    } catch (Exception e) {
                         onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                     }
-                } catch (JsonSyntaxException e) {
-                    onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
-                } catch (Exception e) {
-                    onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
-                }
+                });
             }
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
-                marketState.setLoading(false);
-                toast(error.getErrorString());
+                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                runOnUiThread(() -> {
+                    if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                    marketState.setLoading(false);
+                    if (error != null) toast(error.getErrorString());
+                });
             }
         });
     }
 
-    private void mergeCategories(List<MarketSiteCategory> list) {
+    private void mergeCategoriesInto(
+            LinkedHashMap<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> target,
+            List<MarketSiteCategory> list) {
         if (list == null) return;
         for (MarketSiteCategory category : list) {
-            if (!siteCategories.containsKey(category)) {
-                siteCategories.put(category, category.sites);
+            if (category == null) continue;
+            if (!target.containsKey(category)) {
+                target.put(category, category.sites != null ? new ArrayList<>(category.sites) : new ArrayList<>());
             } else {
-                List<MarketSiteCategory.MarketSite> sites = siteCategories.get(category);
+                List<MarketSiteCategory.MarketSite> sites = target.get(category);
                 if (sites != null && category.sites != null) {
                     for (MarketSiteCategory.MarketSite s : category.sites) {
-                        if (!sites.contains(s)) sites.add(s);
+                        if (s != null && !sites.contains(s)) sites.add(s);
                     }
                 }
             }
         }
     }
 
-    public void getSitesFromMutiUrl(String[] sourceUrls, final List<MarketSiteCategory>[] categories, int curr, int total) {
-        HViewerHttpClient.get(sourceUrls[curr], null, new HViewerHttpClient.OnResponseListener() {
+    public void getSitesFromMutiUrl(String[] sourceUrls, final List<MarketSiteCategory>[] categories,
+                                    int curr, int total, final int gen, final boolean modeR18Enabled) {
+        if (sourceUrls == null || curr >= total || gen != sourceGeneration || isFinishing() || isDestroyed()) {
+            return;
+        }
+        currentSourceCall = HViewerHttpClient.getCall(sourceUrls[curr], null, false, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                try {
-                    categories[curr] = new Gson().fromJson((String) result,
-                            new TypeToken<List<MarketSiteCategory>>() {}.getType());
-                    if (curr + 1 < total) {
-                        getSitesFromMutiUrl(sourceUrls, categories, curr + 1, total);
-                    } else {
-                        for (List<MarketSiteCategory> list : categories) {
-                            mergeCategories(list);
-                        }
-                        publishCategories();
-                    }
-                } catch (JsonSyntaxException e) {
+                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                if (!(result instanceof String)) {
                     onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
+                    return;
                 }
+                final String jsonStr = (String) result;
+                if (bgExecutor.isShutdown()) return;
+                bgExecutor.execute(() -> {
+                    if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                    try {
+                        categories[curr] = gson.fromJson(jsonStr,
+                                new TypeToken<List<MarketSiteCategory>>() {}.getType());
+                        if (curr + 1 < total) {
+                            runOnUiThread(() -> {
+                                if (gen == sourceGeneration && !isFinishing() && !isDestroyed()) {
+                                    getSitesFromMutiUrl(sourceUrls, categories, curr + 1, total, gen, modeR18Enabled);
+                                }
+                            });
+                        } else {
+                            final LinkedHashMap<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> merged = new LinkedHashMap<>();
+                            for (List<MarketSiteCategory> list : categories) {
+                                mergeCategoriesInto(merged, list);
+                            }
+                            final List<MarketSiteCategory> filtered = buildFilteredCategories(merged, modeR18Enabled);
+                            runOnUiThread(() -> {
+                                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                                siteCategories.clear();
+                                siteCategories.putAll(merged);
+                                marketState.updateCategories(filtered);
+                                marketState.setLoading(false);
+                            });
+                        }
+                    } catch (JsonSyntaxException e) {
+                        onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
+                    } catch (Exception e) {
+                        onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
+                    }
+                });
             }
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
-                marketState.setLoading(false);
-                toast(error.getErrorString());
+                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                runOnUiThread(() -> {
+                    if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                    marketState.setLoading(false);
+                    if (error != null) toast(error.getErrorString());
+                });
             }
         });
     }
 
     public void showReplaceDialog(final Site currSite, final Site newSite, final int versionCode) {
-        runOnUiThread(() -> marketState.getConfirmRequest().setValue(
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            marketState.getConfirmRequest().setValue(
                 new MarketComposeHost.ConfirmRequest(
                         currSite.title + "：是否直接覆盖同名站点？",
                         "选「添加为新站点」则保留旧站点，另加一个。",
                         "直接覆盖",
                         "添加为新站点",
-                        () -> {
+                        () -> bgExecutor.execute(() -> {
+                            if (siteHolder == null || isFinishing() || isDestroyed()) return;
                             currSite.replace(newSite);
                             currSite.versionCode = versionCode;
                             siteHolder.updateSite(currSite);
-                            toast("站点更新成功！");
-                            setResult(RESULT_OK, new Intent());
-                            marketState.notifySitesChanged();
-                        },
-                        () -> {
+                            if (currSite.title != null) {
+                                installedVersions.put(currSite.title, versionCode);
+                            }
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                toast("站点更新成功！");
+                                setResult(RESULT_OK, new Intent());
+                                marketState.notifySitesChanged();
+                            });
+                        }),
+                        () -> bgExecutor.execute(() -> {
+                            if (siteHolder == null || isFinishing() || isDestroyed()) return;
                             newSite.gid = currSite.gid;
                             int sid = siteHolder.addSite(newSite);
                             if (sid < 0) {
@@ -231,86 +370,152 @@ public class MarketActivity extends BaseActivity {
                             newSite.sid = sid;
                             newSite.index = sid;
                             siteHolder.updateSiteIndex(newSite);
-                            toast("站点添加成功！");
-                            setResult(RESULT_OK, new Intent());
-                            marketState.notifySitesChanged();
+                            if (newSite.title != null) {
+                                Integer cur = installedVersions.get(newSite.title);
+                                if (cur == null || versionCode > cur) {
+                                    installedVersions.put(newSite.title, versionCode);
+                                }
+                            }
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                toast("站点添加成功！");
+                                setResult(RESULT_OK, new Intent());
+                                marketState.notifySitesChanged();
+                            });
                         })));
+        });
     }
 
     public void updateSite(MarketSiteCategory.MarketSite marketSite, String categoryTitle, final boolean silent, final int flatPos) {
-        if (getting) return;
+        if (getting || isFinishing() || isDestroyed()) return;
+        int currentPos = flatPos;
         if (silent) {
-            int cPos = -1, sPos = -1, size = 0;
-            Set<MarketSiteCategory> cats = siteCategories.keySet();
-            int i = 0;
-            for (MarketSiteCategory category : cats) {
-                if (category.sites != null) {
-                    if (size + category.sites.size() > flatPos) {
-                        cPos = i;
-                        sPos = flatPos - size;
-                        categoryTitle = category.title;
-                        marketSite = category.sites.get(sPos);
-                        break;
-                    } else {
-                        size += category.sites.size();
+            while (true) {
+                int cPos = -1, sPos = -1, size = 0;
+                MarketSiteCategory.MarketSite candidate = null;
+                String candidateCat = null;
+                Set<MarketSiteCategory> cats = siteCategories.keySet();
+                int i = 0;
+                for (MarketSiteCategory category : cats) {
+                    if (category.sites != null) {
+                        if (size + category.sites.size() > currentPos) {
+                            cPos = i;
+                            sPos = currentPos - size;
+                            candidateCat = category.title;
+                            candidate = category.sites.get(sPos);
+                            break;
+                        } else {
+                            size += category.sites.size();
+                        }
                     }
+                    i++;
                 }
-                i++;
-            }
-            if (cPos == -1 || sPos == -1 || marketSite == null) {
-                toast("站点全部更新完成！");
-                marketState.notifySitesChanged();
-                return;
-            }
-            Site currSite = siteHolder.getSiteByTitle(marketSite.title);
-            if (currSite == null || currSite.versionCode >= marketSite.versionCode) {
-                updateSite(null, null, true, flatPos + 1);
-                return;
+                if (cPos == -1 || sPos == -1 || candidate == null) {
+                    toast("站点全部更新完成！");
+                    marketState.notifySitesChanged();
+                    return;
+                }
+                Integer cachedVer = candidate.title != null ? installedVersions.get(candidate.title) : null;
+                if (cachedVer == null || cachedVer >= candidate.versionCode) {
+                    currentPos++;
+                    continue;
+                }
+                marketSite = candidate;
+                categoryTitle = candidateCat;
+                break;
             }
         }
         if (marketSite == null) return;
+        final int nextFlatPos = currentPos;
         final String title = categoryTitle == null ? "未分类" : categoryTitle;
         final int versionCode = marketSite.versionCode;
         getting = true;
         HViewerHttpClient.get(marketSite.json, null, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                getting = false;
-                try {
-                    final Site newSite = new Gson().fromJson((String) result, Site.class);
-                    final Site currSite = siteHolder.getSiteByTitle(newSite.title);
-                    if (currSite == null) {
-                        SiteGroup group = siteHolder.getGroupByTitle(title);
-                        newSite.gid = group == null ? siteHolder.addSiteGroup(new SiteGroup(1, title)) : group.gid;
-                        newSite.versionCode = versionCode;
-                        siteHolder.addSite(newSite);
-                        setResult(RESULT_OK, new Intent());
-                        if (!silent) {
-                            toast("站点添加成功！");
-                            marketState.notifySitesChanged();
-                        } else {
-                            updateSite(null, null, true, flatPos + 1);
-                        }
-                    } else if (!silent) {
-                        showReplaceDialog(currSite, newSite, versionCode);
-                    } else {
-                        currSite.replace(newSite);
-                        currSite.versionCode = versionCode;
-                        siteHolder.updateSite(currSite);
-                        setResult(RESULT_OK, new Intent());
-                        updateSite(null, null, true, flatPos + 1);
-                    }
-                } catch (JsonSyntaxException e) {
-                    onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
-                } catch (Exception e) {
-                    onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
+                if (isFinishing() || isDestroyed()) {
+                    getting = false;
+                    return;
                 }
+                if (!(result instanceof String)) {
+                    getting = false;
+                    onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
+                    return;
+                }
+                final String jsonStr = (String) result;
+                if (bgExecutor.isShutdown()) {
+                    getting = false;
+                    return;
+                }
+                bgExecutor.execute(() -> {
+                    if (isFinishing() || isDestroyed() || siteHolder == null) {
+                        runOnUiThread(() -> getting = false);
+                        return;
+                    }
+                    try {
+                        final Site newSite = gson.fromJson(jsonStr, Site.class);
+                        if (newSite == null || newSite.title == null) {
+                            runOnUiThread(() -> {
+                                getting = false;
+                                toast("站点规则解析失败");
+                            });
+                            return;
+                        }
+                        final Site currSite = siteHolder.getSiteByTitle(newSite.title);
+                        if (currSite == null) {
+                            SiteGroup group = siteHolder.getGroupByTitle(title);
+                            newSite.gid = group == null ? siteHolder.addSiteGroup(new SiteGroup(1, title)) : group.gid;
+                            newSite.versionCode = versionCode;
+                            siteHolder.addSite(newSite);
+                            installedVersions.put(newSite.title, versionCode);
+                            runOnUiThread(() -> {
+                                getting = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                setResult(RESULT_OK, new Intent());
+                                if (!silent) {
+                                    toast("站点添加成功！");
+                                    marketState.notifySitesChanged();
+                                } else {
+                                    updateSite(null, null, true, nextFlatPos + 1);
+                                }
+                            });
+                        } else if (!silent) {
+                            runOnUiThread(() -> {
+                                getting = false;
+                                if (!isFinishing() && !isDestroyed()) {
+                                    showReplaceDialog(currSite, newSite, versionCode);
+                                }
+                            });
+                        } else {
+                            currSite.replace(newSite);
+                            currSite.versionCode = versionCode;
+                            siteHolder.updateSite(currSite);
+                            installedVersions.put(currSite.title, versionCode);
+                            runOnUiThread(() -> {
+                                getting = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                setResult(RESULT_OK, new Intent());
+                                updateSite(null, null, true, nextFlatPos + 1);
+                            });
+                        }
+                    } catch (JsonSyntaxException e) {
+                        runOnUiThread(() -> {
+                            getting = false;
+                            onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> {
+                            getting = false;
+                            onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
+                        });
+                    }
+                });
             }
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
                 getting = false;
-                toast(error.getErrorString());
+                if (error != null) toast(error.getErrorString());
             }
         });
     }
@@ -344,8 +549,24 @@ public class MarketActivity extends BaseActivity {
 
     @Override
     public void onDestroy() {
+        sourceGeneration++;
+        if (currentSourceCall != null) {
+            currentSourceCall.cancel();
+            currentSourceCall = null;
+        }
+        if (!bgExecutor.isShutdown()) {
+            bgExecutor.execute(() -> {
+                if (siteHolder != null) {
+                    siteHolder.onDestroy();
+                    siteHolder = null;
+                }
+                if (marketSourceHolder != null) {
+                    marketSourceHolder.onDestroy();
+                    marketSourceHolder = null;
+                }
+            });
+            bgExecutor.shutdown();
+        }
         super.onDestroy();
-        if (siteHolder != null) siteHolder.onDestroy();
-        if (marketSourceHolder != null) marketSourceHolder.onDestroy();
     }
 }

@@ -13,11 +13,16 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Site;
+import ml.puredark.hviewer.beans.SiteGroup;
 import ml.puredark.hviewer.configs.PasteEEConfig;
 import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.download.DownloadManager;
@@ -33,7 +38,9 @@ public class ModifySiteActivity extends BaseActivity {
     private SiteEditorComposeHost.Controller composeController;
     private Site site;
     private boolean isPosting = false;
+    private boolean submitting = false;
     private SiteHolder siteHolder;
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,10 +54,7 @@ public class ModifySiteActivity extends BaseActivity {
             return;
         }
 
-        siteHolder = new SiteHolder(this);
         composeController = new SiteEditorComposeHost.Controller(this, true, "编辑站点");
-        composeController.setGroups(siteHolder.getGroups());
-        composeController.fillFromSite(site);
         composeController.attach(new SiteEditorComposeHost.Callbacks() {
             @Override
             public void onBack() {
@@ -89,81 +93,136 @@ public class ModifySiteActivity extends BaseActivity {
                 saveQrCode(bitmap);
             }
         });
-    }
 
-    private void generateQrCode(Site newSite) {
-        if (isPosting) return;
-        newSite.cookie = null;
-        final String jsonStr = new Gson().toJson(newSite);
-
-        RequestBody requestBody = new FormBody.Builder()
-                .add("key", PasteEEConfig.appkey)
-                .add("description", "")
-                .add("paste", jsonStr)
-                .add("format", "json")
-                .build();
-
-        showSnackBar("正在生成二维码，请稍候");
-        isPosting = true;
-        HViewerHttpClient.get(PasteEEConfig.apiUrl, null, true, requestBody, new HViewerHttpClient.OnResponseListener() {
-            @Override
-            public void onSuccess(String contentType, Object result) {
-                isPosting = false;
-                final String url;
-                try {
-                    JsonObject jsonObject = JsonParser.parseString((String) result).getAsJsonObject();
-                    if (jsonObject.has("status") && "success".equals(jsonObject.get("status").getAsString())) {
-                        url = jsonObject.get("paste").getAsJsonObject().get("raw").getAsString();
-                    } else {
-                        onFailure(null);
-                        return;
-                    }
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    onFailure(null);
-                    return;
+        ioExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            siteHolder = new SiteHolder(getApplicationContext());
+            final List<SiteGroup> groups = siteHolder.getGroups();
+            final SiteEditorComposeHost.SiteJsonFields fields = composeController.prepareSiteJson(site);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && composeController != null) {
+                    if (groups != null) composeController.setGroups(groups);
+                    composeController.applyPreparedSite(site, fields);
                 }
-
-                if (url == null) return;
-                new Thread(() -> {
-                    FileHelper.createFileIfNotExist("temp", DownloadManager.getDownloadPath());
-                    final boolean success = QRCodeUtil.createQRImage(url, 300, 300,
-                            BitmapFactory.decodeResource(getResources(), R.drawable.ic_app_logo),
-                            FileHelper.getFileOutputSteam("temp", DownloadManager.getDownloadPath()));
-                    if (success) {
-                        final Bitmap bmp = BitmapFactory.decodeStream(
-                                FileHelper.getFileInputSteam("temp", DownloadManager.getDownloadPath()));
-                        runOnUiThread(() -> {
-                            if (bmp != null) composeController.showQr(bmp);
-                            else onFailure(null);
-                        });
-                    } else {
-                        runOnUiThread(() -> onFailure(null));
-                    }
-                }).start();
-            }
-
-            @Override
-            public void onFailure(HViewerHttpClient.HttpError error) {
-                isPosting = false;
-                showSnackBar("规则上传失败，无法生成二维码");
-            }
+            });
         });
     }
 
-    private void saveQrCode(Bitmap bitmap) {
-        try {
-            String fileName = FileHelper.filenameFilter(site.title) + ".jpg";
-            DocumentFile documentFile = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "QrCodes");
-            FileHelper.saveBitmapToFile(bitmap, documentFile);
-            showSnackBar("二维码已成功保存到下载目录中");
-        } catch (IOException e) {
-            e.printStackTrace();
-            showSnackBar("二维码保存失败");
-        }
+    private void generateQrCode(Site newSite) {
+        if (isPosting || ioExecutor.isShutdown()) return;
+        newSite.cookie = null;
+        showSnackBar("正在生成二维码，请稍候");
+        isPosting = true;
+        ioExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) {
+                runOnUiThread(() -> isPosting = false);
+                return;
+            }
+            final String jsonStr = new Gson().toJson(newSite);
+            final RequestBody requestBody = new FormBody.Builder()
+                    .add("key", PasteEEConfig.appkey)
+                    .add("description", "")
+                    .add("paste", jsonStr)
+                    .add("format", "json")
+                    .build();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    isPosting = false;
+                    return;
+                }
+                HViewerHttpClient.get(PasteEEConfig.apiUrl, null, true, requestBody, new HViewerHttpClient.OnResponseListener() {
+                    @Override
+                    public void onSuccess(String contentType, Object result) {
+                        isPosting = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        if (!(result instanceof String)) {
+                            onFailure(null);
+                            return;
+                        }
+                        final String url;
+                        try {
+                            JsonObject jsonObject = JsonParser.parseString((String) result).getAsJsonObject();
+                            if (jsonObject.has("status") && "success".equals(jsonObject.get("status").getAsString())) {
+                                url = jsonObject.get("paste").getAsJsonObject().get("raw").getAsString();
+                            } else {
+                                onFailure(null);
+                                return;
+                            }
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                            onFailure(null);
+                            return;
+                        }
+
+                        if (url == null || ioExecutor.isShutdown()) return;
+                        ioExecutor.execute(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            Bitmap logo = null;
+                            Bitmap bmp = null;
+                            try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                                logo = BitmapFactory.decodeResource(getResources(), R.drawable.ic_app_logo);
+                                boolean success = QRCodeUtil.createQRImage(url, 300, 300, logo, baos);
+                                if (success) {
+                                    byte[] bytes = baos.toByteArray();
+                                    bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                                }
+                            } catch (Exception e) {
+                                e.printStackTrace();
+                            } finally {
+                                if (logo != null && !logo.isRecycled()) {
+                                    logo.recycle();
+                                }
+                            }
+                            final Bitmap finalBmp = bmp;
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (finalBmp != null && composeController != null) {
+                                    composeController.showQr(finalBmp);
+                                } else {
+                                    onFailure(null);
+                                }
+                            });
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(HViewerHttpClient.HttpError error) {
+                        isPosting = false;
+                        if (!isFinishing() && !isDestroyed()) {
+                            showSnackBar("规则上传失败，无法生成二维码");
+                        }
+                    }
+                });
+            });
+        });
     }
 
-    private void submit(Site newSite) {
+    private void saveQrCode(final Bitmap bitmap) {
+        if (bitmap == null || ioExecutor.isShutdown()) return;
+        ioExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            boolean ok = false;
+            try {
+                String fileName = FileHelper.filenameFilter(site.title) + ".jpg";
+                DocumentFile documentFile = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "QrCodes");
+                if (documentFile != null) {
+                    FileHelper.saveBitmapToFile(bitmap, documentFile);
+                    ok = true;
+                }
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+            final boolean saved = ok;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    showSnackBar(saved ? "二维码已成功保存到下载目录中" : "二维码保存失败");
+                }
+            });
+        });
+    }
+
+    private void submit(final Site newSite) {
+        if (submitting) return;
         if (newSite == null || newSite.indexUrl == null || newSite.indexUrl.isEmpty()
                 || newSite.indexRule == null) {
             showSnackBar("规则缺少必要参数，请检查");
@@ -174,12 +233,36 @@ public class ModifySiteActivity extends BaseActivity {
             return;
         }
 
-        newSite.sid = site.sid;
-        newSite.index = site.index;
-        HViewerApplication.temp = newSite;
-        siteHolder.updateSite(newSite);
+        submitting = true;
+        ioExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (siteHolder == null) {
+                siteHolder = new SiteHolder(getApplicationContext());
+            }
+            newSite.sid = site.sid;
+            newSite.index = site.index;
+            siteHolder.updateSite(newSite);
+            runOnUiThread(() -> {
+                submitting = false;
+                if (isFinishing() || isDestroyed()) return;
+                HViewerApplication.temp = newSite;
+                setResult(RESULT_OK, new Intent());
+                finish();
+            });
+        });
+    }
 
-        setResult(RESULT_OK, new Intent());
-        finish();
+    @Override
+    public void onDestroy() {
+        if (!ioExecutor.isShutdown()) {
+            ioExecutor.execute(() -> {
+                if (siteHolder != null) {
+                    siteHolder.onDestroy();
+                    siteHolder = null;
+                }
+            });
+            ioExecutor.shutdown();
+        }
+        super.onDestroy();
     }
 }

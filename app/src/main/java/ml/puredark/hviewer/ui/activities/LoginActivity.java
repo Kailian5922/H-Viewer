@@ -2,6 +2,7 @@ package ml.puredark.hviewer.ui.activities;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.Toast;
 
@@ -16,6 +17,8 @@ public class LoginActivity extends BaseActivity {
     private Site site;
     private WebView webView;
     private boolean checking = false;
+    private boolean backing = false;
+    private boolean hintShown = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,7 +48,8 @@ public class LoginActivity extends BaseActivity {
                 () -> {
                     if (checking) {
                         back();
-                    } else {
+                    } else if (!hintShown) {
+                        hintShown = true;
                         Toast.makeText(this, "登录成功后请点击右上角图标进行首页访问测试", Toast.LENGTH_SHORT).show();
                     }
                 },
@@ -55,29 +59,82 @@ public class LoginActivity extends BaseActivity {
         );
     }
 
+    @Override
+    public void onBackPressed() {
+        if (backing) {
+            super.onBackPressed();
+            return;
+        }
+        back();
+    }
+
     void back() {
+        if (backing) return;
+        backing = true;
         // Re-capture at exit: SPA logins set the session cookie via XHR and
         // navigate client-side, so onPageFinished may never fire after the
         // real login cookie lands. Merge current/login/index origins.
-        String fresh = HViewerHttpClient.webViewCookies(
-                webView != null ? webView.getUrl() : null, site.loginUrl, site.indexUrl);
-        if (!fresh.isEmpty())
-            site.cookie = HViewerHttpClient.mergeCookies(site.cookie, fresh);
+        if (site != null) {
+            String currentUrl = null;
+            try {
+                if (webView != null) currentUrl = webView.getUrl();
+            } catch (Throwable ignored) {
+            }
+            String fresh = HViewerHttpClient.webViewCookies(
+                    currentUrl, site.loginUrl, site.indexUrl);
+            if (!fresh.isEmpty())
+                site.cookie = HViewerHttpClient.mergeCookies(site.cookie, fresh);
+            HViewerApplication.temp = site;
+        }
         try {
             android.webkit.CookieManager.getInstance().flush();
         } catch (Throwable ignored) {
         }
-        HViewerApplication.temp = site;
         Intent intent = new Intent();
         setResult(RESULT_OK, intent);
-        onBackPressed();
+        super.onBackPressed();
     }
 
     void check() {
         if (checking || webView == null)
             return;
+        if (site == null || site.indexUrl == null || site.indexUrl.isEmpty()) {
+            Toast.makeText(this, "没有定义首页地址", Toast.LENGTH_SHORT).show();
+            back();
+            return;
+        }
         checking = true;
         Toast.makeText(this, "正在打开首页，成功自动返回主界面", Toast.LENGTH_SHORT).show();
         webView.loadUrl(site.indexUrl.replaceAll("\\{[^}]*\\}", "1"));
+    }
+
+    @Override
+    public void onPause() {
+        if (webView != null) webView.onPause();
+        super.onPause();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (webView != null) webView.onResume();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.loadUrl("about:blank");
+                if (webView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.removeAllViews();
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
+            webView = null;
+        }
+        super.onDestroy();
     }
 }

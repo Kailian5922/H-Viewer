@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Collection;
@@ -57,12 +59,14 @@ public class MultiSearchActivity extends BaseActivity {
     private static final int STATE_TIMEOUT = 3;
 
     private MultiSearchComposeHost.Controller composeController;
-    private SiteHolder siteHolder;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService parseExecutor = Executors.newFixedThreadPool(4);
 
     private final List<Site> allSites = new ArrayList<>();
     private final Set<Integer> selectedSids = new HashSet<>();
     private int selectedSort = 0;
+    private boolean sitesLoaded = false;
+    private String pendingKeyword = null;
     private boolean showingResult = false;
     private int generation = 0;
     private String currKeyword = "";
@@ -80,7 +84,6 @@ public class MultiSearchActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        siteHolder = new SiteHolder(this);
         composeController = new MultiSearchComposeHost.Controller(this);
         composeController.attach(new MultiSearchComposeHost.Callbacks() {
             @Override
@@ -125,19 +128,26 @@ public class MultiSearchActivity extends BaseActivity {
             }
         });
 
-        initFilterPanel();
-
         String keyword = getIntent().getStringExtra(EXTRA_KEYWORD);
         if (!TextUtils.isEmpty(keyword)) {
+            pendingKeyword = keyword;
             composeController.getKeyword().setValue(keyword);
-            startSearch(keyword);
+            showingResult = true;
+            composeController.getShowingResult().setValue(true);
+            composeController.getSearching().setValue(true);
         }
+
+        initFilterPanel();
     }
 
     @Override
     public void onBackPressed() {
         if (showingResult) {
             showingResult = false;
+            pendingKeyword = null;
+            generation++;
+            cancelPending();
+            composeController.getSearching().setValue(false);
             composeController.getShowingResult().setValue(false);
             syncHistoryUi();
             return;
@@ -146,28 +156,53 @@ public class MultiSearchActivity extends BaseActivity {
     }
 
     private void initFilterPanel() {
-        allSites.addAll(loadSearchableSites());
-        String saved = (String) SharedPreferencesUtil.getData(this, PREF_SELECTED, "");
-        if (saved != null && !saved.isEmpty()) {
-            for (String part : saved.split(",")) {
-                try {
-                    selectedSids.add(Integer.parseInt(part.trim()));
-                } catch (NumberFormatException ignored) {
-                }
-            }
+        final String saved = (String) SharedPreferencesUtil.getData(this, PREF_SELECTED, "");
+        final int extraSid = getIntent().getIntExtra(EXTRA_SID, -1);
+        int sort = 0;
+        Object sortObj = SharedPreferencesUtil.getData(this, PREF_SORT, 0);
+        if (sortObj instanceof Integer) {
+            sort = (Integer) sortObj;
         }
-        int extraSid = getIntent().getIntExtra(EXTRA_SID, -1);
-        if (selectedSids.isEmpty() && extraSid >= 0) selectedSids.add(extraSid);
-        if (selectedSids.isEmpty()) {
-            for (Site site : allSites) selectedSids.add(site.sid);
-        }
-        selectedSort = (Integer) SharedPreferencesUtil.getData(this, PREF_SORT, 0);
-        if (selectedSort < 0 || selectedSort >= SORTS.length) selectedSort = 0;
-
-        composeController.setSites(allSites, selectedSids);
-        syncSortUi();
+        if (sort < 0 || sort >= SORTS.length) sort = 0;
+        final int initialSort = sort;
         syncHistoryUi();
-        fetchHotSearch();
+
+        parseExecutor.execute(() -> {
+            final int[] skipped = new int[1];
+            final List<Site> loaded = loadSearchableSites(skipped);
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                allSites.clear();
+                allSites.addAll(loaded);
+                skippedJsSites = skipped[0];
+
+                selectedSids.clear();
+                if (saved != null && !saved.isEmpty()) {
+                    for (String part : saved.split(",")) {
+                        try {
+                            selectedSids.add(Integer.parseInt(part.trim()));
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+                if (selectedSids.isEmpty() && extraSid >= 0) selectedSids.add(extraSid);
+                if (selectedSids.isEmpty()) {
+                    for (Site site : allSites) selectedSids.add(site.sid);
+                }
+                selectedSort = initialSort;
+                sitesLoaded = true;
+
+                composeController.setSites(allSites, selectedSids);
+                syncSortUi();
+                fetchHotSearch();
+
+                String kw = pendingKeyword;
+                pendingKeyword = null;
+                if (!TextUtils.isEmpty(kw) && showingResult) {
+                    startSearch(kw);
+                }
+            });
+        });
     }
 
     private void saveSelection() {
@@ -216,16 +251,17 @@ public class MultiSearchActivity extends BaseActivity {
                 break;
             }
         }
-        if (hotSite == null) return;
+        if (hotSite == null || TextUtils.isEmpty(hotSite.indexUrl)) return;
         Uri uri = Uri.parse(hotSite.indexUrl);
         if (uri.getScheme() == null || uri.getHost() == null) return;
         String url = uri.getScheme() + "://" + uri.getHost() + "/top-search/";
         HViewerHttpClient.get(url, null, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                if (!(result instanceof String)) return;
+                if (!(result instanceof String) || isFinishing() || isDestroyed()) return;
                 final String html = (String) result;
-                new Thread(() -> {
+                if (parseExecutor.isShutdown()) return;
+                parseExecutor.execute(() -> {
                     try {
                         Document doc = Jsoup.parse(html);
                         Elements links = doc.select("table a[href]");
@@ -240,12 +276,16 @@ public class MultiSearchActivity extends BaseActivity {
                             if (words.size() >= 24) break;
                         }
                         if (!words.isEmpty()) {
-                            mainHandler.post(() -> composeController.setHotWords(words));
+                            mainHandler.post(() -> {
+                                if (!isFinishing() && !isDestroyed() && composeController != null) {
+                                    composeController.setHotWords(words);
+                                }
+                            });
                         }
                     } catch (Exception e) {
                         e.printStackTrace();
                     }
-                }).start();
+                });
             }
 
             @Override
@@ -255,6 +295,7 @@ public class MultiSearchActivity extends BaseActivity {
     }
 
     private String applySort(Site site, String url) {
+        if (url == null) return null;
         if (!supportsSort(site) || selectedSort == 0 && !url.contains("orderby"))
             return url;
         String orderby = SORTS[selectedSort][1];
@@ -272,24 +313,31 @@ public class MultiSearchActivity extends BaseActivity {
         return url;
     }
 
-    private List<Site> loadSearchableSites() {
+    private List<Site> loadSearchableSites(int[] skippedOut) {
         List<Site> sites = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        skippedJsSites = 0;
-        for (Pair<SiteGroup, List<Site>> group : siteHolder.getSites()) {
-            if (group.second == null) continue;
-            for (Site site : group.second) {
-                if (site == null || TextUtils.isEmpty(site.searchUrl)) continue;
-                if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
-                    skippedJsSites++;
-                    continue;
+        int skipped = 0;
+        SiteHolder holder = null;
+        try {
+            holder = new SiteHolder(getApplicationContext());
+            for (Pair<SiteGroup, List<Site>> group : holder.getSites()) {
+                if (group == null || group.second == null) continue;
+                for (Site site : group.second) {
+                    if (site == null || TextUtils.isEmpty(site.searchUrl)) continue;
+                    if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
+                        skipped++;
+                        continue;
+                    }
+                    if (!seen.add(site.title + "|" + site.searchUrl)) continue;
+                    if (site.flag != null)
+                        site.flag = site.flag.replace(Site.FLAG_PRELOAD_GALLERY, "");
+                    sites.add(site);
                 }
-                if (!seen.add(site.title + "|" + site.searchUrl)) continue;
-                if (site.flag != null)
-                    site.flag = site.flag.replace(Site.FLAG_PRELOAD_GALLERY, "");
-                sites.add(site);
             }
+        } finally {
+            if (holder != null) holder.onDestroy();
         }
+        if (skippedOut != null && skippedOut.length > 0) skippedOut[0] = skipped;
         return sites;
     }
 
@@ -318,6 +366,14 @@ public class MultiSearchActivity extends BaseActivity {
             Toast.makeText(this, "输入关键词", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!sitesLoaded) {
+            pendingKeyword = keyword;
+            composeController.getKeyword().setValue(keyword);
+            showingResult = true;
+            composeController.getShowingResult().setValue(true);
+            composeController.getSearching().setValue(true);
+            return;
+        }
         currKeyword = keyword;
         composeController.getKeyword().setValue(keyword);
         final int gen = ++generation;
@@ -327,7 +383,7 @@ public class MultiSearchActivity extends BaseActivity {
         composeController.getEmptyText().setValue("");
 
         List<Site> sites = new ArrayList<>();
-        for (Site site : loadSearchableSites()) {
+        for (Site site : allSites) {
             if (selectedSids.contains(site.sid)) sites.add(site);
         }
         showingResult = true;
@@ -356,41 +412,58 @@ public class MultiSearchActivity extends BaseActivity {
 
         for (final SiteState state : states) {
             final Site site = state.site;
-            final String url = applySort(site, site.getListUrl(site.searchUrl, parseStartPage(site.searchUrl), encoded, null));
+            int startPage = parseStartPage(site.searchUrl);
+            String rawListUrl = site.getListUrl(site.searchUrl, startPage, encoded, null);
+            final String url = applySort(site, rawListUrl);
+            if (TextUtils.isEmpty(url)) {
+                markFinished(gen, state, STATE_FAILED, null);
+                continue;
+            }
             Logger.d("MultiSearch", site.title + " -> " + url);
             boolean post = site.hasFlag(Site.FLAG_POST_INDEX) || site.hasFlag(Site.FLAG_POST_ALL);
+            if (post && !url.contains("?") && Site.getJsonParams(site.searchUrl, startPage, encoded, null) == null) {
+                post = false;
+            }
             Call call = HViewerHttpClient.getCall(url, site.getHeaders(), post,
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, Object result) {
-                            if (gen != generation || state.status != STATE_PENDING) return;
+                            if (isFinishing() || isDestroyed() || gen != generation || state.status != STATE_PENDING)
+                                return;
                             if (!(result instanceof String)) {
                                 markFinished(gen, state, STATE_FAILED, null);
                                 return;
                             }
                             final String html = (String) result;
-                            new Thread(() -> {
+                            if (parseExecutor.isShutdown()) return;
+                            parseExecutor.execute(() -> {
+                                if (gen != generation || isFinishing() || isDestroyed()) return;
                                 List<LocalCollection> parsed = new ArrayList<>();
                                 try {
                                     Rule rule = (site.searchRule != null && site.searchRule.item != null)
                                             ? site.searchRule : site.indexRule;
-                                    List<Collection> collections =
-                                            RuleParser.getCollections(new ArrayList<>(), html, rule, url);
-                                    Set<String> seenIds = new HashSet<>();
-                                    for (Collection c : collections) {
-                                        if (TextUtils.isEmpty(c.idCode) || !seenIds.add(c.idCode))
-                                            continue;
-                                        c.category = site.title
-                                                + (TextUtils.isEmpty(c.category) ? "" : " · " + c.category);
-                                        c.cid = site.sid * 1000 + parsed.size() + 1;
-                                        parsed.add(new LocalCollection(c, site));
-                                        if (parsed.size() >= MAX_RESULTS_PER_SITE) break;
+                                    if (rule != null && rule.item != null
+                                            && (!TextUtils.isEmpty(rule.item.selector) || !TextUtils.isEmpty(rule.item.path))) {
+                                        List<Collection> collections =
+                                                RuleParser.getCollections(new ArrayList<>(), html, rule, url);
+                                        if (collections != null) {
+                                            Set<String> seenIds = new HashSet<>();
+                                            for (Collection c : collections) {
+                                                if (c == null || TextUtils.isEmpty(c.idCode) || !seenIds.add(c.idCode))
+                                                    continue;
+                                                c.category = site.title
+                                                        + (TextUtils.isEmpty(c.category) ? "" : " · " + c.category);
+                                                c.cid = site.sid * 1000 + parsed.size() + 1;
+                                                parsed.add(new LocalCollection(c, site));
+                                                if (parsed.size() >= MAX_RESULTS_PER_SITE) break;
+                                            }
+                                        }
                                     }
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
                                 mainHandler.post(() -> markFinished(gen, state, STATE_DONE, parsed));
-                            }).start();
+                            });
                         }
 
                         @Override
@@ -411,12 +484,14 @@ public class MultiSearchActivity extends BaseActivity {
     }
 
     private void markFinished(int gen, SiteState state, int status, List<LocalCollection> results) {
-        if (gen != generation || state.status != STATE_PENDING) return;
+        if (isFinishing() || isDestroyed() || gen != generation || state.status != STATE_PENDING) return;
         state.status = status;
         if (state.timeoutRunnable != null)
             mainHandler.removeCallbacks(state.timeoutRunnable);
-        if (results != null) state.results = results;
-        rebuildList();
+        if (results != null && !results.isEmpty()) {
+            state.results = results;
+            rebuildList();
+        }
         updateStatus();
     }
 
@@ -461,7 +536,8 @@ public class MultiSearchActivity extends BaseActivity {
     public void onDestroy() {
         generation++;
         cancelPending();
-        if (siteHolder != null) siteHolder.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
+        parseExecutor.shutdownNow();
         super.onDestroy();
     }
 }

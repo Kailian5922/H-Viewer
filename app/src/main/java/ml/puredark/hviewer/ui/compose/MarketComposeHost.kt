@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -115,7 +115,6 @@ object MarketComposeHost {
             val selectedSourceIdx = state.selectedSourceIndex.intValue
             val categories = state.categories.value
             val loading = state.loading.value
-            val nonce = state.versionNonce.intValue
 
             var sourceMenuExpanded by remember { mutableStateOf(false) }
             var showAddSource by remember { mutableStateOf(false) }
@@ -305,7 +304,13 @@ object MarketComposeHost {
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(sites, key = { "${category.title}_${it.title}_${it.versionCode}_$nonce" }) { site ->
+                                itemsIndexed(
+                                    items = sites,
+                                    key = { idx, site -> "${category.title}_${idx}_${site.title}_${site.versionCode}" },
+                                    contentType = { _, _ -> "market_site" },
+                                ) { _, site ->
+                                    @Suppress("UNUSED_VARIABLE")
+                                    val nonceTick = state.versionNonce.intValue
                                     val status = getSiteStatus.getStatus(site)
                                     Surface(
                                         shape = RoundedCornerShape(20.dp),

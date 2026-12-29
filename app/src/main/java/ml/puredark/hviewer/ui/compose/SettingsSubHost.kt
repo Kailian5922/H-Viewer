@@ -8,12 +8,16 @@ import android.content.Intent
 import android.net.Uri
 import android.text.TextUtils
 import android.widget.Toast
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import ml.puredark.hviewer.HViewerApplication
 import ml.puredark.hviewer.ui.activities.SetPatternActivity
 import ml.puredark.hviewer.ui.activities.SetPinActivity
@@ -53,6 +57,19 @@ object SettingsSubHost {
                     val p = SharedPreferencesUtil.getData(activity, LockMethodFragment.KEY_PREF_PIN_LOCK, "") as? String
                     hasPin = !TextUtils.isEmpty(p)
                     fpEnabled = LockMethodFragment.isFingerprintEnabled(activity)
+                    relockOnReturn = ml.puredark.hviewer.ui.PrivacyGuard.isRelockEnabled(activity)
+                    secureScreen = ml.puredark.hviewer.ui.PrivacyGuard.isSecureScreenEnabled(activity)
+                }
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            refresh()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
                 HViewerTheme {

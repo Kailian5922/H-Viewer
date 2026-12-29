@@ -152,6 +152,8 @@ public class SettingFragment extends PreferenceFragment
     }
 
     private ml.puredark.hviewer.ui.compose.SettingsMainHost.Controller composeController;
+    private final java.util.concurrent.ExecutorService ioExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
 
     @Override
     public void onCreate(final Bundle savedInstanceState) {
@@ -854,15 +856,23 @@ public class SettingFragment extends PreferenceFragment
                         activity.showSnackBar(urls.size() > 1
                                 ? "正在拉取 " + urls.size() + " 个订阅…" : "正在拉取订阅…");
                         vless.importSubscriptionUrls(urls, m -> {
+                            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
                             activity.showSnackBar(m);
                             refreshWarpPrefs();
                         });
                     } else {
-                        int count = vless.importNodes(t, null);
-                        activity.showSnackBar(count > 0
-                                ? "已导入 " + count + " 个节点（共 "
-                                        + vless.nodes().length() + "）" : "没解析到节点");
-                        refreshWarpPrefs();
+                        ioExecutor.execute(() -> {
+                            int count = vless.importNodes(t, null);
+                            int total = vless.nodes().length();
+                            if (activity == null) return;
+                            activity.runOnUiThread(() -> {
+                                if (activity.isFinishing() || activity.isDestroyed()) return;
+                                activity.showSnackBar(count > 0
+                                        ? "已导入 " + count + " 个节点（共 " + total + "）"
+                                        : "没解析到节点");
+                                refreshWarpPrefs();
+                            });
+                        });
                     }
                 });
     }
@@ -875,46 +885,67 @@ public class SettingFragment extends PreferenceFragment
             activity.showSnackBar("还没导入订阅");
             return;
         }
-        CharSequence[] entries = new CharSequence[urls.size() + 1];
-        entries[0] = "更新全部订阅（" + urls.size() + " 个）";
-        for (int i = 0; i < urls.size(); i++) {
-            String host;
-            try {
-                host = new java.net.URL(urls.get(i)).getHost();
-            } catch (Exception e) {
-                host = "订阅";
+        ioExecutor.execute(() -> {
+            org.json.JSONArray allNodes = vless.nodes();
+            java.util.Map<String, Integer> countMap = new java.util.HashMap<>();
+            for (int i = 0; i < allNodes.length(); i++) {
+                org.json.JSONObject n = allNodes.optJSONObject(i);
+                if (n == null) continue;
+                String sub = n.optString("sub", "");
+                if (!sub.isEmpty()) {
+                    Integer c = countMap.get(sub);
+                    countMap.put(sub, c == null ? 1 : c + 1);
+                }
             }
-            entries[i + 1] = host + " · " + vless.nodeCountForSub(urls.get(i)) + " 个节点";
-        }
-        OpenUiSheet.showOptions(activity, "订阅管理", entries, -1, index -> {
-            if (index == 0) {
-                activity.showSnackBar("正在更新全部订阅…");
-                vless.importSubscriptionUrls(urls, m -> {
-                    activity.showSnackBar(m);
-                    refreshWarpPrefs();
-                });
-            } else {
-                final String url = urls.get(index - 1);
-                OpenUiSheet.showOptions(activity, entries[index].toString(),
-                        new CharSequence[]{"更新这个订阅", "删除这个订阅"}, -1, which -> {
-                            if (which == 0) {
-                                activity.showSnackBar("正在更新订阅…");
-                                vless.importSubscriptionUrl(url, m -> {
-                                    activity.showSnackBar(m);
-                                    refreshWarpPrefs();
-                                });
-                            } else {
-                                OpenUiSheet.showConfirm(activity, "删除订阅",
-                                        "这个订阅的节点会一起删掉，其他订阅不受影响。",
-                                        "删除", true, () -> {
-                                            int removed = vless.removeSubscription(url);
-                                            activity.showSnackBar("已删除订阅（"
-                                                    + removed + " 个节点）");
+            final CharSequence[] entries = new CharSequence[urls.size() + 1];
+            entries[0] = "更新全部订阅（" + urls.size() + " 个）";
+            for (int i = 0; i < urls.size(); i++) {
+                String u = urls.get(i);
+                String host;
+                try {
+                    host = new java.net.URL(u).getHost();
+                } catch (Exception e) {
+                    host = "订阅";
+                }
+                Integer cnt = countMap.get(u);
+                entries[i + 1] = host + " · " + (cnt != null ? cnt : 0) + " 个节点";
+            }
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                OpenUiSheet.showOptions(activity, "订阅管理", entries, -1, index -> {
+                    if (index == 0) {
+                        activity.showSnackBar("正在更新全部订阅…");
+                        vless.importSubscriptionUrls(urls, m -> {
+                            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+                            activity.showSnackBar(m);
+                            refreshWarpPrefs();
+                        });
+                    } else {
+                        final String url = urls.get(index - 1);
+                        OpenUiSheet.showOptions(activity, entries[index].toString(),
+                                new CharSequence[]{"更新这个订阅", "删除这个订阅"}, -1, which -> {
+                                    if (which == 0) {
+                                        activity.showSnackBar("正在更新订阅…");
+                                        vless.importSubscriptionUrl(url, m -> {
+                                            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+                                            activity.showSnackBar(m);
                                             refreshWarpPrefs();
                                         });
-                            }
-                        });
-            }
+                                    } else {
+                                        OpenUiSheet.showConfirm(activity, "删除订阅",
+                                                "这个订阅的节点会一起删掉，其他订阅不受影响。",
+                                                "删除", true, () -> {
+                                                    int removed = vless.removeSubscription(url);
+                                                    activity.showSnackBar("已删除订阅（"
+                                                            + removed + " 个节点）");
+                                                    refreshWarpPrefs();
+                                                });
+                                    }
+                                });
+                    }
+                });
+            });
         });
     }
 
@@ -1121,6 +1152,8 @@ public class SettingFragment extends PreferenceFragment
             pingBtn.setText("测速中…");
             final int[] done = {0};
             vless.pingAll((index, ms) -> {
+                if (!dialog.isShowing() || activity == null
+                        || activity.isFinishing() || activity.isDestroyed()) return;
                 lat[index] = ms;
                 if (latViews[index] != null) {
                     latViews[index].setText(ms >= 0 ? ms + " ms" : "超时");
@@ -1166,6 +1199,7 @@ public class SettingFragment extends PreferenceFragment
                     key -> {
                         activity.showSnackBar("正在绑定 WARP+ 密钥…");
                         warp.applyLicenseAsync(key, m -> {
+                            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
                             activity.showSnackBar(m);
                             refreshWarpPrefs();
                         });
@@ -1190,13 +1224,19 @@ public class SettingFragment extends PreferenceFragment
         } else if (which == 4) {
             warp.refreshExitIp();
         } else {
-            final String log = warp.readLogTail();
-            OpenUiSheet.showLog(activity, "连接日志（WARP / VLESS）", log, () -> {
-                android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                        activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-                if (cm != null) cm.setPrimaryClip(
-                        android.content.ClipData.newPlainText("warp.log", log));
-                activity.showSnackBar("连接日志已复制");
+            ioExecutor.execute(() -> {
+                final String log = warp.readLogTail();
+                if (activity == null) return;
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    OpenUiSheet.showLog(activity, "连接日志（WARP / VLESS）", log, () -> {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(
+                                android.content.ClipData.newPlainText("warp.log", log));
+                        activity.showSnackBar("连接日志已复制");
+                    });
+                });
             });
         }
     }
@@ -1207,7 +1247,17 @@ public class SettingFragment extends PreferenceFragment
             View toolbarTitle = activity.findViewById(R.id.tv_title);
             if (toolbarTitle != null) toolbarTitle.setAlpha(1f);
         }
+        if (composeController != null) {
+            composeController.destroy();
+            composeController = null;
+        }
         super.onDestroyView();
+    }
+
+    @Override
+    public void onDestroy() {
+        ioExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
@@ -1233,14 +1283,22 @@ public class SettingFragment extends PreferenceFragment
 
     @Override
     public void onSelectDirectory(@NonNull String path) {
-        SharedPreferencesUtil.saveData(getActivity(), KEY_PREF_DOWNLOAD_PATH, Uri.encode(path));
-        getPreferenceManager().findPreference(KEY_PREF_DOWNLOAD_PATH).setSummary(Uri.decode(path));
-        mDialog.dismiss();
+        if (getActivity() != null) {
+            SharedPreferencesUtil.saveData(getActivity(), KEY_PREF_DOWNLOAD_PATH, Uri.encode(path));
+        }
+        if (composeController != null) {
+            composeController.refresh(true);
+        }
+        if (mDialog != null && mDialog.isAdded()) {
+            mDialog.dismiss();
+        }
     }
 
     @Override
     public void onCancelChooser() {
-        mDialog.dismiss();
+        if (mDialog != null && mDialog.isAdded()) {
+            mDialog.dismiss();
+        }
     }
 
     @Override
@@ -1442,7 +1500,7 @@ public class SettingFragment extends PreferenceFragment
                 String path = uriTree.toString();
                 SharedPreferencesUtil.saveData(getActivity(), KEY_PREF_DOWNLOAD_PATH, path);
                 if (composeController != null) {
-                    composeController.refresh();
+                    composeController.refresh(true);
                 }
                 Toast.makeText(getActivity(), "下载目录已更新", Toast.LENGTH_SHORT).show();
             }
@@ -1450,6 +1508,7 @@ public class SettingFragment extends PreferenceFragment
     }
 
     public void DownloadedImport() {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         // 关闭边缘滑动返回
         activity.setSwipeBackEnable(false);
         // 阻止退出
@@ -1461,27 +1520,45 @@ public class SettingFragment extends PreferenceFragment
                 .setView(view)
                 .create();
         dialog.setCanceledOnTouchOutside(false);
+        dialog.setCancelable(false);
         //设置对话框位置
         WindowManager.LayoutParams lp = dialog.getWindow().getAttributes();
         lp.width = DensityUtil.getScreenWidth(activity) - DensityUtil.dp2px(activity, 64);
         dialog.getWindow().setAttributes(lp);
         dialog.show();
-        new Thread(() -> {
-            DownloadTaskHolder holder = new DownloadTaskHolder(activity);
-            final int count = holder.scanPathForDownloadTask(DownloadManager.getDownloadPath());
-            holder.onDestroy();
-            activity.runOnUiThread(() -> {
-                if (count > 0)
-                    Toast.makeText(mContext, "成功导入" + count + "个已下载图册", Toast.LENGTH_SHORT).show();
-                else if (count == 0)
-                    Toast.makeText(mContext, "未发现不在下载管理中的已下载图册", Toast.LENGTH_SHORT).show();
-                else
-                    Toast.makeText(mContext, "导入失败", Toast.LENGTH_SHORT).show();
-            });
-            activity.setSwipeBackEnable(true);
-            activity.setAllowExit(true);
-            dialog.dismiss();
-        }).start();
+        ioExecutor.execute(() -> {
+            int resultCount = -1;
+            DownloadTaskHolder holder = null;
+            try {
+                holder = new DownloadTaskHolder(activity);
+                resultCount = holder.scanPathForDownloadTask(DownloadManager.getDownloadPath());
+            } catch (Throwable ignored) {
+            } finally {
+                if (holder != null) {
+                    try {
+                        holder.onDestroy();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final int count = resultCount;
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) {
+                        try {
+                            if (dialog.isShowing()) dialog.dismiss();
+                        } catch (Throwable ignored) {
+                        }
+                        activity.setSwipeBackEnable(true);
+                        activity.setAllowExit(true);
+                        if (count > 0)
+                            Toast.makeText(mContext, "成功导入" + count + "个已下载图册", Toast.LENGTH_SHORT).show();
+                        else if (count == 0)
+                            Toast.makeText(mContext, "未发现不在下载管理中的已下载图册", Toast.LENGTH_SHORT).show();
+                        else
+                            Toast.makeText(mContext, "导入失败", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        });
     }
 
 }

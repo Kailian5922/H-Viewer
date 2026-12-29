@@ -472,6 +472,9 @@ fun SettingsMainScreen(
             OutlinedTextField(
                 value = pass, onValueChange = { pass = it },
                 label = { androidx.compose.material3.Text("密码") },
+                placeholder = if (state.webDavUrl.isNotEmpty()) {
+                    { androidx.compose.material3.Text("留空则保留原密码") }
+                } else null,
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(),
             )
@@ -479,8 +482,11 @@ fun SettingsMainScreen(
                 confirmText = "绑定",
                 onCancel = { showWebDavDialog = false },
                 onConfirm = {
-                    callbacks.onWebDavConfig(url.trim(), user.trim(), pass)
-                    showWebDavDialog = false
+                    val trimmed = url.trim()
+                    callbacks.onWebDavConfig(trimmed, user.trim(), pass)
+                    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        showWebDavDialog = false
+                    }
                 },
             )
         }

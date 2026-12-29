@@ -106,7 +106,9 @@ object UpdateDialogHost {
                 }
             }
         }
-        dialog.show()
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            dialog.show()
+        }
         return dialog
     }
 
@@ -148,7 +150,9 @@ object UpdateDialogHost {
                 }
             }
         }
-        dialog.show()
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            dialog.show()
+        }
         return dialog
     }
 }

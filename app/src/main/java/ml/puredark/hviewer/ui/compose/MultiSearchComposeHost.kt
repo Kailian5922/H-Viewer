@@ -292,12 +292,13 @@ private fun MultiSearchScreen(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val selectedSet = selectedSids.toHashSet()
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         sites.forEach { site ->
-                            val selected = selectedSids.contains(site.sid)
+                            val selected = selectedSet.contains(site.sid)
                             SelectableChip(
                                 label = site.title ?: "站点",
                                 selected = selected,
@@ -438,7 +439,14 @@ private fun MultiSearchScreen(
                             .fillMaxSize()
                             .navigationBarsPadding(),
                     ) {
-                        items(results, key = { "${it.cid}_${it.idCode ?: ""}" }) { item ->
+                        items(
+                            items = results,
+                            key = { item ->
+                                val sid = (item as? LocalCollection)?.site?.sid ?: 0
+                                "r_${sid}_${item.cid}_${item.idCode ?: ""}"
+                            },
+                            contentType = { "search_result" },
+                        ) { item ->
                             SearchResultCard(
                                 collection = item,
                                 onClick = { callbacks.onResultClick(item) },

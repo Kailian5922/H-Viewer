@@ -1,7 +1,7 @@
 <resources>
 
     <!-- Base application theme. -->
-    <style name="AppTheme" parent="Theme.AppCompat.Light">
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight">
         <!-- Customize your theme here. -->
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -16,7 +16,7 @@
         <item name="android:windowTranslucentStatus">true</item>
         <item name="patternViewStyle">@style/MyPatternView</item>
     </style>
-    <style name="ActionBarTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+    <style name="ActionBarTheme" parent="Theme.AppCompat.DayNight.DarkActionBar">
         <!-- Customize your theme here. -->
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -26,7 +26,7 @@
         <item name="android:windowBackground">@color/m3e_surface</item>
         <item name="android:windowAnimationStyle">@style/ActivityTransition</item>
         <item name="android:windowTranslucentStatus">true</item>
-        <item name="patternViewStyle">@style/PatternView.Light</item>
+        <item name="patternViewStyle">@style/MyPatternView</item>
     </style>
 
     <style name="AppTheme.AppBarOverlay" parent="ThemeOverlay.AppCompat.Dark.ActionBar" />
@@ -83,7 +83,7 @@
 
     <style name="MyPatternView">
         <item name="pl_aspect">square</item>
-        <item name="pl_regularColor">@color/white</item>
+        <item name="pl_regularColor">@color/m3e_on_surface</item>
         <item name="pl_errorColor">#fff4511e</item>
         <item name="pl_successColor">@color/colorPrimaryLightest</item>
     </style>

@@ -20,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,11 +43,11 @@ fun SetPinScreen(
     onErrorVibrate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var step by remember { mutableIntStateOf(1) }
-    var firstPin by remember { mutableStateOf("") }
-    var currentPin by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf(promptStep1) }
-    var rightEnabled by remember { mutableStateOf(false) }
+    var step by rememberSaveable { mutableIntStateOf(1) }
+    var firstPin by rememberSaveable { mutableStateOf("") }
+    var currentPin by rememberSaveable { mutableStateOf("") }
+    var message by rememberSaveable { mutableStateOf(promptStep1) }
+    var rightEnabled by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),

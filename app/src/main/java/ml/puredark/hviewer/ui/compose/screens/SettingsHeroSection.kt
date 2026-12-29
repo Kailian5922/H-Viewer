@@ -60,6 +60,13 @@ fun SettingsHeroSection(
 ) {
     val pagerState = rememberPagerState(initialPage = activePage.coerceIn(0, 1)) { 2 }
 
+    LaunchedEffect(activePage) {
+        val target = activePage.coerceIn(0, 1)
+        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             onPageChanged(page)
