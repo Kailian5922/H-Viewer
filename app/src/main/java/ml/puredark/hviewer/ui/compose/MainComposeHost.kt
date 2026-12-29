@@ -671,10 +671,14 @@ private fun MainScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         )
                     }
-                } else if (controller.gridColumns.value > 1) {
-                    key(controller.currentSiteId.value, controller.gridColumns.value) {
+                } else {
+                    // One grid for 1/2/3 columns (single column uses the
+                    // wide list card) and no column count in the key, so
+                    // switching layout keeps the same items/scroll state
+                    // and animateItem springs each card to its new slot.
+                    key(controller.currentSiteId.value) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(controller.gridColumns.value),
+                        columns = GridCells.Fixed(controller.gridColumns.value.coerceAtLeast(1)),
                         contentPadding = PaddingValues(
                             start = 10.dp,
                             end = 10.dp,
@@ -685,7 +689,7 @@ private fun MainScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(controller.collections, key = { idx, item -> "g_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
+                        itemsIndexed(controller.collections, key = { idx, item -> "${idx}_${item.idCode}_${item.title}" }) { idx, item ->
                             if (idx >= controller.collections.lastIndex - 3) {
                                 LaunchedEffect(controller.collections.size) {
                                     callbacks.onLoadMore()
@@ -702,50 +706,27 @@ private fun MainScreen(
                                 replayKey = cardKey,
                                 seenKeys = seenCardKeys,
                                 onBounds = { cardBounds[cardKey] = it },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(300),
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                    fadeOutSpec = tween(200),
+                                ),
                             ) {
-                                GridCollectionCard(
-                                    collection = item,
-                                    compact = controller.gridColumns.value >= 3,
-                                    onClick = { openCollection(item, cardKey) },
-                                )
-                            }
-                        }
-                    }
-                    }
-                } else {
-                    key(controller.currentSiteId.value, controller.gridColumns.value) {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 8.dp,
-                            bottom = 88.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        itemsIndexed(controller.collections, key = { idx, item -> "l_${idx}_${item.idCode}_${item.title}" }) { idx, item ->
-                            if (idx >= controller.collections.lastIndex - 3) {
-                                LaunchedEffect(controller.collections.size) {
-                                    callbacks.onLoadMore()
+                                if (controller.gridColumns.value <= 1) {
+                                    ListCollectionCard(
+                                        collection = item,
+                                        onClick = { openCollection(item, cardKey) },
+                                    )
+                                } else {
+                                    GridCollectionCard(
+                                        collection = item,
+                                        compact = controller.gridColumns.value >= 3,
+                                        onClick = { openCollection(item, cardKey) },
+                                    )
                                 }
-                            }
-                            if (item.cover.isNullOrEmpty()) {
-                                LaunchedEffect(item.idCode, item.cover) {
-                                    callbacks.onRequestCover(item)
-                                }
-                            }
-                            val cardKey = "${idx}_${item.idCode}_${item.title}"
-                            EnterAnim(
-                                index = idx,
-                                replayKey = cardKey,
-                                seenKeys = seenCardKeys,
-                                onBounds = { cardBounds[cardKey] = it },
-                            ) {
-                                ListCollectionCard(
-                                    collection = item,
-                                    onClick = { openCollection(item, cardKey) },
-                                )
                             }
                         }
                     }
@@ -1139,6 +1120,7 @@ private fun EnterAnim(
     replayKey: Any = Unit,
     seenKeys: MutableSet<String>,
     onBounds: (Rect) -> Unit = {},
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     // remember{} keeps the first-composition verdict stable while this item
@@ -1146,7 +1128,7 @@ private fun EnterAnim(
     // contains the key, so the entrance does not replay.
     val shouldAnimate = remember(replayKey) { seenKeys.add(replayKey.toString()) }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .staggerEnter(index, replayKey = replayKey, animate = shouldAnimate),
     ) { content() }
