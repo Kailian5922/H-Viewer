@@ -23,24 +23,31 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import com.shuyu.gsyvideoplayer.GSYPreViewManager;
-import com.shuyu.gsyvideoplayer.GSYVideoPlayer;
-import com.shuyu.gsyvideoplayer.utils.OrientationUtils;
-import com.shuyu.gsyvideoplayer.video.GSYBaseVideoPlayer;
-import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer;
+import androidx.annotation.OptIn;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.PlayerView;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Video;
-import ml.puredark.hviewer.helpers.DynamicIjkLibLoader;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
+import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
-import ml.puredark.hviewer.ui.listeners.SimpleVideoListener;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -60,8 +67,10 @@ public class VideoViewerActivity extends BaseActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean activityDestroyed = false;
 
-    private OrientationUtils orientationUtils;
-    private StandardGSYVideoPlayer videoPlayer;
+    private ExoPlayer exoPlayer;
+    private PlayerView playerView;
+    private boolean isPlayerFullscreen = false;
+    private boolean resumePlaybackOnResume = false;
     private View customView = null;
     private WebChromeClient.CustomViewCallback customViewCallback = null;
 
@@ -77,7 +86,7 @@ public class VideoViewerActivity extends BaseActivity {
     private boolean embedVideo = false;
     private String embedReferer = null;
     private final List<String> embedAllowedHosts = new ArrayList<>();
-    // 已下载到本地的 embed 视频文件（file://），ijk 本地播放
+    // 已下载到本地的 embed 视频文件（file:// / content:// / 绝对路径），ExoPlayer 本地播放
     private String localVideo = null;
 
     @Override
@@ -103,8 +112,8 @@ public class VideoViewerActivity extends BaseActivity {
         }
         HViewerApplication.temp = null;
 
-        // embedVideo: content 是 iframe embed 页面，整页在 WebView 里播，不拦截视频流给 ijk
-        // （签名源通常带 Referer/Cookie 校验，ijk 直拉会 403）
+        // embedVideo: content 是 iframe embed 页面，整页在 WebView 里播，不拦截视频流给内置播放器
+        // （签名源通常带 Referer/Cookie 校验，直拉会 403）
         if (getIntent() != null)
             localVideo = getIntent().getStringExtra("localVideo");
         if (getIntent() != null && getIntent().getBooleanExtra("embedVideo", false)) {
@@ -135,18 +144,14 @@ public class VideoViewerActivity extends BaseActivity {
         initVideoPlayer();
 
         if (!TextUtils.isEmpty(localVideo)) {
-            String path = android.net.Uri.parse(localVideo).getPath();
-            if (videoPlayer != null && path != null) {
-                webView.setVisibility(View.GONE);
-                composeController.getShowPlayer().setValue(true);
-                videoPlayer.setVisibility(View.VISIBLE);
-                videoPlayer.setUp(path, false, null, "");
-                videoPlayer.startPlayLogic();
+            Uri localUri = resolveMediaUri(localVideo);
+            if (exoPlayer != null && playerView != null && localUri != null) {
+                playWithExoPlayer(localUri);
             } else {
-                // ijk 库未就绪：交外部播放器
+                // 内置播放器未就绪：交外部播放器
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW);
-                    intent.setDataAndType(android.net.Uri.parse(localVideo), "video/*");
+                    intent.setDataAndType(localUri != null ? localUri : Uri.parse(localVideo), "video/*");
                     startActivity(Intent.createChooser(intent, "选择播放器"));
                 } catch (Exception e) {
                     Toast.makeText(this, "无法打开本地视频", Toast.LENGTH_SHORT).show();
@@ -268,20 +273,15 @@ public class VideoViewerActivity extends BaseActivity {
                 }
                 if (shouldInterceptVideo && isVideoUrl(Uri.decode(url))) {
                     Logger.d("VideoViewerActivity", "Intercepted video");
-                    if (VIDEO_IJKPLAYER.equals(videoPlayerType) && DynamicIjkLibLoader.isLibrariesDownloaded()) {
+                    if (VIDEO_IJKPLAYER.equals(videoPlayerType) && exoPlayer != null) {
                         try {
                             mainHandler.post(() -> {
-                                if (activityDestroyed || isFinishing() || isDestroyed() || videoPlayer == null) {
+                                if (activityDestroyed || isFinishing() || isDestroyed()
+                                        || !shouldInterceptVideo
+                                        || exoPlayer == null || playerView == null) {
                                     return;
                                 }
-                                composeController.getShowPlayer().setValue(true);
-                                videoPlayer.setVisibility(View.VISIBLE);
-                                boolean isCache = !(url.contains(".m3u8") || url.contains(".sdp"));
-                                //设置播放url
-                                videoPlayer.setUp(url, isCache, null, "");
-                                //立即播放
-                                videoPlayer.startPlayLogic();
-                                composeController.getLoading().setValue(false);
+                                playWithExoPlayer(Uri.parse(url));
                             });
                             return new WebResourceResponse(null, null, null);
                         } catch (Exception e) {
@@ -391,77 +391,142 @@ public class VideoViewerActivity extends BaseActivity {
         }
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void initVideoPlayer() {
-        if (VIDEO_IJKPLAYER.equals(videoPlayerType) && DynamicIjkLibLoader.isLibrariesDownloaded()) {
-            videoPlayer = new StandardGSYVideoPlayer(this);
-            FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT);
-            videoPlayer.setLayoutParams(layoutParams);
-            composeController.getPlayerRef().setValue(videoPlayer);
-            videoPlayer.setVisibility(View.GONE);
+        if (!VIDEO_IJKPLAYER.equals(videoPlayerType) && TextUtils.isEmpty(localVideo)) {
+            return;
+        }
+        OkHttpClient okHttpClient = HViewerHttpClient.newSharedClientBuilder()
+                .retryOnConnectionFailure(true)
+                .addInterceptor(chain -> {
+                    Request original = chain.request();
+                    Request.Builder builder = original.newBuilder();
+                    if (original.header("Cookie") == null) {
+                        try {
+                            String cookie = CookieManager.getInstance().getCookie(original.url().toString());
+                            if (!TextUtils.isEmpty(cookie)) {
+                                builder.header("Cookie", cookie);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    return chain.proceed(builder.build());
+                })
+                .build();
 
-            orientationUtils = new OrientationUtils(this, videoPlayer);
+        OkHttpDataSource.Factory httpDataSourceFactory = new OkHttpDataSource.Factory(okHttpClient)
+                .setUserAgent(getResources().getString(R.string.UA));
+        DefaultDataSource.Factory dataSourceFactory =
+                new DefaultDataSource.Factory(this, httpDataSourceFactory);
 
-            videoPlayer.setIjkLibLoader(new DynamicIjkLibLoader());
-            //初始化不打开外部的旋转
-            orientationUtils.setEnable(false);
-            //关闭自动旋转
-            videoPlayer.setRotateViewAuto(false);
-            //全屏动画效果
-            videoPlayer.setShowFullAnimation(false);
-            //需要横屏锁屏播放按键
-            videoPlayer.setNeedLockFull(true);
-            //非全屏下，不显示title
-            videoPlayer.getTitleTextView().setVisibility(View.GONE);
-            //非全屏下不显示返回键
-            videoPlayer.getBackButton().setVisibility(View.GONE);
-            //打开非全屏下触摸效果
-            videoPlayer.setIsTouchWiget(true);
-            videoPlayer.getFullscreenButton().setOnClickListener(v -> {
-                //直接横屏
-                orientationUtils.resolveByClick();
-                //第一个true是否需要隐藏actionbar，第二个true是否需要隐藏statusbar
-                GSYBaseVideoPlayer fullScreenPlayer = videoPlayer.startWindowFullscreen(VideoViewerActivity.this, true, true);
-                fullScreenPlayer.getBackButton().setOnClickListener((v1) -> onBackPressed());
-            });
-            videoPlayer.getBackButton().setOnClickListener((v) -> onBackPressed());
-            videoPlayer.setStandardVideoAllCallBack(new SimpleVideoListener() {
-                @Override
-                public void onPrepared(String url, Object... objects) {
-                    super.onPrepared(url, objects);
-                    //开始播放了才能旋转和全屏
-                    if (orientationUtils != null) orientationUtils.setEnable(true);
+        exoPlayer = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+                .build();
+        exoPlayer.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int playbackState) {
+                if (playbackState == Player.STATE_READY) {
+                    if (composeController != null) {
+                        composeController.getLoading().setValue(false);
+                    }
                     destroyWebView();
                 }
+            }
 
-                @Override
-                public void onPlayError(String s, Object... objects) {
-                    if (!TextUtils.isEmpty(localVideo)) {
-                        Toast.makeText(VideoViewerActivity.this,
-                                "本地视频播放失败", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (playerView != null) {
+                    playerView.setKeepScreenOn(isPlaying);
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                Logger.d("VideoViewerActivity", "ExoPlayer error: " + error);
+                if (!TextUtils.isEmpty(localVideo)) {
+                    Toast.makeText(VideoViewerActivity.this,
+                            "本地视频播放失败", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (exoPlayer != null) {
+                    exoPlayer.stop();
+                    exoPlayer.clearMediaItems();
+                }
+                if (composeController != null) {
                     composeController.getShowPlayer().setValue(false);
-                    if (videoPlayer != null) videoPlayer.setVisibility(View.GONE);
-                    shouldInterceptVideo = false;
-                    if (webView != null) {
-                        webView.reload();
-                    }
+                    composeController.getLoading().setValue(false);
                 }
+                if (playerView != null) {
+                    playerView.setVisibility(View.GONE);
+                }
+                if (isPlayerFullscreen) {
+                    setPlayerFullscreen(false);
+                }
+                shouldInterceptVideo = false;
+                if (webView != null) {
+                    webView.setVisibility(View.VISIBLE);
+                    webView.reload();
+                }
+            }
+        });
 
-                @Override
-                public void onQuitFullscreen(String url, Object... objects) {
-                    if (orientationUtils != null)
-                        orientationUtils.backToProtVideo();
-                }
-            });
-            videoPlayer.setLockClickListener((view, lock) -> {
-                //屏幕触摸锁定时禁止转屏
-                if (orientationUtils != null)
-                    orientationUtils.setEnable(!lock);
-            });
+        playerView = new PlayerView(this);
+        playerView.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        playerView.setUseController(true);
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+        playerView.setPlayer(exoPlayer);
+        playerView.setFullscreenButtonClickListener(this::setPlayerFullscreen);
+        playerView.setVisibility(View.GONE);
+        composeController.getPlayerRef().setValue(playerView);
+    }
+
+    private Uri resolveMediaUri(String source) {
+        if (TextUtils.isEmpty(source)) {
+            return null;
         }
+        if (source.startsWith("/")) {
+            return Uri.fromFile(new File(source));
+        }
+        return Uri.parse(source);
+    }
+
+    private void playWithExoPlayer(Uri uri) {
+        if (exoPlayer == null || playerView == null || uri == null) {
+            return;
+        }
+        if (webView != null) {
+            webView.setVisibility(View.GONE);
+        }
+        playerView.setVisibility(View.VISIBLE);
+        if (composeController != null) {
+            composeController.getShowPlayer().setValue(true);
+            composeController.getLoading().setValue(false);
+        }
+        exoPlayer.setMediaItem(MediaItem.fromUri(uri));
+        exoPlayer.prepare();
+        exoPlayer.setPlayWhenReady(true);
+    }
+
+    private void setPlayerFullscreen(boolean fullscreen) {
+        isPlayerFullscreen = fullscreen;
+        showStatus(!fullscreen);
+        setRequestedOrientation(fullscreen
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+    }
+
+    private void exitPlayerFullscreen() {
+        if (playerView != null) {
+            View fsBtn = playerView.findViewById(androidx.media3.ui.R.id.exo_fullscreen);
+            if (fsBtn != null && fsBtn.isClickable()) {
+                fsBtn.performClick();
+                if (!isPlayerFullscreen) {
+                    return;
+                }
+            }
+        }
+        setPlayerFullscreen(false);
     }
 
     private boolean isEmbedDocument(String url) {
@@ -607,11 +672,8 @@ public class VideoViewerActivity extends BaseActivity {
         if (hideCustomView()) {
             return;
         }
-        if (orientationUtils != null) {
-            orientationUtils.backToProtVideo();
-        }
-
-        if (videoPlayer != null && StandardGSYVideoPlayer.backFromWindowFull(this)) {
+        if (isPlayerFullscreen) {
+            exitPlayerFullscreen();
             return;
         }
         super.onBackPressed();
@@ -623,9 +685,13 @@ public class VideoViewerActivity extends BaseActivity {
         if (webView != null) {
             webView.onResume();
         }
-        if (videoPlayer != null && composeController != null
+        if (playerView != null) {
+            playerView.onResume();
+        }
+        if (exoPlayer != null && resumePlaybackOnResume && composeController != null
                 && Boolean.TRUE.equals(composeController.getShowPlayer().getValue())) {
-            videoPlayer.onVideoResume();
+            resumePlaybackOnResume = false;
+            exoPlayer.play();
         }
     }
 
@@ -634,9 +700,13 @@ public class VideoViewerActivity extends BaseActivity {
         if (webView != null) {
             webView.onPause();
         }
-        if (videoPlayer != null && composeController != null
+        if (exoPlayer != null && composeController != null
                 && Boolean.TRUE.equals(composeController.getShowPlayer().getValue())) {
-            videoPlayer.onVideoPause();
+            resumePlaybackOnResume = exoPlayer.getPlayWhenReady();
+            exoPlayer.pause();
+        }
+        if (playerView != null) {
+            playerView.onPause();
         }
         super.onPause();
     }
@@ -647,16 +717,14 @@ public class VideoViewerActivity extends BaseActivity {
         mainHandler.removeCallbacksAndMessages(null);
         hideCustomView();
         destroyWebView();
-        if (videoPlayer != null) {
-            videoPlayer.setStandardVideoAllCallBack(null);
-            videoPlayer.setLockClickListener(null);
-            GSYVideoPlayer.releaseAllVideos();
-            GSYPreViewManager.instance().releaseMediaPlayer();
-            if (orientationUtils != null) {
-                orientationUtils.releaseListener();
-                orientationUtils = null;
-            }
-            videoPlayer = null;
+        if (playerView != null) {
+            playerView.setFullscreenButtonClickListener(null);
+            playerView.setPlayer(null);
+            playerView = null;
+        }
+        if (exoPlayer != null) {
+            exoPlayer.release();
+            exoPlayer = null;
         }
         if (composeController != null) {
             composeController.getPlayerRef().setValue(null);

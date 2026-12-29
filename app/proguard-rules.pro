@@ -48,6 +48,7 @@
 
 -keep class com.jayway.jsonpath.** { *; }
 -dontwarn com.jayway.jsonpath.**
+-dontwarn org.slf4j.impl.StaticLoggerBinder
 
 # ---------------------------------------------------------------------------
 # Networking & DNS (OkHttp, Okio, HttpDns)
@@ -58,15 +59,6 @@
 -keep class okio.** { *; }
 -dontwarn okio.**
 -keep class com.sina.util.dnscache.** { *; }
-
-# ---------------------------------------------------------------------------
-# Video Player (IjkPlayer / GSYVideoPlayer)
-# ---------------------------------------------------------------------------
--keep class tv.danmaku.ijk.media.player.** { *; }
--keep interface tv.danmaku.ijk.media.player.** { *; }
--dontwarn tv.danmaku.ijk.media.player.**
--keep class com.shuyu.gsyvideoplayer.** { *; }
--dontwarn com.shuyu.gsyvideoplayer.**
 
 # ---------------------------------------------------------------------------
 # Analytics (Umeng)
@@ -91,16 +83,6 @@
 -keep class com.google.android.gms.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
-
-# ---------------------------------------------------------------------------
-# Pattern Lock & Directory Chooser (legacy AARs without consumer rules)
-# ---------------------------------------------------------------------------
--keep class me.zhanghai.android.patternlock.** { *; }
--dontwarn me.zhanghai.android.patternlock.**
--keep class net.rdrei.android.dirchooser.** { *; }
--dontwarn net.rdrei.android.dirchooser.**
--keep class com.gu.option.** { *; }
--dontwarn com.gu.option.**
 
 # ---------------------------------------------------------------------------
 # Bundled email jars (commons-email / JavaMail reflection handlers) & optional JDK refs

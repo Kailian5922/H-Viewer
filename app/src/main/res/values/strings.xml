@@ -24,7 +24,7 @@
     <string name="settings_view_one_hand">单手模式（下次生效）</string>
     <string name="settings_view_one_hand_summary">是否允许从屏幕中间拉出左右抽屉</string>
     <string name="settings_view_video_player">视频播放器</string>
-    <string name="settings_view_video_player_summary">内置播放器</string>
+    <string name="settings_view_video_player_summary">内置播放器 (ExoPlayer)</string>
     <string name="settings_view_video_player_dialog_title">选择您喜欢的视频播放器</string>
 
     <string-array name="settings_view_direction_option">
@@ -39,7 +39,7 @@
     </string-array>
 
     <string-array name="settings_view_video_player_option">
-        <item>内置播放器</item>
+        <item>内置播放器 (ExoPlayer)</item>
         <item>HTML5播放器</item>
         <item>第三方播放器</item>
     </string-array>

@@ -15,13 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer
+import androidx.media3.ui.PlayerView
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 /**
  * Pure native Jetpack Compose shell for VideoViewerActivity.
- * Uses AndroidView only for WebView (embed video) and StandardGSYVideoPlayer (local/ijk video).
+ * Uses AndroidView only for WebView (embed/H5 video) and Media3 PlayerView (local/online ExoPlayer).
  */
 object VideoViewerComposeHost {
 
@@ -30,9 +30,9 @@ object VideoViewerComposeHost {
         val showPlayer = mutableStateOf(false)
         val darkBackground = mutableStateOf(false)
         val webViewRef = mutableStateOf<WebView?>(null)
-        val playerRef = mutableStateOf<StandardGSYVideoPlayer?>(null)
+        val playerRef = mutableStateOf<PlayerView?>(null)
 
-        fun attach(webView: WebView, player: StandardGSYVideoPlayer?) {
+        fun attach(webView: WebView, player: PlayerView?) {
             webViewRef.value = webView
             playerRef.value = player
             activity.setContent {
