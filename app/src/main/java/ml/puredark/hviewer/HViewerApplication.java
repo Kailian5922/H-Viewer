@@ -3,7 +3,6 @@ package ml.puredark.hviewer;
 
 import android.annotation.TargetApi;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
@@ -13,7 +12,6 @@ import androidx.appcompat.app.AppCompatDelegate;
 
 import com.facebook.drawee.backends.pipeline.Fresco;
 import com.facebook.stetho.Stetho;
-import com.facebook.stetho.okhttp3.StethoInterceptor;
 import com.google.gson.Gson;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.Option;
@@ -35,12 +33,10 @@ import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder;
 import ml.puredark.hviewer.core.CrashHandler;
 import ml.puredark.hviewer.dataholders.SearchHistoryHolder;
 import ml.puredark.hviewer.dataholders.SearchSuggestionHolder;
-import ml.puredark.hviewer.download.DownloadService;
 import ml.puredark.hviewer.libraries.swipeback.common.SwipeBackApplication;
 import ml.puredark.hviewer.warp.WarpManager;
 import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
 import ml.puredark.hviewer.warp.WarpProxySelector;
-import okhttp3.OkHttpClient;
 
 public class HViewerApplication extends SwipeBackApplication {
     /**
@@ -116,16 +112,12 @@ public class HViewerApplication extends SwipeBackApplication {
         // Compose 图片（Coil）复用 Fresco 的代理/Cookie/缓存配置
         ml.puredark.hviewer.http.CoilSetup.INSTANCE.init(this);
 
-        Stetho.initializeWithDefaults(this);
+        if (DEBUG) {
+            Stetho.initializeWithDefaults(this);
+        }
 
         searchHistoryHolder = new SearchHistoryHolder(this);
         searchSuggestionHolder = new SearchSuggestionHolder(this);
-
-        try {
-            startService(new Intent(this, DownloadService.class));
-        } catch (Throwable t) {
-            android.util.Log.e("HViewer", "startService(DownloadService) failed", t);
-        }
 
         MobclickAgent.setScenarioType(this, MobclickAgent.EScenarioType.E_UM_NORMAL);
         MobclickAgent.openActivityDurationTrack(false);

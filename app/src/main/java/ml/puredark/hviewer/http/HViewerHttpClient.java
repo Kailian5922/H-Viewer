@@ -16,6 +16,8 @@ import org.jsoup.select.Elements;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +32,9 @@ import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
 import ml.puredark.hviewer.warp.WarpProxySelector;
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
+import okhttp3.Dns;
 import okhttp3.FormBody;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -37,33 +42,58 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 public class HViewerHttpClient {
     public static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     public static final MediaType STEAM = MediaType.parse("application/octet-stream");
-    private static Handler mHandler = new Handler(Looper.getMainLooper());
+    private static final Pattern CHARSET_PATTERN =
+            Pattern.compile("charset\\s*=\\s*['\"]?([\\w-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern META_CHARSET_PATTERN =
+            Pattern.compile("<meta[^>]*?charset\\s*=\\s*['\"]?([\\w-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Handler mHandler = new Handler(Looper.getMainLooper());
+    private static final Dispatcher SHARED_DISPATCHER = createSharedDispatcher();
+    private static final ConnectionPool SHARED_CONNECTION_POOL =
+            new ConnectionPool(16, 5, TimeUnit.MINUTES);
+    private static final Dns SHARED_DNS = new HttpDns();
     private static DownloadUtil downloadUtil;
     private static HttpsUtils.SSLParams sslParams = HttpsUtils.getSslSocketFactory(null, null, null, null);
     private static OkHttpClient mClient = buildHttpClient();
 
-    private static OkHttpClient buildHttpClient() {
-        okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+    private static Dispatcher createSharedDispatcher() {
+        Dispatcher dispatcher = new Dispatcher();
         dispatcher.setMaxRequests(64);
-        dispatcher.setMaxRequestsPerHost(12);
+        dispatcher.setMaxRequestsPerHost(16);
+        return dispatcher;
+    }
+
+    /**
+     * Base builder sharing the app-wide Dispatcher, ConnectionPool, Dns,
+     * WarpProxySelector, and WarpAwaitInterceptor across HViewerHttpClient,
+     * Coil, Fresco, and EmbedVideoDownloader.
+     */
+    public static OkHttpClient.Builder newSharedClientBuilder() {
         return new OkHttpClient.Builder()
-                .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+                .dispatcher(SHARED_DISPATCHER)
+                .connectionPool(SHARED_CONNECTION_POOL)
+                .proxySelector(WarpProxySelector.INSTANCE)
+                .dns(SHARED_DNS)
+                .addInterceptor(WarpAwaitInterceptor.INSTANCE);
+    }
+
+    private static OkHttpClient buildHttpClient() {
+        OkHttpClient.Builder builder = newSharedClientBuilder()
                 .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("http"))
                 .addNetworkInterceptor(cookieSyncInterceptor())
-                .proxySelector(WarpProxySelector.INSTANCE)
-                .dispatcher(dispatcher)
-                .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(45, TimeUnit.SECONDS)
-                .dns(new HttpDns())
                 .hostnameVerifier((hostname, session) -> true)
-                .sslSocketFactory(sslParams.sSLSocketFactory, sslParams.trustManager)
-                .build();
+                .sslSocketFactory(sslParams.sSLSocketFactory, sslParams.trustManager);
+        if (HViewerApplication.DEBUG) {
+            builder.addNetworkInterceptor(new StethoInterceptor());
+        }
+        return builder.build();
     }
 
 
@@ -211,14 +241,47 @@ public class HViewerHttpClient {
         return downloadUtil;
     }
 
+    private static void applyHeaders(Request.Builder builder, List<Pair<String, String>> headers) {
+        if (headers == null) return;
+        String mergedCookie = null;
+        for (Pair<String, String> header : headers) {
+            if (header == null || header.first == null || header.second == null) continue;
+            String name = header.first.trim();
+            String value = header.second.trim();
+            if (name.isEmpty()) continue;
+            if ("cookie".equalsIgnoreCase(name)) {
+                mergedCookie = mergeCookies(mergedCookie, value);
+            } else {
+                builder.header(name, value);
+            }
+        }
+        if (mergedCookie != null && !mergedCookie.isEmpty()) {
+            builder.header("Cookie", mergedCookie);
+        }
+    }
+
     public static MediaType getContentType(String url, List<Pair<String, String>> headers) {
         Response response = getResponseHeader(url, headers);
-        return response.body().contentType();
+        if (response == null) return null;
+        String ct = response.header("Content-Type");
+        if (ct != null) {
+            return MediaType.parse(ct);
+        }
+        return response.body() != null ? response.body().contentType() : null;
     }
 
     public static long getContentLength(String url, List<Pair<String, String>> headers) {
         Response response = getResponseHeader(url, headers);
-        return (response != null) ? response.body().contentLength() : 0;
+        if (response == null) return 0;
+        String cl = response.header("Content-Length");
+        if (cl != null) {
+            try {
+                return Long.parseLong(cl.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        long len = response.body() != null ? response.body().contentLength() : -1;
+        return len >= 0 ? len : 0;
     }
 
     public static Response getResponseHeader(String url, List<Pair<String, String>> headers) {
@@ -226,11 +289,7 @@ public class HViewerHttpClient {
             return null;
         }
         HRequestBuilder builder = new HRequestBuilder();
-        if (headers != null) {
-            for (Pair<String, String> header : headers) {
-                builder.addHeader(header.first, header.second);
-            }
-        }
+        applyHeaders(builder, headers);
         Response response = null;
         try {
             Request request = builder
@@ -238,14 +297,15 @@ public class HViewerHttpClient {
                     .head()
                     .build();
             response = mClient.newCall(request).execute();
-        } catch (IOException e) {
+            return response;
+        } catch (IOException | IllegalArgumentException e) {
             e.printStackTrace();
+            return null;
         } finally {
             if (response != null) {
                 response.close();
             }
         }
-        return response;
     }
 
     public static Object get(String url, List<Pair<String, String>> headers) {
@@ -255,35 +315,25 @@ public class HViewerHttpClient {
         }
         if (HViewerApplication.isNetworkAvailable()) {
             HRequestBuilder builder = new HRequestBuilder();
-            if (headers != null) {
-                for (Pair<String, String> header : headers) {
-                    builder.addHeader(header.first, header.second);
-                }
-            }
+            applyHeaders(builder, headers);
             try {
                 Request request = builder
                         .url(url)
                         .build();
-                Response response = mClient.newCall(request).execute();
-                String contentType = response.header("Content-Type");
-                Object body;
-                if (contentType != null && contentType.contains("image")) {
-                    body = BitmapDrawable.createFromStream(response.body().byteStream(), null);
-                } else if(contentType != null && contentType.contains("charset")){
-                    byte[] b = response.body().bytes();
-                    String charset = matchCharset(contentType);
-                    body = new String(b, charset);
+                try (Response response = mClient.newCall(request).execute()) {
+                    ResponseBody rb = response.body();
+                    if (rb == null) return null;
+                    String contentType = response.header("Content-Type");
+                    if (contentType != null && contentType.contains("image")) {
+                        return BitmapDrawable.createFromStream(rb.byteStream(), null);
+                    }
+                    byte[] b = rb.bytes();
+                    String charset = (contentType != null && contentType.contains("charset"))
+                            ? matchCharset(contentType)
+                            : getCharsetFromBytes(b);
+                    return decodeString(b, charset);
                 }
-                else {
-                    byte[] b = response.body().bytes();
-                    String charset = getCharset(new String(b));
-                    body = new String(b, charset);
-                }
-                response.close();
-                return body;
-            } catch (IOException e) {
-                e.printStackTrace();
-            } catch (IllegalArgumentException e) {
+            } catch (IOException | IllegalArgumentException e) {
                 e.printStackTrace();
             }
         }
@@ -305,7 +355,13 @@ public class HViewerHttpClient {
             return get(url, headers, false, null, callback);
         else {
             String jsonParam = Site.getJsonParams(url, 0, "", null);
-            String params = (jsonParam != null) ? jsonParam : url.substring(url.indexOf('?'));
+            String params;
+            if (jsonParam != null) {
+                params = jsonParam;
+            } else {
+                int q = (url != null) ? url.indexOf('?') : -1;
+                params = (q >= 0 && q + 1 < url.length()) ? url.substring(q + 1) : "";
+            }
             return postCall(url, params, (jsonParam != null), headers, callback);
         }
     }
@@ -313,17 +369,13 @@ public class HViewerHttpClient {
     public static Call get(String url, List<Pair<String, String>> headers, boolean post, RequestBody body, final OnResponseListener callback) {
         if (url == null || !url.startsWith("http")) {
             Logger.d("HViewerHttpClient", "url = " + url);
-            callback.onFailure(new HttpError(HttpError.ERROR_WRONG_URL));
+            if (callback != null) callback.onFailure(new HttpError(HttpError.ERROR_WRONG_URL));
             return null;
         }
         if (HViewerApplication.isNetworkAvailable()) {
             try {
                 HRequestBuilder builder = new HRequestBuilder();
-                if (headers != null) {
-                    for (Pair<String, String> header : headers) {
-                        builder.addHeader(header.first, header.second);
-                    }
-                }
+                applyHeaders(builder, headers);
                 if (post)
                     builder.post(body);
                 builder.url(url);
@@ -332,21 +384,21 @@ public class HViewerHttpClient {
                 call.enqueue(new HCallback() {
                     @Override
                     void onFailure(IOException e) {
-                        callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
+                        if (callback != null) callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
                     }
 
                     @Override
                     void onResponse(String contentType, Object body) {
-                        callback.onSuccess(contentType, body);
+                        if (callback != null) callback.onSuccess(contentType, body);
                     }
                 });
                 return call;
-            } catch (IllegalArgumentException e){
-                callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
+            } catch (IllegalArgumentException e) {
+                if (callback != null) callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
                 return null;
             }
         } else {
-            callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
+            if (callback != null) callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
             return null;
         }
     }
@@ -363,30 +415,74 @@ public class HViewerHttpClient {
 
     public static Call postCall(String url, String params, boolean isPostJson, List<Pair<String, String>> headers, final OnResponseListener callback) {
         RequestBody requestBody;
-        if(isPostJson){
-            requestBody = RequestBody.create(JSON, params);
+        if (isPostJson) {
+            requestBody = RequestBody.create(JSON, params != null ? params : "");
         } else {
-            String[] paramStrings = params.split("&");
             FormBody.Builder formBody = new FormBody.Builder();
-            for (String paramString : paramStrings) {
-                String[] pram = paramString.split("=");
-                if (pram.length != 2) continue;
-                formBody.add(pram[0], pram[1]);
+            if (params != null && !params.isEmpty()) {
+                String trimmed = params.startsWith("?") ? params.substring(1) : params;
+                if (!trimmed.isEmpty()) {
+                    for (String paramString : trimmed.split("&")) {
+                        if (paramString.isEmpty()) continue;
+                        int eq = paramString.indexOf('=');
+                        if (eq > 0) {
+                            formBody.add(paramString.substring(0, eq), paramString.substring(eq + 1));
+                        }
+                    }
+                }
             }
             requestBody = formBody.build();
         }
         return get(url, headers, true, requestBody, callback);
     }
 
+    private static String getCharsetFromBytes(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "utf-8";
+        int headLen = Math.min(bytes.length, 4096);
+        String head = new String(bytes, 0, headLen, StandardCharsets.ISO_8859_1);
+        Matcher m = META_CHARSET_PATTERN.matcher(head);
+        if (m.find() && m.groupCount() > 0) {
+            return m.group(1);
+        }
+        if (bytes.length > headLen) {
+            int extLen = Math.min(bytes.length, 16384);
+            String ext = new String(bytes, 0, extLen, StandardCharsets.ISO_8859_1);
+            Matcher m2 = META_CHARSET_PATTERN.matcher(ext);
+            if (m2.find() && m2.groupCount() > 0) {
+                return m2.group(1);
+            }
+        }
+        return "utf-8";
+    }
+
+    private static String decodeString(byte[] bytes, String charset) {
+        if (bytes == null) return "";
+        if (charset != null && !charset.isEmpty()) {
+            try {
+                return new String(bytes, charset);
+            } catch (UnsupportedEncodingException ignored) {
+            }
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
     /**
      * 获得字符集
      */
     public static String getCharset(String html) {
-        Document doc = Jsoup.parse(html);
-        Elements eles = doc.select("meta[http-equiv=Content-Type],meta[charset]");
-        Iterator<Element> itor = eles.iterator();
-        while (itor.hasNext())
-            return matchCharset(itor.next().toString());
+        if (html == null || html.isEmpty()) return "utf-8";
+        String prefix = html.length() > 16384 ? html.substring(0, 16384) : html;
+        Matcher m = META_CHARSET_PATTERN.matcher(prefix);
+        if (m.find() && m.groupCount() > 0) {
+            return m.group(1);
+        }
+        if (html.length() > 16384 && html.contains("<meta")) {
+            Document doc = Jsoup.parse(html);
+            Elements eles = doc.select("meta[http-equiv=Content-Type],meta[charset]");
+            Iterator<Element> itor = eles.iterator();
+            while (itor.hasNext())
+                return matchCharset(itor.next().toString());
+        }
         return "utf-8";
     }
 
@@ -395,9 +491,9 @@ public class HViewerHttpClient {
      */
     public static String matchCharset(String content) {
         String chs = "utf-8";
-        Pattern p = Pattern.compile("charset.*?([\\w-]+)", Pattern.CASE_INSENSITIVE);
-        Matcher m = p.matcher(content);
-        if (m.find() && m.groupCount()>0)
+        if (content == null || content.isEmpty()) return chs;
+        Matcher m = CHARSET_PATTERN.matcher(content);
+        if (m.find() && m.groupCount() > 0)
             return m.group(1);
         return chs;
     }
@@ -421,24 +517,34 @@ public class HViewerHttpClient {
         }
 
         @Override
-        public void onResponse(Call call, Response response) throws IOException {
-            final String contentType = response.header("Content-Type");
-            final Object body;
-            if (contentType != null && contentType.contains("image")) {
-                //不经过图片加载库容易导致OOM，宁愿重新加载一次
-                //body = BitmapFactory.decodeStream(response.body().byteStream());
-                body = null;
-            } else if(contentType != null && contentType.contains("charset")){
-                byte[] b = response.body().bytes();
-                String charset = matchCharset(contentType);
-                body = new String(b, charset);
+        public void onResponse(Call call, Response response) {
+            try (Response res = response) {
+                final String contentType = res.header("Content-Type");
+                final Object body;
+                if (contentType != null && contentType.contains("image")) {
+                    //不经过图片加载库容易导致OOM，宁愿重新加载一次
+                    //body = BitmapFactory.decodeStream(response.body().byteStream());
+                    body = null;
+                } else {
+                    ResponseBody rb = res.body();
+                    if (rb == null) {
+                        mHandler.post(() -> onFailure(new IOException("Empty response body")));
+                        return;
+                    }
+                    byte[] b = rb.bytes();
+                    String charset = (contentType != null && contentType.contains("charset"))
+                            ? matchCharset(contentType)
+                            : getCharsetFromBytes(b);
+                    body = decodeString(b, charset);
+                }
+                mHandler.post(() -> onResponse(contentType, body));
+            } catch (IOException e) {
+                e.printStackTrace();
+                mHandler.post(() -> onFailure(e));
+            } catch (Throwable t) {
+                t.printStackTrace();
+                mHandler.post(() -> onFailure(new IOException(t)));
             }
-            else {
-                byte[] b = response.body().bytes();
-                String charset = getCharset(new String(b));
-                body = new String(b, charset);
-            }
-            mHandler.post(() -> onResponse(contentType, body));
         }
     }
 

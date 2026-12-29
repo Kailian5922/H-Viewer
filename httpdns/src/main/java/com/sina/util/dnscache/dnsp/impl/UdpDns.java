@@ -15,6 +15,8 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
+import java.util.List;
 
 public class UdpDns implements IDnsProvider {
 
@@ -22,7 +24,7 @@ public class UdpDns implements IDnsProvider {
     public HttpDnsPack requestDns(String domain) {
         try {
             UdpDnsInfo info = UdnDnsClient.query(DnsConfig.UDPDNS_SERVER_API, domain);
-            if (null != info && info.ips.length > 0) {
+            if (null != info && info.ips != null && info.ips.length > 0) {
                 HttpDnsPack dnsPack = new HttpDnsPack();
                 String IPArr[] = info.ips;
                 String TTL = String.valueOf(info.ttl);
@@ -73,29 +75,34 @@ public class UdpDns implements IDnsProvider {
 
         private static UdpDnsInfo query(String dnsServerIP, String domainName) throws SocketTimeoutException, IOException {
             UdpDnsInfo info = new UdpDnsInfo();
-            DatagramSocket socket = new DatagramSocket(0);
-            socket.setSoTimeout(TIME_OUT);
+            DatagramSocket socket = null;
+            try {
+                socket = new DatagramSocket(0);
+                socket.setSoTimeout(TIME_OUT);
 
-            ByteArrayOutputStream outBuf = new ByteArrayOutputStream(BUF_SIZE);
-            DataOutputStream output = new DataOutputStream(outBuf);
-            encodeDNSMessage(output, domainName);
+                ByteArrayOutputStream outBuf = new ByteArrayOutputStream(BUF_SIZE);
+                DataOutputStream output = new DataOutputStream(outBuf);
+                encodeDNSMessage(output, domainName);
 
-            InetAddress host = InetAddress.getByName(dnsServerIP);
-            DatagramPacket request = new DatagramPacket(outBuf.toByteArray(), outBuf.size(), host, PORT);
+                InetAddress host = InetAddress.getByName(dnsServerIP);
+                DatagramPacket request = new DatagramPacket(outBuf.toByteArray(), outBuf.size(), host, PORT);
 
-            socket.send(request);
+                socket.send(request);
 
-            byte[] inBuf = new byte[BUF_SIZE];
-            ByteArrayInputStream inBufArray = new ByteArrayInputStream(inBuf);
-            DataInputStream input = new DataInputStream(inBufArray);
-            DatagramPacket response = new DatagramPacket(inBuf, inBuf.length);
+                byte[] inBuf = new byte[BUF_SIZE];
+                ByteArrayInputStream inBufArray = new ByteArrayInputStream(inBuf);
+                DataInputStream input = new DataInputStream(inBufArray);
+                DatagramPacket response = new DatagramPacket(inBuf, inBuf.length);
 
-            socket.receive(response);
+                socket.receive(response);
 
-            decodeDNSMessage(input, info);
-
-            socket.close();
-            return info;
+                decodeDNSMessage(input, info);
+                return info;
+            } finally {
+                if (socket != null) {
+                    socket.close();
+                }
+            }
         }
 
         private static void encodeDNSMessage(DataOutputStream output, String domainName) throws IOException {
@@ -149,6 +156,7 @@ public class UdpDns implements IDnsProvider {
             input.skip(2);
 
             // answer records
+            List<String> ipList = new ArrayList<>();
             for (int i = 0; i < numberOfAnswer; i++) {
                 input.mark(1);
                 byte ahead = input.readByte();
@@ -168,14 +176,14 @@ public class UdpDns implements IDnsProvider {
                 int ttl = input.readInt();
                 info.ttl = ttl;
                 short addrLen = input.readShort();
-                info.ips = new String[1];
                 if (type == 1 && addrLen == 4) {
                     int addr = input.readInt();
-                    info.ips[0] = (longToIp(addr));
+                    ipList.add(longToIp(addr));
                 } else {
                     input.skip(addrLen);
                 }
             }
+            info.ips = ipList.toArray(new String[0]);
         }
 
         private static void skipDomainName(DataInputStream input) throws IOException {

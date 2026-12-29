@@ -16,8 +16,8 @@ public class Socket80Test extends BaseSpeedTest {
         Socket socket = null;
         try {
             long begin = System.currentTimeMillis();
-            Socket s1 = new Socket();
-            s1.connect(new InetSocketAddress(ip, 80), TIMEOUT);
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(ip, 80), TIMEOUT);
             long end = System.currentTimeMillis();
             int rtt = (int) (end - begin);
             return rtt;

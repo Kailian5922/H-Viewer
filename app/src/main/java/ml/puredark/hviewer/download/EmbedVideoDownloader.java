@@ -20,7 +20,7 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import ml.puredark.hviewer.helpers.Logger;
-import ml.puredark.hviewer.warp.WarpProxySelector;
+import ml.puredark.hviewer.http.HViewerHttpClient;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -59,9 +59,10 @@ public class EmbedVideoDownloader {
             Pattern.compile("videoURL\\s*=\\s*'([^']+)'");
     private static final Pattern P_KEY =
             Pattern.compile("decryptLink\\(\\s*videoURL\\s*,\\s*'([^']+)'");
+    private static final Pattern P_BANDWIDTH =
+            Pattern.compile("BANDWIDTH=(\\d+)");
 
-    private final OkHttpClient client = new OkHttpClient.Builder()
-            .proxySelector(WarpProxySelector.INSTANCE)
+    private static final OkHttpClient SHARED_CLIENT = HViewerHttpClient.newSharedClientBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build();
@@ -70,7 +71,7 @@ public class EmbedVideoDownloader {
         Request.Builder builder = new Request.Builder().url(url).header("User-Agent", UA);
         if (referer != null)
             builder.header("Referer", referer);
-        Response response = client.newCall(builder.build()).execute();
+        Response response = SHARED_CLIENT.newCall(builder.build()).execute();
         try {
             if (!response.isSuccessful() || response.body() == null)
                 throw new IOException("HTTP " + response.code());
@@ -111,7 +112,7 @@ public class EmbedVideoDownloader {
             for (String line : playlist.split("\n")) {
                 line = line.trim();
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
-                    Matcher m = Pattern.compile("BANDWIDTH=(\\d+)").matcher(line);
+                    Matcher m = P_BANDWIDTH.matcher(line);
                     pendingBandwidth = m.find() ? Long.parseLong(m.group(1)) : 0;
                 } else if (!line.isEmpty() && !line.startsWith("#")) {
                     if (pendingBandwidth > bestBandwidth) {
@@ -237,8 +238,12 @@ public class EmbedVideoDownloader {
                             throw new EmbedDownloadException("cancelled");
                         try {
                             Thread.sleep(1000L * (attempt + 1));
-                        } catch (InterruptedException ignored) {
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new EmbedDownloadException("cancelled");
                         }
+                        if (listener.isCancelled())
+                            throw new EmbedDownloadException("cancelled");
                     }
                 }
                 if (!ok) {
@@ -321,7 +326,7 @@ public class EmbedVideoDownloader {
                                  SegmentProgress progress)
             throws IOException, EmbedDownloadException {
         Request request = new Request.Builder().url(url).header("User-Agent", UA).build();
-        Response response = client.newCall(request).execute();
+        Response response = SHARED_CLIENT.newCall(request).execute();
         try {
             if (!response.isSuccessful() || response.body() == null)
                 throw new IOException("HTTP " + response.code());

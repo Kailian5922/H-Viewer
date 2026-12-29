@@ -8,6 +8,7 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.documentfile.provider.DocumentFile;
 import android.text.TextUtils;
 import android.webkit.JavascriptInterface;
@@ -28,10 +29,12 @@ import com.umeng.analytics.MobclickAgent;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
@@ -72,18 +75,24 @@ public class DownloadService extends Service {
     public static final String ON_COMPLETE = ".services.DownloadService.onComplete";
     public static final String ON_FAILURE = ".services.DownloadService.onFailure";
 
+    private static final long PROGRESS_BROADCAST_INTERVAL_MS = 250L;
+
     private DownloadBinder binder;
 
     private DownloadTaskHolder holder = new DownloadTaskHolder(mContext);
 
-    private DownloadTask currTask;
+    private volatile DownloadTask currTask;
     //    private BaseDownloadTask videoTask;
     private DownloadInfo currInfo;
     private com.lzy.okserver.download.DownloadManager downloadManager = com.lzy.okserver.download.DownloadService.getDownloadManager();
 
     private String cachePath = mContext.getCacheDir().getAbsolutePath();
 
-    private Map<Integer, Picture> pictureInQueue;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Object taskLock = new Object();
+    private final Map<Integer, Picture> pictureInQueue = new ConcurrentHashMap<>();
+    private final Map<Integer, WebView> webViewsInQueue = new ConcurrentHashMap<>();
+    private volatile long lastProgressBroadcastAt = 0L;
 
     // embed 视频真下载：取消标记 + 防止三条图片链重复进入视频阶段
     private volatile boolean embedCancelled = false;
@@ -95,6 +104,69 @@ public class DownloadService extends Service {
     private long lastVideoProgressTime = 0;
     private long lastVideoProgressBytes = 0;
 
+    private void sendAppBroadcast(Intent intent) {
+        intent.setPackage(getPackageName());
+        sendBroadcast(intent);
+    }
+
+    private void sendProgressBroadcast(boolean force) {
+        long now = SystemClock.elapsedRealtime();
+        if (!force && now - lastProgressBroadcastAt < PROGRESS_BROADCAST_INTERVAL_MS) {
+            return;
+        }
+        lastProgressBroadcastAt = now;
+        sendAppBroadcast(new Intent(ON_PROGRESS));
+    }
+
+    private void sendFailureBroadcast(String message) {
+        Intent failure = new Intent(ON_FAILURE);
+        failure.putExtra("message", message);
+        sendAppBroadcast(failure);
+    }
+
+    private void updateTaskInDb(DownloadTask task) {
+        if (holder != null && task != null) {
+            holder.updateDownloadTasks(task);
+        }
+    }
+
+    private static String[] splitTaskPath(String path) throws IOException {
+        if (TextUtils.isEmpty(path)) {
+            throw new IOException("empty download path");
+        }
+        int lastSlash = path.lastIndexOf("/");
+        if (lastSlash <= 0 || lastSlash >= path.length() - 1) {
+            throw new IOException("invalid download path: " + path);
+        }
+        return new String[]{path.substring(0, lastSlash), path.substring(lastSlash + 1)};
+    }
+
+    private void destroyQueuedWebView(int pid) {
+        WebView wv = webViewsInQueue.remove(pid);
+        if (wv != null) {
+            Runnable cleanup = () -> {
+                try {
+                    wv.stopLoading();
+                    wv.loadUrl("about:blank");
+                    wv.removeAllViews();
+                    wv.destroy();
+                } catch (Throwable ignored) {
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cleanup.run();
+            } else {
+                mainHandler.post(cleanup);
+            }
+        }
+    }
+
+    private void destroyAllQueuedWebViews() {
+        for (Integer pid : new ArrayList<>(webViewsInQueue.keySet())) {
+            destroyQueuedWebView(pid);
+        }
+    }
+
     public boolean downloadHighRes() {
         return (boolean) SharedPreferencesUtil.getData(mContext,
                 SettingFragment.KEY_PREF_DOWNLOAD_HIGH_RES, true);
@@ -102,31 +174,33 @@ public class DownloadService extends Service {
 
     // embedVideo 站点的视频是 cossora embed 页，真下载走 EmbedVideoDownloader（解密 m3u8 拼分片）
     private boolean isEmbedVideo(DownloadTask task) {
-        return task.collection.site != null
+        return task != null && task.collection != null && task.collection.site != null
                 && task.collection.site.hasFlag(Site.FLAG_EMBED_VIDEO);
     }
 
     public void start(final DownloadTask task) {
         pauseNoBrocast();
-        currTask = task;
-        embedCancelled = false;
-        embedVideoPhaseStarted = false;
-        picSessionBytes = 0;
-        picSessionCount = 0;
-        picSessionStartTime = System.currentTimeMillis();
-        task.progressDownloadedBytes = 0;
-        task.progressTotalBytes = 0;
-        task.progressSpeedBps = 0;
-        task.progressLabel = null;
-        currTask.status = DownloadTask.STATUS_GETTING;
-        boolean hasPictures = task.collection.pictures != null
+        synchronized (taskLock) {
+            currTask = task;
+            embedCancelled = false;
+            embedVideoPhaseStarted = false;
+            picSessionBytes = 0;
+            picSessionCount = 0;
+            picSessionStartTime = System.currentTimeMillis();
+            pictureInQueue.clear();
+            task.progressDownloadedBytes = 0;
+            task.progressTotalBytes = 0;
+            task.progressSpeedBps = 0;
+            task.progressLabel = null;
+            currTask.status = DownloadTask.STATUS_GETTING;
+        }
+        boolean hasPictures = task.collection != null && task.collection.pictures != null
                 && task.collection.pictures.size() > 0;
-        boolean hasVideos = task.collection.videos != null
+        boolean hasVideos = task.collection != null && task.collection.videos != null
                 && task.collection.videos.size() > 0;
         if (isEmbedVideo(task)) {
             if (task.wantsPictures() && hasPictures) {
                 //图片下载（下完后在 downloadNewPage 里按模式决定是否下视频）
-                pictureInQueue = new HashMap<>();
                 downloadNewPage(currTask);
                 downloadNewPage(currTask);
                 downloadNewPage(currTask);
@@ -146,7 +220,6 @@ public class DownloadService extends Service {
             downloadNewVideo(currTask);
         } else if (hasPictures && task.wantsPictures()) {
             //图片下载
-            pictureInQueue = new HashMap<>();
             downloadNewPage(currTask);
             downloadNewPage(currTask);
             downloadNewPage(currTask);
@@ -155,16 +228,13 @@ public class DownloadService extends Service {
         } else {
             failStart(currTask, "图册中不含有任何图片");
         }
-        Intent intent = new Intent(ON_START);
-        sendBroadcast(intent);
+        sendAppBroadcast(new Intent(ON_START));
     }
 
     private void failStart(final DownloadTask task, String message) {
         task.status = STATUS_PAUSED;
-        holder.updateDownloadTasks(task);
-        Intent failure = new Intent(ON_FAILURE);
-        failure.putExtra("message", message);
-        sendBroadcast(failure);
+        updateTaskInDb(task);
+        sendFailureBroadcast(message);
     }
 
     public void restart(final DownloadTask task) {
@@ -179,7 +249,7 @@ public class DownloadService extends Service {
                 }
             }
         }
-        if (task.collection.videos != null && task.collection.videos.size() > 0
+        if (task.collection != null && task.collection.videos != null && task.collection.videos.size() > 0
                 && !isEmbedVideo(task) && task.wantsVideos()) {
             for (Video video : task.collection.videos) {
                 video.vlink = null;
@@ -197,37 +267,58 @@ public class DownloadService extends Service {
 
     public void pause() {
         embedCancelled = true;
-        if (currTask != null && currTask.status != STATUS_COMPLETED) {
-            currTask.status = STATUS_PAUSED;
-            if (currInfo != null) {
-                downloadManager.pauseTask(currInfo.getTaskKey());
-                currInfo = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        destroyAllQueuedWebViews();
+        DownloadTask pausedTask;
+        synchronized (taskLock) {
+            pausedTask = currTask;
+            if (pausedTask != null && pausedTask.status != STATUS_COMPLETED) {
+                pausedTask.status = STATUS_PAUSED;
+                if (currInfo != null) {
+                    downloadManager.pauseTask(currInfo.getTaskKey());
+                    currInfo = null;
+                }
+                if (pausedTask.collection != null && pausedTask.collection.videos != null) {
+                    for (Video video : pausedTask.collection.videos)
+                        video.status = STATUS_WAITING;
+                }
+                currTask = null;
+            } else {
+                pausedTask = null;
             }
-            if (currTask.collection.videos != null) {
-                for (Video video : currTask.collection.videos)
-                    video.status = STATUS_WAITING;
-            }
-            holder.updateDownloadTasks(currTask);
-            currTask = null;
-            Intent intent = new Intent(ON_PAUSE);
-            sendBroadcast(intent);
+            pictureInQueue.clear();
+        }
+        if (pausedTask != null) {
+            updateTaskInDb(pausedTask);
+            sendAppBroadcast(new Intent(ON_PAUSE));
         }
     }
 
     private void pauseNoBrocast() {
         embedCancelled = true;
-        if (currTask != null && currTask.status != STATUS_COMPLETED) {
-            currTask.status = STATUS_PAUSED;
-            if (currInfo != null) {
-                downloadManager.pauseTask(currInfo.getTaskKey());
-                currInfo = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        destroyAllQueuedWebViews();
+        DownloadTask pausedTask;
+        synchronized (taskLock) {
+            pausedTask = currTask;
+            if (pausedTask != null && pausedTask.status != STATUS_COMPLETED) {
+                pausedTask.status = STATUS_PAUSED;
+                if (currInfo != null) {
+                    downloadManager.pauseTask(currInfo.getTaskKey());
+                    currInfo = null;
+                }
+                if (pausedTask.collection != null && pausedTask.collection.videos != null) {
+                    for (Video video : pausedTask.collection.videos)
+                        video.status = STATUS_WAITING;
+                }
+                currTask = null;
+            } else {
+                pausedTask = null;
             }
-            if (currTask.collection.videos != null) {
-                for (Video video : currTask.collection.videos)
-                    video.status = STATUS_WAITING;
-            }
-            holder.updateDownloadTasks(currTask);
-            currTask = null;
+            pictureInQueue.clear();
+        }
+        if (pausedTask != null) {
+            updateTaskInDb(pausedTask);
         }
     }
 
@@ -281,21 +372,35 @@ public class DownloadService extends Service {
 
     private void getVideoUrl(final Video video, final DownloadTask task) {
         Logger.d("DownloadService", "getVideoUrl: video.content = " + video.content);
+        if (task == null || task.collection == null || task.collection.site == null) {
+            if (task != null) {
+                task.status = STATUS_PAUSED;
+                updateTaskInDb(task);
+            }
+            sendFailureBroadcast("视频地址获取失败，请检查网络连接");
+            return;
+        }
         new Thread(() -> {
             Response response = HViewerHttpClient.getResponseHeader(video.content, task.collection.site.getHeaders());
             if (response == null) {
                 task.status = STATUS_PAUSED;
-                holder.updateDownloadTasks(task);
-                Intent intent = new Intent(ON_FAILURE);
-                intent.putExtra("message", "视频地址获取失败，请检查网络连接");
-                sendBroadcast(intent);
+                updateTaskInDb(task);
+                sendFailureBroadcast("视频地址获取失败，请检查网络连接");
                 return;
             }
-            MediaType contentType = response.body().contentType();
-            String finalUrl = response.request().url().toString();
-            Logger.d("DownloadService", "contentType = " + contentType.toString());
+            MediaType contentType = null;
+            String ctHeader = response.header("Content-Type");
+            if (ctHeader != null) {
+                contentType = MediaType.parse(ctHeader);
+            } else if (response.body() != null) {
+                contentType = response.body().contentType();
+            }
+            String finalUrl = (response.request() != null && response.request().url() != null)
+                    ? response.request().url().toString()
+                    : video.content;
+            Logger.d("DownloadService", "contentType = " + (contentType != null ? contentType.toString() : "null"));
             Logger.d("DownloadService", "finalUrl = " + finalUrl);
-            if (contentType.type().equals("video")) {
+            if (contentType != null && "video".equals(contentType.type())) {
                 video.vlink = finalUrl;
                 Logger.d("DownloadService", "realUrl=" + video.vlink);
                 video.retries = 0;
@@ -304,7 +409,7 @@ public class DownloadService extends Service {
                 HViewerHttpClient.get(video.content, task.collection.site.getHeaders(), new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {
-                        if (result == null || result.equals("") || !(result instanceof String)) {
+                        if (result == null || "".equals(result) || !(result instanceof String)) {
                             onFailure(null);
                         } else {
                             String html = (String) result;
@@ -347,11 +452,9 @@ public class DownloadService extends Service {
                     @Override
                     public void onFailure(HViewerHttpClient.HttpError error) {
                         task.status = STATUS_PAUSED;
-                        holder.updateDownloadTasks(task);
-                        Intent intent = new Intent(ON_FAILURE);
-                        intent.putExtra("message", "视频地址获取失败，请检查网络连接");
+                        updateTaskInDb(task);
                         Logger.d("DownloadService", "video.content : " + video.content);
-                        sendBroadcast(intent);
+                        sendFailureBroadcast("视频地址获取失败，请检查网络连接");
                     }
                 });
             }
@@ -360,6 +463,9 @@ public class DownloadService extends Service {
 
     private void loadVideo(final Video video, final DownloadTask task) {
         Logger.d("DownloadService", "loadVideo: video.vlink=" + video.vlink);
+        if (task != currTask || task.status == STATUS_PAUSED || task.status == STATUS_COMPLETED) {
+            return;
+        }
         downloadManager.pauseAllTask();
         DownloadInfo downloadInfo = downloadManager.getDownloadInfo(video.content);
         if (downloadInfo != null) {
@@ -395,8 +501,7 @@ public class DownloadService extends Service {
                     task.progressDownloadedBytes = currentSize;
                     task.progressTotalBytes = progress > 0
                             ? (long) (currentSize / progress) : 0;
-                    Intent intent = new Intent(ON_PROGRESS);
-                    sendBroadcast(intent);
+                    sendProgressBroadcast(false);
                 }
 
                 @Override
@@ -406,9 +511,8 @@ public class DownloadService extends Service {
                         Logger.d("DownloadService", "onFinish: currentSize=" + currentSize);
                         Logger.d("DownloadService", "onFinish: targetPath=" + downloadInfo.getTargetPath());
                         saveVideo(video, task, Uri.parse(downloadInfo.getTargetPath()));
-                        Intent intent = new Intent(ON_PROGRESS);
-                        sendBroadcast(intent);
-                        if (task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
+                        sendProgressBroadcast(true);
+                        if (task == currTask && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
                             downloadNewVideo(task);
                         }
                     }).start();
@@ -416,70 +520,76 @@ public class DownloadService extends Service {
 
                 @Override
                 public void onError(DownloadInfo downloadInfo, String errorMsg, Exception e) {
+                    if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                        return;
+                    }
                     if (video.retries < 15) {
                         int delay = 1000 * video.retries;
                         video.retries++;
                         video.status = STATUS_DOWNLOADING;
-                        new Handler().postDelayed(() -> loadVideo(video, task), delay);
+                        mainHandler.postDelayed(() -> {
+                            if (task == currTask && task.status == DownloadTask.STATUS_GETTING) {
+                                loadVideo(video, task);
+                            }
+                        }, delay);
                     } else {
                         video.retries = 0;
                         task.status = STATUS_PAUSED;
                         video.status = STATUS_WAITING;
-                        holder.updateDownloadTasks(task);
-                        Intent intent = new Intent(ON_FAILURE);
-                        intent.putExtra("message", errorMsg);
+                        updateTaskInDb(task);
                         Logger.d("DownloadService", "video.content : " + video.content);
-                        sendBroadcast(intent);
+                        sendFailureBroadcast(errorMsg);
                     }
                 }
             });
-            currInfo = downloadManager.getDownloadInfo(video.vlink);
+            currInfo = downloadManager.getDownloadInfo(video.content);
         }
     }
 
     private void saveVideo(Video video, DownloadTask task, Uri uri) {
-        DocumentFile documentFile;
-        File file = new File(uri.getPath());
-        String fileName = getFileName(video.vid, task.collection.videos.size());
-        String postfix = "mp4";
-        fileName += "." + postfix;
-        String rootPath = task.path.substring(0, task.path.lastIndexOf("/"));
-        String dirName = task.path.substring(task.path.lastIndexOf("/") + 1, task.path.length());
-        documentFile = FileHelper.createFileIfNotExist(fileName, rootPath, dirName);
-        Logger.d("DownloadService", "saveVideo : documentFile : " + documentFile);
-        if (documentFile == null || !FileHelper.writeFromFile(file, documentFile)) {
+        try {
+            DocumentFile documentFile;
+            File file = new File(uri.getPath());
+            String fileName = getFileName(video.vid, task.collection.videos.size());
+            String postfix = "mp4";
+            fileName += "." + postfix;
+            String[] pathParts = splitTaskPath(task.path);
+            documentFile = FileHelper.createFileIfNotExist(fileName, pathParts[0], pathParts[1]);
+            Logger.d("DownloadService", "saveVideo : documentFile : " + documentFile);
+            if (documentFile == null || !FileHelper.writeFromFile(file, documentFile)) {
+                throw new IOException("saveVideo failed");
+            }
+            Logger.d("DownloadService", "saveVideo : done : " + documentFile.getUri().toString());
+            video.vlink = documentFile.getUri().toString();
+            video.status = STATUS_DOWNLOADED;
+            updateTaskInDb(task);
+        } catch (IOException e) {
             task.status = STATUS_PAUSED;
             video.status = STATUS_WAITING;
-            holder.updateDownloadTasks(task);
-            Intent intent = new Intent(ON_FAILURE);
-            intent.putExtra("message", "保存失败，请重新设置下载目录");
-            sendBroadcast(intent);
-            return;
+            updateTaskInDb(task);
+            sendFailureBroadcast("保存失败，请重新设置下载目录");
         }
-        Logger.d("DownloadService", "saveVideo : done : " + documentFile.getUri().toString());
-        video.vlink = documentFile.getUri().toString();
-        video.status = STATUS_DOWNLOADED;
-        holder.updateDownloadTasks(task);
     }
 
     private void completeTask(final DownloadTask task) {
         task.status = STATUS_COMPLETED;
         Calendar calendar = Calendar.getInstance();
-        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm");
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US);
         task.collection.datetime = dateFormat.format(calendar.getTime());
         task.collection.gid = 0;
-        holder.updateDownloadTasks(task);
-        Intent intent = new Intent(ON_COMPLETE);
-        sendBroadcast(intent);
+        updateTaskInDb(task);
+        sendAppBroadcast(new Intent(ON_COMPLETE));
         MobclickAgent.onEvent(mContext, "DownloadTaskCompleted");
-        String rootPath = task.path.substring(0, task.path.lastIndexOf("/"));
-        String dirName = task.path.substring(task.path.lastIndexOf("/") + 1, task.path.length());
-        FileHelper.createFileIfNotExist("detail.txt", rootPath, dirName);
-        FileHelper.writeString(HViewerApplication.getGson().toJson(task), "detail.txt", rootPath, dirName);
+        try {
+            String[] pathParts = splitTaskPath(task.path);
+            FileHelper.createFileIfNotExist("detail.txt", pathParts[0], pathParts[1]);
+            FileHelper.writeString(HViewerApplication.getGson().toJson(task), "detail.txt", pathParts[0], pathParts[1]);
+        } catch (IOException ignored) {
+        }
     }
 
     private boolean hasPendingEmbedVideos(DownloadTask task) {
-        if (task.collection.videos == null)
+        if (task.collection == null || task.collection.videos == null)
             return false;
         for (Video video : task.collection.videos) {
             if (video.vlink != null && (video.vlink.startsWith("file://")
@@ -518,8 +628,8 @@ public class DownloadService extends Service {
                 if (TextUtils.isEmpty(video.content))
                     continue;
                 video.status = STATUS_DOWNLOADING;
-                holder.updateDownloadTasks(task);
-                sendBroadcast(new Intent(ON_PROGRESS));
+                updateTaskInDb(task);
+                sendProgressBroadcast(true);
                 File tempFile = new File(cachePath,
                         "embed_" + Math.abs((task.path + video.content).hashCode())
                                 + "_" + video.vid + ".ts");
@@ -534,7 +644,7 @@ public class DownloadService extends Service {
                                     task.progressDownloadedBytes = downloadedBytes;
                                     task.progressTotalBytes = totalBytes;
                                     task.progressSpeedBps = speedBps;
-                                    sendBroadcast(new Intent(ON_PROGRESS));
+                                    sendProgressBroadcast(false);
                                 }
 
                                 @Override
@@ -545,94 +655,121 @@ public class DownloadService extends Service {
                 } catch (EmbedVideoDownloader.EmbedDownloadException e) {
                     video.status = STATUS_WAITING;
                     if ("cancelled".equals(e.getMessage())) {
-                        holder.updateDownloadTasks(task);
+                        updateTaskInDb(task);
                         return;
                     }
                     task.status = STATUS_PAUSED;
-                    holder.updateDownloadTasks(task);
-                    Intent failure = new Intent(ON_FAILURE);
-                    failure.putExtra("message", e.getMessage());
-                    sendBroadcast(failure);
+                    updateTaskInDb(task);
+                    sendFailureBroadcast(e.getMessage());
                     return;
                 } catch (Exception e) {
                     video.status = STATUS_WAITING;
                     task.status = STATUS_PAUSED;
-                    holder.updateDownloadTasks(task);
-                    Intent failure = new Intent(ON_FAILURE);
-                    failure.putExtra("message", "视频下载失败，请检查网络连接");
-                    sendBroadcast(failure);
+                    updateTaskInDb(task);
+                    sendFailureBroadcast("视频下载失败，请检查网络连接");
                     return;
                 }
                 if (!saveEmbedVideo(video, task, tempFile))
                     return;
                 tempFile.delete();
             }
-            if (!embedCancelled && currTask == task)
+            boolean shouldComplete = false;
+            synchronized (taskLock) {
+                if (!embedCancelled && currTask == task && task.status != STATUS_COMPLETED) {
+                    task.status = STATUS_COMPLETED;
+                    shouldComplete = true;
+                }
+            }
+            if (shouldComplete) {
                 completeTask(task);
+            }
         }).start();
     }
 
     private boolean saveEmbedVideo(Video video, DownloadTask task, File tempFile) {
-        String fileName = "video" + video.vid + ".ts";
-        String rootPath = task.path.substring(0, task.path.lastIndexOf("/"));
-        String dirName = task.path.substring(task.path.lastIndexOf("/") + 1, task.path.length());
-        DocumentFile documentFile = FileHelper.createFileIfNotExist(fileName, rootPath, dirName);
-        if (documentFile == null || !FileHelper.writeFromFile(tempFile, documentFile)) {
+        try {
+            String fileName = "video" + video.vid + ".ts";
+            String[] pathParts = splitTaskPath(task.path);
+            DocumentFile documentFile = FileHelper.createFileIfNotExist(fileName, pathParts[0], pathParts[1]);
+            if (documentFile == null || !FileHelper.writeFromFile(tempFile, documentFile)) {
+                throw new IOException("saveEmbedVideo failed");
+            }
+            video.vlink = documentFile.getUri().toString();
+            video.status = STATUS_DOWNLOADED;
+            video.percent = 100;
+            updateTaskInDb(task);
+            sendProgressBroadcast(true);
+            return true;
+        } catch (IOException e) {
             task.status = STATUS_PAUSED;
             video.status = STATUS_WAITING;
-            holder.updateDownloadTasks(task);
-            Intent failure = new Intent(ON_FAILURE);
-            failure.putExtra("message", "视频保存失败，请重新设置下载目录");
-            sendBroadcast(failure);
+            updateTaskInDb(task);
+            sendFailureBroadcast("视频保存失败，请重新设置下载目录");
             return false;
         }
-        video.vlink = documentFile.getUri().toString();
-        video.status = STATUS_DOWNLOADED;
-        video.percent = 100;
-        holder.updateDownloadTasks(task);
-        sendBroadcast(new Intent(ON_PROGRESS));
-        return true;
     }
 
     private void downloadNewPage(final DownloadTask task) {
-        if (task.collection.pictures == null || task.collection.pictures.size() == 0) {
-            task.status = STATUS_PAUSED;
-            holder.updateDownloadTasks(task);
-            Intent intent = new Intent(ON_FAILURE);
-            intent.putExtra("message", isEmbedVideo(task)
-                    ? "该图册只有内嵌视频，无法下载"
-                    : "图册中不含有任何图片");
-            sendBroadcast(intent);
+        if (task == null || task.collection == null) {
             return;
         }
-        boolean isCompleted = true;
-        Picture currPic = null;
-        for (Picture picture : task.collection.pictures) {
-            if (picture.status == STATUS_WAITING) {
-                currPic = picture;
-                currPic.status = STATUS_DOWNLOADING;
-                isCompleted = false;
-                break;
-            } else if (picture.status == STATUS_DOWNLOADING) {
-                isCompleted = false;
-            }
+        if (task.collection.pictures == null || task.collection.pictures.size() == 0) {
+            task.status = STATUS_PAUSED;
+            updateTaskInDb(task);
+            sendFailureBroadcast(isEmbedVideo(task)
+                    ? "该图册只有内嵌视频，无法下载"
+                    : "图册中不含有任何图片");
+            return;
         }
-
-        if (currPic == null) {
-            if (isCompleted) {
+        Picture currPic = null;
+        boolean isCompleted = true;
+        boolean startEmbed = false;
+        boolean shouldComplete = false;
+        synchronized (taskLock) {
+            if (task != currTask || task.status == STATUS_PAUSED || task.status == STATUS_COMPLETED) {
+                return;
+            }
+            for (Picture picture : task.collection.pictures) {
+                if (picture.status == STATUS_WAITING) {
+                    currPic = picture;
+                    currPic.status = STATUS_DOWNLOADING;
+                    isCompleted = false;
+                    break;
+                } else if (picture.status == STATUS_DOWNLOADING) {
+                    isCompleted = false;
+                }
+            }
+            if (currPic == null && isCompleted) {
                 if (task.wantsVideos() && isEmbedVideo(task) && hasPendingEmbedVideos(task)) {
                     // 图片下完再下视频，视频失败不拖垮图片
                     if (!embedVideoPhaseStarted) {
                         embedVideoPhaseStarted = true;
-                        downloadEmbedVideos(task);
+                        startEmbed = true;
                     }
-                } else {
-                    completeTask(task);
+                } else if (task.status != STATUS_COMPLETED) {
+                    task.status = STATUS_COMPLETED;
+                    shouldComplete = true;
                 }
+            }
+        }
+
+        if (currPic == null) {
+            if (startEmbed) {
+                downloadEmbedVideos(task);
+            } else if (shouldComplete) {
+                completeTask(task);
             }
             return;
         }
         final Picture picture = currPic;
+        final Site site = task.collection.site;
+        if (site == null) {
+            picture.status = STATUS_WAITING;
+            task.status = STATUS_PAUSED;
+            updateTaskInDb(task);
+            sendFailureBroadcast("站点信息缺失，无法下载");
+            return;
+        }
 
         boolean highRes = downloadHighRes();
         if (!TextUtils.isEmpty(picture.highRes) && highRes) {
@@ -641,14 +778,14 @@ public class DownloadService extends Service {
         } else if (!TextUtils.isEmpty(picture.pic) && !highRes) {
             picture.retries = 0;
             loadPicture(picture, task, false);
-        } else if (task.collection.site.hasFlag(Site.FLAG_SINGLE_PAGE_BIG_PICTURE)
-                && task.collection.site.extraRule != null) {
-            if (task.collection.site.extraRule.pictureRule != null && task.collection.site.extraRule.pictureRule.url != null)
-                getPictureUrl(picture, task, task.collection.site.extraRule.pictureRule.url, task.collection.site.extraRule.pictureRule.highRes);
-            else if (task.collection.site.extraRule.pictureUrl != null)
-                getPictureUrl(picture, task, task.collection.site.extraRule.pictureUrl, task.collection.site.extraRule.pictureHighRes);
-        } else if (task.collection.site.picUrlSelector != null) {
-            getPictureUrl(picture, task, task.collection.site.picUrlSelector, null);
+        } else if (site.hasFlag(Site.FLAG_SINGLE_PAGE_BIG_PICTURE)
+                && site.extraRule != null) {
+            if (site.extraRule.pictureRule != null && site.extraRule.pictureRule.url != null)
+                getPictureUrl(picture, task, site.extraRule.pictureRule.url, site.extraRule.pictureRule.highRes);
+            else if (site.extraRule.pictureUrl != null)
+                getPictureUrl(picture, task, site.extraRule.pictureUrl, site.extraRule.pictureHighRes);
+        } else if (site.picUrlSelector != null) {
+            getPictureUrl(picture, task, site.picUrlSelector, null);
         } else {
             picture.pic = picture.url;
             picture.retries = 0;
@@ -664,8 +801,13 @@ public class DownloadService extends Service {
         } else
             //如果需要执行JS才能获取完整数据，则不得不使用webView来载入页面
             if (task.collection.site.hasFlag(Site.FLAG_JS_NEEDED_ALL)) {
-                new Handler(Looper.getMainLooper()).post(() -> {
+                mainHandler.post(() -> {
+                    if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                        return;
+                    }
+                    destroyQueuedWebView(picture.pid);
                     WebView webView = new WebView(mContext);
+                    webViewsInQueue.put(picture.pid, webView);
                     WebSettings mWebSettings = webView.getSettings();
                     mWebSettings.setJavaScriptEnabled(true);
                     mWebSettings.setBlockNetworkImage(true);
@@ -677,15 +819,21 @@ public class DownloadService extends Service {
                     webView.setWebViewClient(new WebViewClient() {
                         @Override
                         public void onPageFinished(WebView view, String url) {
-                            //Load HTML
+                            if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                                destroyQueuedWebView(picture.pid);
+                                return;
+                            }
                             pictureInQueue.put(picture.pid, picture);
                             boolean extra = !selector.equals(task.collection.site.picUrlSelector);
-                            webView.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, " + picture.pid + ", " + extra + ");");
+                            view.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, " + picture.pid + ", " + extra + ");");
                             Logger.d("DownloadService", "onPageFinished");
                         }
                     });
                     webView.loadUrl(picture.url);
-                    new Handler().postDelayed(() -> webView.stopLoading(), 30000);
+                    mainHandler.postDelayed(() -> {
+                        pictureInQueue.remove(picture.pid);
+                        destroyQueuedWebView(picture.pid);
+                    }, 30000);
                 });
                 Logger.d("DownloadService", "WebView");
             } else
@@ -693,9 +841,12 @@ public class DownloadService extends Service {
 
                     @Override
                     public void onSuccess(String contentType, Object result) {
-                        if (result == null || result.equals("")) {
+                        if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                            return;
+                        }
+                        if (result == null || "".equals(result)) {
                             onFailure(null);
-                        } else if (contentType.contains("image")) {
+                        } else if (contentType != null && contentType.contains("image")) {
                             picture.pic = picture.url;
                             if (result instanceof Bitmap)
                                 savePicture(picture, task, result);
@@ -722,64 +873,71 @@ public class DownloadService extends Service {
                     public void onFailure(HViewerHttpClient.HttpError error) {
                         task.status = STATUS_PAUSED;
                         picture.status = STATUS_WAITING;
-                        holder.updateDownloadTasks(task);
-                        Intent intent = new Intent(ON_FAILURE);
-                        intent.putExtra("message", "图片地址获取失败，请检查网络连接");
+                        updateTaskInDb(task);
                         Logger.d("DownloadService", "picture.url : " + picture.url);
-                        sendBroadcast(intent);
+                        sendFailureBroadcast("图片地址获取失败，请检查网络连接");
                     }
                 });
     }
 
     @JavascriptInterface
     public void onResultGot(String html, int pid, boolean extra) {
-        Picture picture = pictureInQueue.get(pid);
-        if (picture == null)
+        Picture picture = pictureInQueue.remove(pid);
+        destroyQueuedWebView(pid);
+        DownloadTask activeTask = currTask;
+        if (picture == null || activeTask == null || activeTask.status != DownloadTask.STATUS_GETTING
+                || activeTask.collection == null || activeTask.collection.site == null)
             return;
-        pictureInQueue.remove(pid);
-        Selector selector = (extra) ? currTask.collection.site.extraRule.pictureUrl : currTask.collection.site.picUrlSelector;
-        Selector highResSelector = (extra) ? currTask.collection.site.extraRule.pictureHighRes : null;
+        Site site = activeTask.collection.site;
+        Selector selector = (extra && site.extraRule != null) ? site.extraRule.pictureUrl : site.picUrlSelector;
+        Selector highResSelector = (extra && site.extraRule != null) ? site.extraRule.pictureHighRes : null;
         picture.pic = RuleParser.getPictureUrl(html, selector, picture.url);
         picture.highRes = RuleParser.getPictureUrl(html, highResSelector, picture.url);
         if (!TextUtils.isEmpty(picture.highRes) && downloadHighRes()) {
             picture.retries = 0;
             picture.referer = picture.url;
-            loadPicture(picture, currTask, true);
+            loadPicture(picture, activeTask, true);
         } else if (!TextUtils.isEmpty(picture.pic)) {
             picture.retries = 0;
             picture.referer = picture.url;
-            loadPicture(picture, currTask, false);
+            loadPicture(picture, activeTask, false);
         } else {
-            currTask.status = STATUS_PAUSED;
+            activeTask.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
-            holder.updateDownloadTasks(currTask);
-            Intent intent = new Intent(ON_FAILURE);
-            intent.putExtra("message", "图片地址获取失败，请检查网络连接");
+            updateTaskInDb(activeTask);
             Logger.d("DownloadService", "apiUrl : " + picture.url);
-            sendBroadcast(intent);
+            sendFailureBroadcast("图片地址获取失败，请检查网络连接");
         }
     }
 
     // 图片下载失败统一处理：重试几次后明确报错暂停，不假死在 0%
     private void onPictureDownloadFailure(final Picture picture, final DownloadTask task,
                                           final boolean highRes, String message) {
+        if (task == null || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+            return;
+        }
         if (picture.retries < 5) {
             int delay = 1000 * picture.retries;
             picture.retries++;
             picture.status = STATUS_DOWNLOADING;
-            new Handler().postDelayed(() -> loadPicture(picture, task, highRes), delay);
+            mainHandler.postDelayed(() -> {
+                if (task == currTask && task.status == DownloadTask.STATUS_GETTING) {
+                    loadPicture(picture, task, highRes);
+                }
+            }, delay);
         } else {
             picture.retries = 0;
             task.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
-            holder.updateDownloadTasks(task);
-            Intent intent = new Intent(ON_FAILURE);
-            intent.putExtra("message", message);
-            sendBroadcast(intent);
+            updateTaskInDb(task);
+            sendFailureBroadcast(message);
         }
     }
 
     private void loadPicture(final Picture picture, final DownloadTask task, final boolean highRes) {
+        if (task == null || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+            return;
+        }
         String url = (highRes) ? picture.highRes : picture.pic;
         Logger.d("DownloadService", "loadPicture pic : " + picture.pic);
         Logger.d("DownloadService", "loadPicture highRes : " + picture.highRes);
@@ -790,9 +948,11 @@ public class DownloadService extends Service {
             onPictureDownloadFailure(picture, task, highRes, "图片地址为空，无法下载");
             return;
         }
-        ImageLoader.loadResourceFromUrl(getApplicationContext(), url, task.collection.site.cookie, picture.referer,
+        String cookie = (task.collection != null && task.collection.site != null)
+                ? task.collection.site.cookie : null;
+        ImageLoader.loadResourceFromUrl(getApplicationContext(), url, cookie, picture.referer,
                 new BaseDataSubscriber<CloseableReference<PooledByteBuffer>>() {
-                    private DownloadTask myTask = task;
+                    private final DownloadTask myTask = task;
 
                     @Override
                     protected void onNewResultImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
@@ -815,7 +975,7 @@ public class DownloadService extends Service {
 
                     @Override
                     protected void onFailureImpl(DataSource<CloseableReference<PooledByteBuffer>> dataSource) {
-                        onPictureDownloadFailure(picture, task, highRes,
+                        onPictureDownloadFailure(picture, myTask, highRes,
                                 "图片下载失败，也许您需要代理");
                     }
                 });
@@ -823,13 +983,15 @@ public class DownloadService extends Service {
 
     private void savePicture(Picture picture, DownloadTask task, Object pic) {
         try {
+            if (task == null || task.collection == null || task.collection.pictures == null) {
+                return;
+            }
             DocumentFile documentFile;
+            String[] pathParts = splitTaskPath(task.path);
             if (pic instanceof Bitmap) {
                 String fileName = getFileName(picture.pid, task.collection.pictures.size());
                 fileName += ".jpg";
-                String rootPath = task.path.substring(0, task.path.lastIndexOf("/"));
-                String dirName = task.path.substring(task.path.lastIndexOf("/") + 1, task.path.length());
-                documentFile = FileHelper.createFileIfNotExist(fileName, rootPath, dirName);
+                documentFile = FileHelper.createFileIfNotExist(fileName, pathParts[0], pathParts[1]);
                 if (documentFile == null)
                     throw new IOException("cannot create file");
                 FileHelper.saveBitmapToFile((Bitmap) pic, documentFile);
@@ -840,9 +1002,7 @@ public class DownloadService extends Service {
                 String fileName = getFileName(picture.pid, task.collection.pictures.size());
                 String postfix = FileType.getFileType(bytes, FileType.TYPE_IMAGE);
                 fileName += "." + postfix;
-                String rootPath = task.path.substring(0, task.path.lastIndexOf("/"));
-                String dirName = task.path.substring(task.path.lastIndexOf("/") + 1, task.path.length());
-                documentFile = FileHelper.createFileIfNotExist(fileName, rootPath, dirName);
+                documentFile = FileHelper.createFileIfNotExist(fileName, pathParts[0], pathParts[1]);
                 if (!FileHelper.writeBytes(bytes, documentFile)) {
                     throw new IOException();
                 }
@@ -857,26 +1017,28 @@ public class DownloadService extends Service {
             long savedBytes = (pic instanceof PooledByteBuffer)
                     ? ((PooledByteBuffer) pic).size()
                     : (pic instanceof Bitmap) ? ((Bitmap) pic).getByteCount() : 0;
-            if (savedBytes > 0 && task == currTask) {
-                picSessionBytes += savedBytes;
-                picSessionCount++;
-                long avg = picSessionBytes / picSessionCount;
-                int doneCount = task.getDownloadedPictureCount() + 1;
-                int totalCount = task.collection.pictures != null
-                        ? task.collection.pictures.size() : doneCount;
-                long elapsed = Math.max(1, System.currentTimeMillis() - picSessionStartTime);
-                task.progressLabel = "图片";
-                task.progressDownloadedBytes = avg * doneCount;
-                task.progressTotalBytes = avg * totalCount;
-                task.progressSpeedBps = picSessionBytes * 1000 / elapsed;
+            boolean forceProgress = false;
+            synchronized (taskLock) {
+                picture.thumbnail = documentFile.getUri().toString();
+                picture.pic = documentFile.getUri().toString();
+                picture.retries = 0;
+                picture.status = STATUS_DOWNLOADED;
+                if (savedBytes > 0 && task == currTask) {
+                    picSessionBytes += savedBytes;
+                    picSessionCount++;
+                    long avg = picSessionBytes / picSessionCount;
+                    int doneCount = task.getDownloadedPictureCount();
+                    int totalCount = task.collection.pictures.size();
+                    long elapsed = Math.max(1, System.currentTimeMillis() - picSessionStartTime);
+                    task.progressLabel = "图片";
+                    task.progressDownloadedBytes = avg * doneCount;
+                    task.progressTotalBytes = avg * totalCount;
+                    task.progressSpeedBps = picSessionBytes * 1000 / elapsed;
+                    forceProgress = doneCount >= totalCount;
+                }
             }
-            picture.thumbnail = documentFile.getUri().toString();
-            picture.pic = documentFile.getUri().toString();
-            picture.retries = 0;
-            picture.status = STATUS_DOWNLOADED;
-            Intent intent = new Intent(ON_PROGRESS);
-            sendBroadcast(intent);
-            if (task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
+            sendProgressBroadcast(forceProgress);
+            if (task == currTask && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
                 downloadNewPage(task);
             }
 
@@ -885,17 +1047,13 @@ public class DownloadService extends Service {
             e.printStackTrace();
             task.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
-            holder.updateDownloadTasks(task);
-            Intent intent = new Intent(ON_FAILURE);
-            intent.putExtra("message", "保存失败，请重新设置下载目录");
-            sendBroadcast(intent);
+            updateTaskInDb(task);
+            sendFailureBroadcast("保存失败，请重新设置下载目录");
         } catch (OutOfMemoryError error) {
             task.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
-            holder.updateDownloadTasks(task);
-            Intent intent = new Intent(ON_FAILURE);
-            intent.putExtra("message", "保存失败（内存不足），请重试");
-            sendBroadcast(intent);
+            updateTaskInDb(task);
+            sendFailureBroadcast("保存失败（内存不足），请重试");
         }
     }
 
@@ -927,13 +1085,19 @@ public class DownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        return super.onStartCommand(intent, flags, startId);
+        return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
         pause();
+        mainHandler.removeCallbacksAndMessages(null);
+        destroyAllQueuedWebViews();
+        if (holder != null) {
+            holder.onDestroy();
+            holder = null;
+        }
     }
 
     public class DownloadBinder extends Binder {

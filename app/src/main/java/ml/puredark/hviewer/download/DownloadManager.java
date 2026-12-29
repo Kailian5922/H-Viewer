@@ -14,8 +14,10 @@ import com.umeng.analytics.MobclickAgent;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.CollectionGroup;
@@ -41,8 +43,9 @@ import static ml.puredark.hviewer.beans.DownloadItemStatus.STATUS_WAITING;
 
 public class DownloadManager {
     public final static String DEFAULT_PATH = Uri.encode(getAlbumStorageDir().getAbsolutePath());
+    private static final Object TASKS_LOCK = new Object();
     private DownloadTaskHolder holder;
-    private DownloadService.DownloadBinder binder;
+    private volatile DownloadService.DownloadBinder binder;
     private static List<DownloadTask> downloadingTasks;
 
     private ServiceConnection conn = new ServiceConnection() {
@@ -52,13 +55,14 @@ public class DownloadManager {
         }
 
         public void onServiceDisconnected(ComponentName name) {
+            binder = null;
         }
     };
 
     public DownloadManager(Context context) {
         holder = new DownloadTaskHolder(context);
         context.bindService(new Intent(context, DownloadService.class), conn, BIND_AUTO_CREATE);
-        new Thread(()->{
+        new Thread(() -> {
             checkDownloadedTask();
             checkNoMediaFile();
         }).start();
@@ -111,16 +115,25 @@ public class DownloadManager {
         return dirName;
     }
 
-    public synchronized void checkDownloadedTask(){
-        List<DownloadTask> tasks = getDownloadingTasks();
-        for(int i = 0; i < tasks.size(); i++){
-            DownloadTask task = tasks.get(i);
-            if(task.status==DownloadTask.STATUS_COMPLETED){
-                if(task.collection.gid == -1) {
-                    task.collection.gid = 0;
-                    holder.updateDownloadTasks(task);
+    private List<DownloadTask> ensureTasksLoadedLocked() {
+        if (downloadingTasks == null) {
+            downloadingTasks = holder.getDownloadingTasksFromDB();
+        }
+        return downloadingTasks;
+    }
+
+    public synchronized void checkDownloadedTask() {
+        synchronized (TASKS_LOCK) {
+            List<DownloadTask> tasks = ensureTasksLoadedLocked();
+            for (int i = 0; i < tasks.size(); i++) {
+                DownloadTask task = tasks.get(i);
+                if (task.status == DownloadTask.STATUS_COMPLETED) {
+                    if (task.collection != null && task.collection.gid == -1) {
+                        task.collection.gid = 0;
+                        holder.updateDownloadTasks(task);
+                    }
+                    tasks.remove(i--);
                 }
-                tasks.remove(i--);
             }
         }
         holder.checkNoGroupDLItems();
@@ -138,20 +151,23 @@ public class DownloadManager {
         } else {
             DocumentFile file = FileHelper.createDirIfNotExist(getDownloadPath());
             Logger.d("DownloadManager", "file:" + file + " file.getName:" + ((file != null) ? file.getName() : "null"));
-            Logger.d("DownloadManager", "file.exists():" + file.exists());
-            if (file == null || !file.exists())
+            if (file == null || !file.exists()) {
                 SimpleFileUtil.createDirIfNotExist(path);
+            } else {
+                Logger.d("DownloadManager", "file.exists():" + file.exists());
+            }
         }
     }
 
     public boolean isDownloading() {
-        return (binder.getCurrTask() != null && binder.getCurrTask().status == DownloadTask.STATUS_GETTING);
+        DownloadService.DownloadBinder b = binder;
+        return b != null && b.getCurrTask() != null && b.getCurrTask().status == DownloadTask.STATUS_GETTING;
     }
 
     public List<DownloadTask> getDownloadingTasks() {
-        if (downloadingTasks == null)
-            downloadingTasks = holder.getDownloadingTasksFromDB();
-        return downloadingTasks;
+        synchronized (TASKS_LOCK) {
+            return new ArrayList<>(ensureTasksLoadedLocked());
+        }
     }
 
     public List<Pair<CollectionGroup, List<DownloadTask>>> getDownloadedTasks() {
@@ -163,18 +179,22 @@ public class DownloadManager {
     }
 
     public boolean createDownloadTask(LocalCollection collection, int downloadMode) {
+        if (collection == null || binder == null) {
+            return false;
+        }
         String dirName = generateDirName(collection, 0);
         String path = getDownloadPath() + "/" + Uri.encode(dirName);
         Calendar calendar = Calendar.getInstance();
-        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm");
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US);
         collection.datetime = dateFormat.format(calendar.getTime());
         // -1 标明为下载中item
         collection.gid = -1;
-        DownloadTask task = new DownloadTask(getDownloadingTasks().size() + 1, collection, path);
+        int nextId;
+        synchronized (TASKS_LOCK) {
+            nextId = ensureTasksLoadedLocked().size() + 1;
+        }
+        DownloadTask task = new DownloadTask(nextId, collection, path);
         task.downloadMode = downloadMode;
-        if (binder == null)
-            //||holder.isInList(task))
-            return false;
         int i = 2;
         while (FileHelper.isFileExist(dirName, getDownloadPath())) {
             dirName = generateDirName(collection, i++);
@@ -188,7 +208,9 @@ public class DownloadManager {
         path = getDownloadPath() + "/" + Uri.encode(dirName);
         task.path = path;
         holder.addDownloadTask(task);
-        downloadingTasks.add(task);
+        synchronized (TASKS_LOCK) {
+            ensureTasksLoadedLocked().add(task);
+        }
         // 统计添加下载次数
         MobclickAgent.onEvent(HViewerApplication.mContext, "DownloadTaskCreated");
         if (!isDownloading())
@@ -197,31 +219,37 @@ public class DownloadManager {
     }
 
     public void saveDownloadingTasks() {
-        if (downloadingTasks == null)
-            return;
-        for(DownloadTask item : downloadingTasks){
+        List<DownloadTask> snapshot;
+        synchronized (TASKS_LOCK) {
+            if (downloadingTasks == null)
+                return;
+            snapshot = new ArrayList<>(downloadingTasks);
+        }
+        for (DownloadTask item : snapshot) {
             holder.updateDownloadTasks(item);
         }
     }
 
     public void setAllPaused() {
-        if (downloadingTasks == null)
-            return;
-        for (DownloadTask task : downloadingTasks) {
-            if (task.status == DownloadTask.STATUS_GETTING) {
-                task.status = DownloadTask.STATUS_PAUSED;
-            }
-            if (task.collection.pictures != null) {
-                for (Picture picture : task.collection.pictures) {
-                    if (picture.status == STATUS_DOWNLOADING) {
-                        picture.status = STATUS_WAITING;
+        synchronized (TASKS_LOCK) {
+            if (downloadingTasks == null)
+                return;
+            for (DownloadTask task : downloadingTasks) {
+                if (task.status == DownloadTask.STATUS_GETTING) {
+                    task.status = DownloadTask.STATUS_PAUSED;
+                }
+                if (task.collection != null && task.collection.pictures != null) {
+                    for (Picture picture : task.collection.pictures) {
+                        if (picture.status == STATUS_DOWNLOADING) {
+                            picture.status = STATUS_WAITING;
+                        }
                     }
                 }
-            }
-            if (task.collection.videos != null) {
-                for (Video video : task.collection.videos) {
-                    if (video.status == STATUS_DOWNLOADING) {
-                        video.status = STATUS_WAITING;
+                if (task.collection != null && task.collection.videos != null) {
+                    for (Video video : task.collection.videos) {
+                        if (video.status == STATUS_DOWNLOADING) {
+                            video.status = STATUS_WAITING;
+                        }
                     }
                 }
             }
@@ -229,22 +257,31 @@ public class DownloadManager {
     }
 
     public void startDownload(DownloadTask task) {
-        binder.start(task);
+        DownloadService.DownloadBinder b = binder;
+        if (b != null) b.start(task);
     }
 
     public void restartDownload(DownloadTask task) {
-        binder.restart(task);
+        DownloadService.DownloadBinder b = binder;
+        if (b != null) b.restart(task);
     }
 
     public void pauseDownload() {
-        binder.pause();
+        DownloadService.DownloadBinder b = binder;
+        if (b != null) b.pause();
     }
 
     public void deleteDownloadTask(DownloadTask downloadTask) {
+        if (downloadTask == null) return;
         holder.deleteDownloadTask(downloadTask);
-        downloadingTasks.remove(downloadTask);
-        if (binder.getCurrTask() == downloadTask)
-            binder.stop();
+        synchronized (TASKS_LOCK) {
+            if (downloadingTasks != null) {
+                downloadingTasks.remove(downloadTask);
+            }
+        }
+        DownloadService.DownloadBinder b = binder;
+        if (b != null && b.getCurrTask() == downloadTask)
+            b.stop();
     }
 
     public void unbindService(Context context) {

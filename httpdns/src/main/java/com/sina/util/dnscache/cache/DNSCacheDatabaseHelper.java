@@ -137,9 +137,10 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
                 e.printStackTrace();
                 // 上报错误
             } finally {
-                if(db.isOpen())
+                if (db.isOpen() && db.inTransaction())
                     db.endTransaction();
-                db.close();
+                if (db.isOpen())
+                    db.close();
             }
             return model;
         }
@@ -189,8 +190,8 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
 				// TODO: handle exception
 				e.printStackTrace();
 			} finally {
-				cursor.close();
-				db.close() ;
+				if (cursor != null) cursor.close();
+				if (db != null && db.isOpen()) db.close() ;
 	        }
 			return list ; 
 		}
@@ -239,8 +240,7 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
 			} catch (Exception e) {
 				e.printStackTrace();
 			} finally {
-				cursor.close();
-				db.close() ;
+				if (cursor != null) cursor.close();
 	        }
 
 	        return list ;
@@ -294,8 +294,7 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
             } catch (Exception e) {
                 e.printStackTrace();
             } finally {
-                cursor.close();
-                //db.close();
+                if (cursor != null) cursor.close();
             }
         }
 
@@ -432,8 +431,8 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
 	            // TODO: handle exception
 	            e.printStackTrace();
 	        } finally {
-	            cursor.close();
-	            db.close();
+	            if (cursor != null) cursor.close();
+	            if (db != null && db.isOpen()) db.close();
 	        }
 	    }
 	    return list;
@@ -483,8 +482,8 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
             } catch (Exception e) {
                 e.printStackTrace();
             } finally {
-                cursor.close();
-                db.close();
+                if (cursor != null) cursor.close();
+                if (db != null && db.isOpen()) db.close();
             }
             return list ; 
         }
@@ -577,8 +576,8 @@ public class DNSCacheDatabaseHelper extends SQLiteOpenHelper implements DBConsta
             } catch (Exception e) {
                 e.printStackTrace();
             } finally{
-                db.endTransaction();
-                db.close();
+                if (db != null && db.isOpen() && db.inTransaction()) db.endTransaction();
+                if (db != null && db.isOpen()) db.close();
             }
         }
     }

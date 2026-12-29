@@ -17,18 +17,12 @@ import ml.puredark.hviewer.configs.ImagePipelineConfigBuilder
 import ml.puredark.hviewer.helpers.WebViewHelper
 import ml.puredark.hviewer.ui.fragments.SettingFragment
 import ml.puredark.hviewer.utils.SharedPreferencesUtil
-import ml.puredark.hviewer.warp.WarpAwaitInterceptor
-import ml.puredark.hviewer.warp.WarpProxySelector
-import okhttp3.ConnectionPool
-import okhttp3.Dispatcher
 import okhttp3.Interceptor
-import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 /**
- * Compose 图片走 Coil；给它配与 Fresco 相同的 OkHttp：
- * WARP/VLESS 代理选择器、等待拦截器、HttpDns、站点 Cookie/Referer 头，
- * 磁盘缓存上限跟随设置里的「缓存上限」。
+ * Compose 图片走 Coil；复用 HViewerHttpClient 共享的连接池、Dispatcher、
+ * Dns 与 WARP/VLESS 代理选择器，并在重定向每一跳注入站点头与 Cookie。
  */
 object CoilSetup {
 
@@ -37,21 +31,14 @@ object CoilSetup {
     }
 
     private fun build(context: Context): ImageLoader {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 16
-        }
-        val client = OkHttpClient.Builder()
-            .addInterceptor(WarpAwaitInterceptor.INSTANCE)
-            .addInterceptor(headerInterceptor(context))
+        val defaultUa = context.resources.getString(R.string.UA)
+        val client = HViewerHttpClient.newSharedClientBuilder()
+            .addInterceptor(initialHeaderInterceptor(defaultUa))
             .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("img"))
-            .proxySelector(WarpProxySelector.INSTANCE)
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .addNetworkInterceptor(perHopHeaderNetworkInterceptor(context, defaultUa))
             .retryOnConnectionFailure(true)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
-            .dns(HttpDns())
             .build()
 
         val cacheMb = (SharedPreferencesUtil.getData(
@@ -78,41 +65,55 @@ object CoilSetup {
             .build()
     }
 
-    /** 注入 UA + 已注册的站点头（Cookie/Referer）；无注册时回退 WebView Cookie。 */
-    private fun headerInterceptor(context: Context): Interceptor = Interceptor { chain ->
+    /** 应用层注入显式头与默认 UA（先于 BridgeInterceptor 防止被 OkHttp 默认 UA 抢占）。 */
+    private fun initialHeaderInterceptor(defaultUa: String): Interceptor = Interceptor { chain ->
         val request = chain.request()
         val builder = request.newBuilder()
         if (request.header("User-Agent") == null) {
-            builder.header("User-Agent", context.resources.getString(R.string.UA))
+            builder.header("User-Agent", defaultUa)
         }
-        var hasCookie = request.header("Cookie") != null
-        var hasReferer = request.header("Referer") != null
         try {
-            val headerStr = MyOkHttpNetworkFetcher.headers[Uri.parse(request.url.toString())]
+            val headerStr = MyOkHttpNetworkFetcher.getHeaders(Uri.parse(request.url.toString()))
             if (!headerStr.isNullOrEmpty()) {
-                val obj = JsonParser().parse(headerStr).asJsonObject
+                val obj = JsonParser.parseString(headerStr).asJsonObject
                 for ((key, value) in obj.entrySet()) {
-                    val v = try { value.asString } catch (e: Exception) { null }
+                    val v = try {
+                        if (value.isJsonNull) null else value.asString
+                    } catch (_: Exception) {
+                        null
+                    }
                     if (!v.isNullOrEmpty() && request.header(key) == null) {
                         builder.header(key, v)
-                        if (key.equals("Cookie", ignoreCase = true)) hasCookie = true
-                        if (key.equals("Referer", ignoreCase = true)) hasReferer = true
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // 头解析失败不影响加载
         }
-        // Rule-driven anti-hotlink headers: a site rule can mark image hosts
-        // with an `imageHost:<suffix>` flag, and its header/cookie fields are
-        // then replayed for those hosts (no per-site code in the app).
+        chain.proceed(builder.build())
+    }
+
+    /** 网络层按当前跳 host 注入站点头、WebView Cookie 及 cf_clearance UA（覆盖 301/302 CDN 重定向）。 */
+    private fun perHopHeaderNetworkInterceptor(context: Context, defaultUa: String): Interceptor = Interceptor { chain ->
+        val request = chain.request()
+        val builder = request.newBuilder()
         val host = request.url.host
+        var cookieHeader = request.header("Cookie")
+        val currentUa = request.header("User-Agent")
+
         for ((name, value) in ImageHeaderRegistry.headersFor(host)) {
-            if (request.header(name) == null) builder.header(name, value)
+            if (name.equals("Cookie", ignoreCase = true)) {
+                cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, value)
+            } else if (name.equals("User-Agent", ignoreCase = true)) {
+                if (currentUa == null || currentUa == defaultUa) {
+                    builder.header("User-Agent", value)
+                }
+            } else if (request.header(name) == null) {
+                builder.header(name, value)
+            }
         }
         // WebView holds the freshest login session; merge it over any
         // registered (possibly pre-login anonymous) cookie, per name.
-        var cookieHeader = builder.build().header("Cookie")
         try {
             val cm = CookieManager.getInstance()
             val web = cm.getCookie(request.url.toString())
@@ -125,16 +126,18 @@ object CoilSetup {
             if (!cf.isNullOrEmpty()) {
                 cookieHeader = HViewerHttpClient.mergeCookies(cookieHeader, cf)
             }
-            if (!cookieHeader.isNullOrEmpty()) builder.header("Cookie", cookieHeader)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // WebView 未初始化时忽略
         }
-        // Same rule as HViewerHttpClient.cookieSyncInterceptor: cf_clearance
-        // is bound to the UA that solved the challenge in the login WebView.
-        // Replaying it with the desktop rule UA gets challenged again (403).
-        if (!cookieHeader.isNullOrEmpty() && cookieHeader.contains("cf_clearance=")) {
-            val webUa = WebViewHelper.browserUserAgent(context)
-            if (!webUa.isNullOrEmpty()) builder.header("User-Agent", webUa)
+        if (!cookieHeader.isNullOrEmpty()) {
+            builder.header("Cookie", cookieHeader)
+            // Same rule as HViewerHttpClient.cookieSyncInterceptor: cf_clearance
+            // is bound to the UA that solved the challenge in the login WebView.
+            // Replaying it with the desktop rule UA gets challenged again (403).
+            if (cookieHeader.contains("cf_clearance=")) {
+                val webUa = WebViewHelper.browserUserAgent(context)
+                if (!webUa.isNullOrEmpty()) builder.header("User-Agent", webUa)
+            }
         }
         chain.proceed(builder.build())
     }

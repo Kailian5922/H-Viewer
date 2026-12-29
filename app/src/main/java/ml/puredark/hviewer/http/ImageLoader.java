@@ -62,18 +62,28 @@ public class ImageLoader {
         loadImageFromUrl(context, imageView, url, cookie, referer, false, controllerListener);
     }
 
+    private static void putHeadersIfNeeded(Uri uri, String cookie, String referer) {
+        if (uri == null) return;
+        String scheme = uri.getScheme();
+        if (scheme == null || !scheme.startsWith("http")) return;
+        if (TextUtils.isEmpty(cookie) && TextUtils.isEmpty(referer)) return;
+        JsonObject header = new JsonObject();
+        if (!TextUtils.isEmpty(cookie)) {
+            header.addProperty("Cookie", cookie);
+        }
+        if (!TextUtils.isEmpty(referer)) {
+            header.addProperty("Referer", referer);
+        }
+        MyOkHttpNetworkFetcher.putHeaders(uri, getGson().toJson(header));
+    }
+
     public static void loadImageFromUrl(Context context, ImageView imageView, String url, String cookie, String referer, boolean noCache, ControllerListener controllerListener) {
         if (TextUtils.isEmpty(url)) {
             imageView.setImageURI(null);
             return;
         }
         Uri uri = Uri.parse(url);
-        JsonObject header = new JsonObject();
-        header.addProperty("Cookie", cookie);
-        header.addProperty("Referer", referer);
-        if (url != null && url.startsWith("http")) {
-            MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
-        }
+        putHeadersIfNeeded(uri, cookie, referer);
         if (imageView instanceof SimpleDraweeView) {
             SimpleDraweeView draweeView = ((SimpleDraweeView) imageView);
             ImageRequestBuilder requestBuilder = ImageRequestBuilder.newBuilderWithSource(uri)
@@ -100,12 +110,7 @@ public class ImageLoader {
             return null;
         }
         Uri uri = Uri.parse(url);
-        JsonObject header = new JsonObject();
-        header.addProperty("Cookie", cookie);
-        header.addProperty("Referer", referer);
-        if (url != null && url.startsWith("http")) {
-            MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
-        }
+        putHeadersIfNeeded(uri, cookie, referer);
         if (imageView instanceof SimpleDraweeView) {
             SimpleDraweeView draweeView = ((SimpleDraweeView) imageView);
             RetainingDataSourceSupplier<CloseableReference<CloseableImage>> retainingSupplier = new RetainingDataSourceSupplier<>();
@@ -134,10 +139,7 @@ public class ImageLoader {
         if (TextUtils.isEmpty(url))
             return;
         Uri uri = Uri.parse(url);
-        JsonObject header = new JsonObject();
-        header.addProperty("Cookie", cookie);
-        header.addProperty("Referer", referer);
-        MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
+        putHeadersIfNeeded(uri, cookie, referer);
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
         ImageRequestBuilder builder = ImageRequestBuilder.newBuilderWithSource(uri);
         ImageRequest request = builder.build();
@@ -154,12 +156,9 @@ public class ImageLoader {
     }
 
     public static void loadResourceFromUrl(Context context, Uri uri, String cookie, String referer, BaseDataSubscriber dataSubscriber) {
-        if (uri.getScheme().startsWith("http")) {
-            JsonObject header = new JsonObject();
-            header.addProperty("Cookie", cookie);
-            header.addProperty("Referer", referer);
-            MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
-        }
+        if (uri == null)
+            return;
+        putHeadersIfNeeded(uri, cookie, referer);
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
         ImageRequestBuilder builder = ImageRequestBuilder.newBuilderWithSource(uri);
         ImageRequest request = builder.build();
@@ -187,12 +186,7 @@ public class ImageLoader {
             return;
         }
         Uri uri = Uri.parse(url);
-        JsonObject header = new JsonObject();
-        header.addProperty("Cookie", cookie);
-        header.addProperty("Referer", referer);
-        if (url != null && url.startsWith("http")) {
-            MyOkHttpNetworkFetcher.headers.put(uri, getGson().toJson(header));
-        }
+        putHeadersIfNeeded(uri, cookie, referer);
         if (imageView instanceof SimpleDraweeView) {
             ImageDecodeOptions imageDecodeOptions = new ImageDecodeOptionsBuilder()
                     .setForceStaticImage(true)
@@ -226,16 +220,23 @@ public class ImageLoader {
             DocumentFile thumbnailFile = null;
             try {
                 final String decodedPath = Uri.decode(filePath);
+                if (TextUtils.isEmpty(decodedPath)) return;
                 int lastSlash = decodedPath.lastIndexOf("/");
+                int rawLastSlash = filePath.lastIndexOf("/");
+                if (lastSlash <= 0 || rawLastSlash < 0) return;
                 int last2ndSlash = decodedPath.substring(0, lastSlash).lastIndexOf("/");
-                final String rootPath = filePath.substring(0, filePath.lastIndexOf("/"));
+                if (last2ndSlash < 0) return;
+                int lastDot = decodedPath.lastIndexOf(".");
+                if (lastDot <= lastSlash) return;
+                final String rootPath = filePath.substring(0, rawLastSlash);
                 String dirName = decodedPath.substring(last2ndSlash + 1, lastSlash);
                 final String fileName = decodedPath.substring(lastSlash + 1);
-                final String thumbnailName = decodedPath.substring(lastSlash + 1, decodedPath.lastIndexOf(".")) + ".jpg";
+                final String thumbnailName = decodedPath.substring(lastSlash + 1, lastDot) + ".jpg";
                 DocumentFile videoFile = FileHelper.getDocumentFile(fileName, rootPath, dirName);
                 thumbnailFile = FileHelper.getDocumentFile(thumbnailName, rootPath, dirName);
                 if ((thumbnailFile == null || !thumbnailFile.exists()) && videoFile != null) {
                     Bitmap bitmap = MyThumbnailUtils.createVideoThumbnail(context, videoFile.getUri(), MediaStore.Images.Thumbnails.MINI_KIND);
+                    if (bitmap == null) return;
                     thumbnailFile = FileHelper.createFileIfNotExist(thumbnailName, rootPath, dirName);
                     if (thumbnailFile != null) {
                         FileHelper.saveBitmapToFile(bitmap, thumbnailFile);

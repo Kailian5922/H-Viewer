@@ -21,11 +21,9 @@ import java.util.concurrent.TimeUnit;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.helpers.Logger;
-import ml.puredark.hviewer.http.HttpDns;
+import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.http.MyOkHttpNetworkFetcher;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
-import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
-import ml.puredark.hviewer.warp.WarpProxySelector;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 import okhttp3.OkHttpClient;
 
@@ -100,21 +98,16 @@ public class ImagePipelineConfigBuilder {
                 .setDiskTrimmableRegistry(NoOpDiskTrimmableRegistry.getInstance())
                 .build();
 
-        // 自定义使用okhttp进行请求: 提高同域并发与连接复用, 减少经 WARP 代理时的排队与重复握手
-        okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
-        dispatcher.setMaxRequests(64);
-        dispatcher.setMaxRequestsPerHost(16);
-        OkHttpClient okHttpClient = new OkHttpClient.Builder()
-                .addInterceptor(WarpAwaitInterceptor.INSTANCE)
+        // 自定义使用okhttp进行请求: 复用全局 Dispatcher/ConnectionPool/Dns/WARP 代理
+        OkHttpClient.Builder clientBuilder = HViewerHttpClient.newSharedClientBuilder()
                 .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("img"))
-                .proxySelector(WarpProxySelector.INSTANCE)
-                .dispatcher(dispatcher)
-                .connectionPool(new okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
                 .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(45, TimeUnit.SECONDS)
-                .dns(new HttpDns())
-                .build();
+                .readTimeout(45, TimeUnit.SECONDS);
+        if (HViewerApplication.DEBUG) {
+            clientBuilder.addNetworkInterceptor(new StethoInterceptor());
+        }
+        OkHttpClient okHttpClient = clientBuilder.build();
 
         //缓存图片配置
         ImagePipelineConfig.Builder configBuilder = ImagePipelineConfig.newBuilder(context)
@@ -134,7 +127,7 @@ public class ImagePipelineConfigBuilder {
             public void trim(MemoryTrimType trimType) {
                 final double suggestedTrimRatio = trimType.getSuggestedTrimRatio();
 
-                Logger.d("ImagePipeline", String.format("onCreate suggestedTrimRatio : %d", suggestedTrimRatio));
+                Logger.d("ImagePipeline", String.format("onCreate suggestedTrimRatio : %f", suggestedTrimRatio));
                 if (MemoryTrimType.OnCloseToDalvikHeapLimit.getSuggestedTrimRatio() == suggestedTrimRatio
                         || MemoryTrimType.OnSystemLowMemoryWhileAppInBackground.getSuggestedTrimRatio() == suggestedTrimRatio
                         || MemoryTrimType.OnSystemLowMemoryWhileAppInForeground.getSuggestedTrimRatio() == suggestedTrimRatio
@@ -148,11 +141,12 @@ public class ImagePipelineConfigBuilder {
     }
 
     public static File getDiskCacheDir(Context context) {
-        File cacheDir;
+        File cacheDir = null;
         if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())
                 || !Environment.isExternalStorageRemovable()) {
             cacheDir = context.getExternalCacheDir();
-        } else {
+        }
+        if (cacheDir == null) {
             cacheDir = context.getCacheDir();
         }
         return cacheDir;

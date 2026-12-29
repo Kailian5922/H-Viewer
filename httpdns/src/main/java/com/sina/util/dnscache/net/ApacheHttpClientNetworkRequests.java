@@ -41,18 +41,17 @@ public class ApacheHttpClientNetworkRequests implements INetworkRequests {
     private static final int CONNECTION_TIMEOUT = 30 * 1000;
     private static final int SOCKET_BUFFER_SIZE = 8192;
 
+    private static final OkHttpClient SHARED_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(CONNECTION_TIMEOUT, TimeUnit.MILLISECONDS)
+            .readTimeout(SOCKET_OPERATION_TIMEOUT, TimeUnit.MILLISECONDS)
+            .build();
+
     public String requests(String url) {
         return requests(url, "");
     }
 
     public static OkHttpClient newInstance() {
-        // 不自动处理重定向请求
-        OkHttpClient mClient = new OkHttpClient.Builder()
-                .connectTimeout(CONNECTION_TIMEOUT, TimeUnit.MILLISECONDS)
-                .readTimeout(SOCKET_OPERATION_TIMEOUT, TimeUnit.MILLISECONDS)
-                .build();
-
-        return mClient;
+        return SHARED_CLIENT;
     }
 
     @Override
@@ -88,9 +87,10 @@ public class ApacheHttpClientNetworkRequests implements INetworkRequests {
             Request request = builder
                     .url(url)
                     .build();
-            Response response = client.newCall(request).execute();
-            if (response.isSuccessful())
-                result = response.body().string();
+            try (Response response = client.newCall(request).execute()) {
+                if (response.isSuccessful() && response.body() != null)
+                    result = response.body().string();
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -117,14 +117,12 @@ public class ApacheHttpClientNetworkRequests implements INetworkRequests {
             Request request = builder
                     .url(url)
                     .build();
-            Response response = client.newCall(request).execute();
-
-            if (response.isSuccessful())
-                result = readStream(response.body().byteStream());
-
+            try (Response response = client.newCall(request).execute()) {
+                if (response.isSuccessful() && response.body() != null)
+                    result = readStream(response.body().byteStream());
+            }
         } catch (Exception e) {
             e.printStackTrace();
-        } finally {
         }
 
         return result;

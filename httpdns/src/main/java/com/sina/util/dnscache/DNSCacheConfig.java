@@ -83,12 +83,9 @@ public class DNSCacheConfig {
         	
         } catch (Exception e) {
             e.printStackTrace();
-            // 上报错误 
-            SharedPreferences.Editor editor = sharedPreferences.edit();
-            editor.putString("ConfigText", "");
-            boolean is = editor.commit();
-            if (is)
-                InitCfg(ctx);
+            // 上报错误
+            data = Data.createDefault();
+            saveLocalConfigAndSync(ctx, data);
         }
         pullConfigFromServer(ctx);
     }
@@ -194,7 +191,7 @@ public class DNSCacheConfig {
             SharedPreferences sharedPreferences = ctx.getSharedPreferences("HttpDNSConstantsJson", Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = sharedPreferences.edit();
             editor.putString("ConfigText", model.toJson());
-            editor.commit();
+            editor.apply();
             syncConfig(model);
             Data.Instance = null ; 
         }

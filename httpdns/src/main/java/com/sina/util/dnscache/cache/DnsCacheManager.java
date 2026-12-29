@@ -36,14 +36,8 @@ public class DnsCacheManager extends DNSCacheDatabaseHelper implements IDnsCache
 
     public DnsCacheManager(Context context) {
 		super(context);
-		db = new DNSCacheDatabaseHelper(context) ;
 	}
 
-    /**
-     * 数据库操作类
-     */
-    private DNSCacheDatabaseHelper db = null ; 
-    
 	/**
      * 缓存初始容量值
      */
@@ -83,7 +77,7 @@ public class DnsCacheManager extends DNSCacheDatabaseHelper implements IDnsCache
 			//缓存中没有从数据库中查找
             ArrayList<DomainModel> list = null;
             try {
-                list = (ArrayList<DomainModel>) db.QueryDomainInfo(url, sp);
+                list = (ArrayList<DomainModel>) QueryDomainInfo(url, sp);
             } catch(SQLiteDatabaseLockedException e){
                 e.printStackTrace();
             }
