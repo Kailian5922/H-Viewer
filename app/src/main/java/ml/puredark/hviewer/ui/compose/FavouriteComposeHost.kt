@@ -1,8 +1,11 @@
 package ml.puredark.hviewer.ui.compose
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,8 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.util.Pair
 import ml.puredark.hviewer.beans.CollectionGroup
 import ml.puredark.hviewer.beans.LocalCollection
@@ -52,7 +60,8 @@ import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 /**
  * Stateful Compose host for FavouriteActivity supporting expandable groups,
- * create/rename/delete group, delete favourite, and clear all.
+ * create/rename/delete/reorder group, move/reorder/delete favourite,
+ * batch multi-select move & delete, and clear all.
  */
 object FavouriteComposeHost {
 
@@ -68,6 +77,10 @@ object FavouriteComposeHost {
                 initializedExpand = true
                 list.firstOrNull()?.first?.let { expanded[it.gid] = true }
             }
+        }
+
+        fun expandGroup(gid: Int) {
+            expanded[gid] = true
         }
     }
 
@@ -125,6 +138,45 @@ object FavouriteComposeHost {
         onDeleteItem: ItemCallback,
         onClearAll: Runnable,
     ) {
+        attachController(
+            activity = activity,
+            controller = controller,
+            onBack = onBack,
+            onItemClick = onItemClick,
+            onAddGroup = onAddGroup,
+            onRenameGroup = onRenameGroup,
+            onDeleteGroup = onDeleteGroup,
+            onDeleteItem = onDeleteItem,
+            onClearAll = onClearAll,
+            onMoveItem = null,
+            onCreateGroupAndMoveItem = null,
+            onReorderItem = null,
+            onReorderGroup = null,
+            onMoveItems = null,
+            onCreateGroupAndMoveItems = null,
+            onDeleteItems = null,
+        )
+    }
+
+    @JvmStatic
+    fun attachController(
+        activity: Activity,
+        controller: Controller,
+        onBack: Runnable,
+        onItemClick: ItemCallback,
+        onAddGroup: StringCallback,
+        onRenameGroup: RenameGroupCallback,
+        onDeleteGroup: GroupCallback,
+        onDeleteItem: ItemCallback,
+        onClearAll: Runnable,
+        onMoveItem: MoveItemCallback?,
+        onCreateGroupAndMoveItem: CreateGroupAndMoveItemCallback?,
+        onReorderItem: ReorderItemCallback?,
+        onReorderGroup: ReorderGroupCallback?,
+        onMoveItems: MoveItemsCallback? = null,
+        onCreateGroupAndMoveItems: CreateGroupAndMoveItemsCallback? = null,
+        onDeleteItems: DeleteItemsCallback? = null,
+    ) {
         ComposeHost.setComposeContent(activity) {
             FavouriteScreen(
                 groups = controller.groups,
@@ -136,9 +188,33 @@ object FavouriteComposeHost {
                 onDeleteGroup = { onDeleteGroup.onGroup(it) },
                 onDeleteItem = { onDeleteItem.onItem(it) },
                 onClearAll = { onClearAll.run() },
+                onMoveItem = onMoveItem?.let { cb -> { item, group -> cb.onMove(item, group) } },
+                onCreateGroupAndMoveItem = onCreateGroupAndMoveItem?.let { cb ->
+                    { item, title -> cb.onCreateAndMove(item, title) }
+                },
+                onReorderItem = onReorderItem?.let { cb ->
+                    { group, item, moveUp -> cb.onReorder(group, item, moveUp) }
+                },
+                onReorderGroup = onReorderGroup?.let { cb ->
+                    { group, moveUp -> cb.onReorder(group, moveUp) }
+                },
+                onMoveItems = onMoveItems?.let { cb ->
+                    { items, group -> cb.onMoveItems(items, group) }
+                },
+                onCreateGroupAndMoveItems = onCreateGroupAndMoveItems?.let { cb ->
+                    { items, title -> cb.onCreateAndMoveItems(items, title) }
+                },
+                onDeleteItems = onDeleteItems?.let { cb ->
+                    { items -> cb.onDeleteItems(items) }
+                },
             )
         }
     }
+
+    private data class SheetAction(
+        val label: String,
+        val onClick: () -> Unit,
+    )
 
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
@@ -152,49 +228,216 @@ object FavouriteComposeHost {
         onDeleteGroup: (CollectionGroup) -> Unit,
         onDeleteItem: (LocalCollection) -> Unit,
         onClearAll: () -> Unit,
+        onMoveItem: ((LocalCollection, CollectionGroup) -> Unit)? = null,
+        onCreateGroupAndMoveItem: ((LocalCollection, String) -> Unit)? = null,
+        onReorderItem: ((CollectionGroup, LocalCollection, Boolean) -> Unit)? = null,
+        onReorderGroup: ((CollectionGroup, Boolean) -> Unit)? = null,
+        onMoveItems: ((List<LocalCollection>, CollectionGroup) -> Unit)? = null,
+        onCreateGroupAndMoveItems: ((List<LocalCollection>, String) -> Unit)? = null,
+        onDeleteItems: ((List<LocalCollection>) -> Unit)? = null,
     ) {
         var showCreateGroup by remember { mutableStateOf(false) }
         var showClearDialog by remember { mutableStateOf(false) }
         var groupActionTarget by remember { mutableStateOf<CollectionGroup?>(null) }
         var renameTarget by remember { mutableStateOf<CollectionGroup?>(null) }
         var deleteGroupTarget by remember { mutableStateOf<CollectionGroup?>(null) }
+        var itemActionTarget by remember { mutableStateOf<LocalCollection?>(null) }
+        var moveItemsTarget by remember { mutableStateOf<List<LocalCollection>?>(null) }
+        var createGroupForItemsTarget by remember { mutableStateOf<List<LocalCollection>?>(null) }
         var deleteItemTarget by remember { mutableStateOf<LocalCollection?>(null) }
+        var batchDeleteTargets by remember { mutableStateOf<List<LocalCollection>?>(null) }
+
+        var selectionMode by remember { mutableStateOf(false) }
+        var selectedIds by remember { mutableStateOf(emptySet<Int>()) }
+
+        val supportsBatchOps = onMoveItems != null || onDeleteItems != null ||
+            onMoveItem != null || onCreateGroupAndMoveItems != null
+        val allItems = groups.flatMap { it.second ?: emptyList() }
+        val selectedItems = if (selectionMode) {
+            allItems.filter { it.cid in selectedIds }
+        } else {
+            emptyList()
+        }
+
+        fun exitSelectionMode() {
+            selectionMode = false
+            selectedIds = emptySet()
+        }
+
+        fun toggleItemSelection(cid: Int) {
+            selectedIds = if (cid in selectedIds) selectedIds - cid else selectedIds + cid
+        }
+
+        BackHandler(enabled = selectionMode) {
+            exitSelectionMode()
+        }
 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 HViewerTopBar(
-                    title = "收藏夹",
-                    onBack = onBack,
+                    title = if (selectionMode) "已选 ${selectedItems.size} 项" else "收藏夹",
+                    onBack = {
+                        if (selectionMode) exitSelectionMode() else onBack()
+                    },
                     actions = {
-                        if (groups.isNotEmpty()) {
-                            Box(
+                        if (selectionMode) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = HViewerTheme.extendedColors.oiFill,
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(HViewerTheme.extendedColors.oiDangerBg)
-                                    .clickable { showClearDialog = true },
-                                contentAlignment = Alignment.Center,
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { exitSelectionMode() },
                             ) {
-                                Icon(
-                                    imageVector = HViewerIcons.DeleteOutline,
-                                    contentDescription = "清空",
-                                    tint = HViewerTheme.extendedColors.oiDangerText,
-                                    modifier = Modifier.size(20.dp),
+                                Text(
+                                    text = "完成",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 )
+                            }
+                        } else {
+                            if (supportsBatchOps && allItems.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            selectedIds = emptySet()
+                                            selectionMode = true
+                                        },
+                                ) {
+                                    Text(
+                                        text = "整理",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            if (groups.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(HViewerTheme.extendedColors.oiDangerBg)
+                                        .clickable { showClearDialog = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = HViewerIcons.DeleteOutline,
+                                        contentDescription = "清空",
+                                        tint = HViewerTheme.extendedColors.oiDangerText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     },
                 )
             },
+            bottomBar = {
+                if (selectionMode) {
+                    val hasSelection = selectedItems.isNotEmpty()
+                    Surface(
+                        color = HViewerTheme.extendedColors.oiSurface,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 6.dp,
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "已选 ${selectedItems.size} 项",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (hasSelection) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .alpha(if (hasSelection) 1f else 0.45f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = hasSelection) {
+                                        moveItemsTarget = selectedItems
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = HViewerIcons.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "移动到分组",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = HViewerTheme.extendedColors.oiDangerBg,
+                                modifier = Modifier
+                                    .alpha(if (hasSelection) 1f else 0.45f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = hasSelection) {
+                                        batchDeleteTargets = selectedItems
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = HViewerIcons.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = HViewerTheme.extendedColors.oiDangerText,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "取消收藏",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = HViewerTheme.extendedColors.oiDangerText,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             floatingActionButton = {
-                FloatingActionButton(
-                    modifier = Modifier.popEnter(),
-                    onClick = { showCreateGroup = true },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ) {
-                    Icon(HViewerIcons.Add, contentDescription = "新建分组")
+                if (!selectionMode) {
+                    FloatingActionButton(
+                        modifier = Modifier.popEnter(),
+                        onClick = { showCreateGroup = true },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Icon(HViewerIcons.Add, contentDescription = "新建分组")
+                    }
                 }
             },
         ) { innerPadding ->
@@ -202,14 +445,22 @@ object FavouriteComposeHost {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 88.dp),
+                    .then(if (selectionMode) Modifier else Modifier.navigationBarsPadding()),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 8.dp,
+                    end = 16.dp,
+                    bottom = if (selectionMode) 16.dp else 88.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 groups.forEach { pair ->
                     val group = pair.first ?: return@forEach
                     val children = pair.second ?: emptyList()
                     val isOpen = expanded[group.gid] == true
+                    val groupCids = children.map { it.cid }
+                    val allGroupSelected = selectionMode && groupCids.isNotEmpty() && groupCids.all { it in selectedIds }
+
                     item(key = "group_${group.gid}", contentType = "fav_group") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -219,7 +470,11 @@ object FavouriteComposeHost {
                                 .clip(RoundedCornerShape(18.dp))
                                 .combinedClickable(
                                     onClick = { expanded[group.gid] = !isOpen },
-                                    onLongClick = { groupActionTarget = group },
+                                    onLongClick = {
+                                        if (!selectionMode) {
+                                            groupActionTarget = group
+                                        }
+                                    },
                                 ),
                         ) {
                             Row(
@@ -241,8 +496,41 @@ object FavouriteComposeHost {
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
                                 )
-                                ValuePill(text = "${children.size}")
-                                Spacer(Modifier.width(8.dp))
+                                if (selectionMode && children.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (allGroupSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            HViewerTheme.extendedColors.oiFill
+                                        },
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable {
+                                                if (allGroupSelected) {
+                                                    selectedIds = selectedIds - groupCids.toSet()
+                                                } else {
+                                                    selectedIds = selectedIds + groupCids
+                                                    expanded[group.gid] = true
+                                                }
+                                            },
+                                    ) {
+                                        Text(
+                                            text = if (allGroupSelected) "取消全选" else "全选当前组",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                            color = if (allGroupSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                } else {
+                                    ValuePill(text = "${children.size}")
+                                    Spacer(Modifier.width(8.dp))
+                                }
                                 Icon(
                                     imageVector = if (isOpen) HViewerIcons.ExpandLess else HViewerIcons.ExpandMore,
                                     contentDescription = null,
@@ -257,11 +545,75 @@ object FavouriteComposeHost {
                             key = { item -> "fav_${group.gid}_${item.cid}_${item.idCode ?: ""}" },
                             contentType = { "fav_item" },
                         ) { item ->
-                            CollectionItemCard(
-                                collection = item,
-                                onClick = { onItemClick(item) },
-                                onLongClick = { deleteItemTarget = item },
-                            )
+                            val isSelected = selectionMode && item.cid in selectedIds
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                CollectionItemCard(
+                                    collection = item,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            toggleItemSelection(item.cid)
+                                        } else {
+                                            onItemClick(item)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (selectionMode) {
+                                            toggleItemSelection(item.cid)
+                                        } else {
+                                            itemActionTarget = item
+                                        }
+                                    },
+                                )
+                                if (selectionMode) {
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                                                .border(
+                                                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                                                    RoundedCornerShape(20.dp),
+                                                ),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(10.dp)
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    HViewerTheme.extendedColors.oiSurface.copy(alpha = 0.92f)
+                                                },
+                                            )
+                                            .then(
+                                                if (!isSelected) {
+                                                    Modifier.border(
+                                                        1.5.dp,
+                                                        MaterialTheme.colorScheme.outlineVariant,
+                                                        CircleShape,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = HViewerIcons.Check,
+                                                contentDescription = "已选中",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -283,14 +635,127 @@ object FavouriteComposeHost {
         }
 
         groupActionTarget?.let { target ->
+            val groupList = groups.mapNotNull { it.first }
+            val groupIndex = groupList.indexOfFirst { it.gid == target.gid }
+            val actions = buildList {
+                add(SheetAction("重命名分组") { renameTarget = target })
+                if (onReorderGroup != null && groupIndex > 0) {
+                    add(SheetAction("上移分组") { onReorderGroup(target, true) })
+                }
+                if (onReorderGroup != null && groupIndex in 0 until (groupList.size - 1)) {
+                    add(SheetAction("下移分组") { onReorderGroup(target, false) })
+                }
+                add(SheetAction("删除分组") { deleteGroupTarget = target })
+            }
             OptionSheetDialog(
                 title = "分组操作",
-                entries = listOf("重命名分组", "删除分组"),
+                entries = actions.map { it.label },
                 selectedIndex = -1,
-                onSelected = { idx ->
-                    if (idx == 0) renameTarget = target else deleteGroupTarget = target
-                },
+                onSelected = { idx -> actions.getOrNull(idx)?.onClick?.invoke() },
                 onDismiss = { groupActionTarget = null },
+            )
+        }
+
+        itemActionTarget?.let { target ->
+            val groupPair = groups.firstOrNull { it.first?.gid == target.gid }
+                ?: groups.firstOrNull { p -> p.second?.any { it.cid == target.cid } == true }
+            val group = groupPair?.first
+            val siblings = groupPair?.second ?: emptyList()
+            val itemIndex = siblings.indexOfFirst { it.cid == target.cid }
+            val actions = buildList {
+                if (onMoveItem != null || onCreateGroupAndMoveItem != null) {
+                    add(SheetAction("移动到分组") { moveItemsTarget = listOf(target) })
+                }
+                if (onReorderItem != null && group != null && itemIndex > 0) {
+                    add(SheetAction("上移") { onReorderItem(group, target, true) })
+                }
+                if (onReorderItem != null && group != null && itemIndex in 0 until (siblings.size - 1)) {
+                    add(SheetAction("下移") { onReorderItem(group, target, false) })
+                }
+                if (supportsBatchOps) {
+                    add(
+                        SheetAction("多选整理") {
+                            selectionMode = true
+                            selectedIds = setOf(target.cid)
+                        },
+                    )
+                }
+                add(SheetAction("取消收藏") { deleteItemTarget = target })
+            }
+            OptionSheetDialog(
+                title = "收藏操作",
+                entries = actions.map { it.label },
+                selectedIndex = -1,
+                onSelected = { idx -> actions.getOrNull(idx)?.onClick?.invoke() },
+                onDismiss = { itemActionTarget = null },
+            )
+        }
+
+        moveItemsTarget?.let { targets ->
+            val existingGroups = groups.mapNotNull { it.first }
+            val distinctGids = targets.map { item ->
+                groups.firstOrNull { p -> p.second?.any { it.cid == item.cid } == true }
+                    ?.first?.gid ?: item.gid
+            }.distinct()
+            val singleCommonGid = if (distinctGids.size == 1) distinctGids.first() else -1
+            val canCreateNew = onCreateGroupAndMoveItem != null || onCreateGroupAndMoveItems != null
+            val entries = buildList {
+                existingGroups.forEach { add(it.title ?: "未命名分组") }
+                if (canCreateNew) {
+                    add("+ 新建分组并移入")
+                }
+            }
+            val selectedIndex = if (singleCommonGid > 0) {
+                existingGroups.indexOfFirst { it.gid == singleCommonGid }
+            } else {
+                -1
+            }
+            OptionSheetDialog(
+                title = "移动到分组",
+                entries = entries,
+                selectedIndex = selectedIndex,
+                onSelected = { idx ->
+                    if (idx in existingGroups.indices) {
+                        val dest = existingGroups[idx]
+                        expanded[dest.gid] = true
+                        if (dest.gid != singleCommonGid) {
+                            if (targets.size == 1 && !selectionMode) {
+                                onMoveItem?.invoke(targets.first(), dest)
+                            } else if (onMoveItems != null) {
+                                onMoveItems(targets, dest)
+                            } else {
+                                targets.forEach { item -> onMoveItem?.invoke(item, dest) }
+                            }
+                        }
+                        if (selectionMode) exitSelectionMode()
+                    } else if (idx == existingGroups.size && canCreateNew) {
+                        createGroupForItemsTarget = targets
+                    }
+                },
+                onDismiss = { moveItemsTarget = null },
+            )
+        }
+
+        createGroupForItemsTarget?.let { targets ->
+            InputSheetDialog(
+                title = "新建分组并移入",
+                hint = "输入分组名称",
+                confirmText = "创建并移入",
+                onConfirm = { name ->
+                    val trimmed = name.trim()
+                    if (trimmed.isNotEmpty()) {
+                        if (targets.size == 1 && !selectionMode && onCreateGroupAndMoveItem != null) {
+                            onCreateGroupAndMoveItem(targets.first(), trimmed)
+                        } else if (onCreateGroupAndMoveItems != null) {
+                            onCreateGroupAndMoveItems(targets, trimmed)
+                            if (selectionMode) exitSelectionMode()
+                        } else if (targets.size == 1 && onCreateGroupAndMoveItem != null) {
+                            onCreateGroupAndMoveItem(targets.first(), trimmed)
+                            if (selectionMode) exitSelectionMode()
+                        }
+                    }
+                },
+                onDismiss = { createGroupForItemsTarget = null },
             )
         }
 
@@ -335,6 +800,24 @@ object FavouriteComposeHost {
             )
         }
 
+        batchDeleteTargets?.let { targets ->
+            ConfirmSheetDialog(
+                title = "取消收藏",
+                message = "确定要从收藏夹中移除选中的 ${targets.size} 个作品吗？",
+                confirmText = "移除",
+                destructive = true,
+                onConfirm = {
+                    if (onDeleteItems != null) {
+                        onDeleteItems(targets)
+                    } else {
+                        targets.forEach { onDeleteItem(it) }
+                    }
+                    exitSelectionMode()
+                },
+                onDismiss = { batchDeleteTargets = null },
+            )
+        }
+
         if (showClearDialog) {
             ConfirmSheetDialog(
                 title = "清空收藏夹",
@@ -359,6 +842,34 @@ object FavouriteComposeHost {
 
     fun interface RenameGroupCallback {
         fun onRename(group: CollectionGroup, newName: String)
+    }
+
+    fun interface MoveItemCallback {
+        fun onMove(item: LocalCollection, targetGroup: CollectionGroup)
+    }
+
+    fun interface CreateGroupAndMoveItemCallback {
+        fun onCreateAndMove(item: LocalCollection, newGroupTitle: String)
+    }
+
+    fun interface MoveItemsCallback {
+        fun onMoveItems(items: List<@JvmSuppressWildcards LocalCollection>, targetGroup: CollectionGroup)
+    }
+
+    fun interface CreateGroupAndMoveItemsCallback {
+        fun onCreateAndMoveItems(items: List<@JvmSuppressWildcards LocalCollection>, newGroupTitle: String)
+    }
+
+    fun interface DeleteItemsCallback {
+        fun onDeleteItems(items: List<@JvmSuppressWildcards LocalCollection>)
+    }
+
+    fun interface ReorderItemCallback {
+        fun onReorder(group: CollectionGroup, item: LocalCollection, moveUp: Boolean)
+    }
+
+    fun interface ReorderGroupCallback {
+        fun onReorder(group: CollectionGroup, moveUp: Boolean)
     }
 
     fun interface StringCallback {

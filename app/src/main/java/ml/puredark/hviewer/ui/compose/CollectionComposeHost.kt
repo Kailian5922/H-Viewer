@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Collection
+import ml.puredark.hviewer.beans.CollectionGroup
 import ml.puredark.hviewer.beans.Comment
 import ml.puredark.hviewer.beans.Picture
 import ml.puredark.hviewer.beans.Tag
@@ -89,6 +90,8 @@ import ml.puredark.hviewer.beans.Video
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerCard
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.InputSheetDialog
+import ml.puredark.hviewer.ui.compose.components.OptionSheetDialog
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 import ml.puredark.hviewer.ui.compose.components.EnterAnim
 import ml.puredark.hviewer.ui.compose.components.popEnter
@@ -108,6 +111,9 @@ object CollectionComposeHost {
         fun onTagClick(tag: Tag)
         fun onOpenBrowser()
         fun onFavor()
+        fun onRequestFavorGroups()
+        fun onFavorToGroup(gid: Int)
+        fun onCreateGroupAndFavor(title: String)
         fun onDownload()
         fun onCopyText(text: String)
     }
@@ -133,6 +139,21 @@ object CollectionComposeHost {
         val tags = mutableStateListOf<Tag>()
         val comments = mutableStateListOf<Comment>()
         val headlessWebView = mutableStateOf<WebView?>(null)
+        val favPickerVisible = mutableStateOf(false)
+        val favGroups = mutableStateListOf<CollectionGroup>()
+        val currentFavGid = mutableStateOf(-1)
+
+        @JvmOverloads
+        fun showFavGroupPicker(groups: List<CollectionGroup>, currentGid: Int = -1) {
+            favGroups.clear()
+            favGroups.addAll(groups)
+            currentFavGid.value = currentGid
+            favPickerVisible.value = true
+        }
+
+        fun dismissFavGroupPicker() {
+            favPickerVisible.value = false
+        }
 
         fun updateCollection(collection: Collection, siteTitle: String?) {
             // Preserve favored: CollectionActivity / DownloadTaskActivity set it
@@ -427,6 +448,7 @@ private fun CollectionDetailScreen(
     val seenThumbKeys = remember { mutableSetOf<String>() }
     val scope = rememberCoroutineScope()
     var fabExpanded by remember { mutableStateOf(false) }
+    var showCreateFavGroupDialog by remember { mutableStateOf(false) }
     // Hero top bar collapses as content scrolls up, expands back at top.
     var heroFraction by remember { mutableFloatStateOf(1f) }
     val heroScroll = remember {
@@ -775,11 +797,24 @@ private fun CollectionDetailScreen(
                     fabExpanded = false
                     callbacks.onOpenBrowser()
                 }
-                MiniActionRow(1, if (controller.favored.value) "已收藏" else "收藏",
-                    if (controller.favored.value) HViewerIcons.Favorite else HViewerIcons.FavoriteBorder,
-                    active = controller.favored.value) {
+                MiniActionRow(
+                    index = 1,
+                    label = if (controller.favored.value) "已收藏" else "收藏",
+                    icon = if (controller.favored.value) HViewerIcons.Favorite else HViewerIcons.FavoriteBorder,
+                    active = controller.favored.value,
+                    onLongClick = if (controller.favored.value) {
+                        {
+                            fabExpanded = false
+                            callbacks.onRequestFavorGroups()
+                        }
+                    } else null,
+                ) {
                     fabExpanded = false
-                    callbacks.onFavor()
+                    if (controller.favored.value) {
+                        callbacks.onFavor()
+                    } else {
+                        callbacks.onRequestFavorGroups()
+                    }
                 }
                 if (showDownloadAction) {
                     MiniActionRow(0, "下载", HViewerIcons.Download) {
@@ -800,15 +835,59 @@ private fun CollectionDetailScreen(
                 )
             }
         }
+
+        if (controller.favPickerVisible.value) {
+            val existingGroups = controller.favGroups.toList()
+            val entries = buildList {
+                existingGroups.forEach { group ->
+                    val label = group.title?.takeIf { it.isNotBlank() } ?: "未命名分组"
+                    add(label)
+                }
+                add("+ 新建分组并收藏")
+            }
+            val selectedIndex = existingGroups.indexOfFirst {
+                it.gid > 0 && it.gid == controller.currentFavGid.value
+            }
+            OptionSheetDialog(
+                title = "选择收藏夹",
+                entries = entries,
+                selectedIndex = selectedIndex,
+                onSelected = { idx ->
+                    if (idx in existingGroups.indices) {
+                        callbacks.onFavorToGroup(existingGroups[idx].gid)
+                    } else if (idx == existingGroups.size) {
+                        showCreateFavGroupDialog = true
+                    }
+                },
+                onDismiss = { controller.dismissFavGroupPicker() },
+            )
+        }
+
+        if (showCreateFavGroupDialog) {
+            InputSheetDialog(
+                title = "新建收藏夹",
+                hint = "输入分组名称",
+                confirmText = "创建并收藏",
+                onConfirm = { name ->
+                    val trimmed = name.trim()
+                    if (trimmed.isNotEmpty()) {
+                        callbacks.onCreateGroupAndFavor(trimmed)
+                    }
+                },
+                onDismiss = { showCreateFavGroupDialog = false },
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MiniActionRow(
     index: Int,
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     active: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(modifier = Modifier.staggerEnter(index, replayKey = label), verticalAlignment = Alignment.CenterVertically) {
@@ -818,7 +897,13 @@ private fun MiniActionRow(
             tonalElevation = 2.dp,
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onClick),
+                .let { mod ->
+                    if (onLongClick != null) {
+                        mod.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    } else {
+                        mod.clickable(onClick = onClick)
+                    }
+                },
         ) {
             Text(
                 text = label,
@@ -828,18 +913,41 @@ private fun MiniActionRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        SmallFloatingActionButton(
-            onClick = onClick,
-            containerColor = if (active) Color(0xFFFF4D6D)
-                             else MaterialTheme.colorScheme.primaryContainer,
-            contentColor = if (active) Color.White
-                           else MaterialTheme.colorScheme.onPrimaryContainer,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                modifier = Modifier.size(18.dp),
-            )
+        if (onLongClick != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (active) Color(0xFFFF4D6D)
+                        else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (active) Color.White
+                               else MaterialTheme.colorScheme.onPrimaryContainer,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else {
+            SmallFloatingActionButton(
+                onClick = onClick,
+                containerColor = if (active) Color(0xFFFF4D6D)
+                                 else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (active) Color.White
+                               else MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

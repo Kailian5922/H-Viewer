@@ -87,11 +87,16 @@ object DownloadComposeHost {
         fun onAddGroup(title: String)
         fun onRenameGroup(group: CollectionGroup, newTitle: String)
         fun onDeleteGroup(group: CollectionGroup)
+        fun onMoveTaskToGroup(task: DownloadTask, targetGroup: CollectionGroup)
+        fun onCreateGroupAndMoveTask(task: DownloadTask, newGroupTitle: String)
+        fun onReorderTask(group: CollectionGroup, task: DownloadTask, moveUp: Boolean)
+        fun onReorderGroup(group: CollectionGroup, moveUp: Boolean)
     }
 
     class Controller(private val activity: BaseActivity) {
         val downloadingTasks = mutableStateListOf<DownloadTask>()
         val downloadedGroups = mutableStateListOf<Pair<CollectionGroup, List<DownloadTask>>>()
+        val expandedGroups = mutableStateMapOf<Int, Boolean>()
         val refreshTick = mutableIntStateOf(0)
 
         private val mainHandler = Handler(Looper.getMainLooper())
@@ -113,6 +118,10 @@ object DownloadComposeHost {
             downloadedGroups.clear()
             downloadedGroups.addAll(groups)
             bumpImmediate()
+        }
+
+        fun expandGroup(gid: Int) {
+            expandedGroups[gid] = true
         }
 
         fun bumpImmediate() {
@@ -144,6 +153,7 @@ object DownloadComposeHost {
                     DownloadScreen(
                         downloading = downloadingTasks,
                         downloadedGroups = downloadedGroups,
+                        expandedGroups = expandedGroups,
                         tickProvider = { refreshTick.intValue },
                         onBack = { activity.onBackPressedDispatcher.onBackPressed() },
                         callbacks = callbacks,
@@ -154,19 +164,27 @@ object DownloadComposeHost {
     }
 }
 
+private data class DownloadSheetAction(
+    val label: String,
+    val onClick: () -> Unit,
+)
+
 @Composable
 private fun DownloadScreen(
     downloading: List<DownloadTask>,
     downloadedGroups: List<Pair<CollectionGroup, List<DownloadTask>>>,
+    expandedGroups: MutableMap<Int, Boolean>,
     tickProvider: () -> Int,
     onBack: () -> Unit,
     callbacks: DownloadComposeHost.Callbacks,
 ) {
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    val expandedGroups = remember { mutableStateMapOf<Int, Boolean>() }
 
     var actionTask by remember { mutableStateOf<DownloadTask?>(null) }
+    var completedActionTask by remember { mutableStateOf<DownloadTask?>(null) }
+    var moveTaskTarget by remember { mutableStateOf<DownloadTask?>(null) }
+    var createGroupForTaskTarget by remember { mutableStateOf<DownloadTask?>(null) }
     var deleteTaskTarget by remember { mutableStateOf<DownloadTask?>(null) }
     var showAddGroupDialog by remember { mutableStateOf(false) }
     var groupActionTarget by remember { mutableStateOf<CollectionGroup?>(null) }
@@ -257,7 +275,7 @@ private fun DownloadScreen(
                             .navigationBarsPadding(),
                     ) {
                         downloadedGroups.forEach { pair ->
-                            val group = pair.first
+                            val group = pair.first ?: return@forEach
                             val items = pair.second ?: emptyList()
                             val isExpanded = expandedGroups[group.gid] ?: true
                             item(key = "group_${group.gid}", contentType = "downloaded_group") {
@@ -280,7 +298,7 @@ private fun DownloadScreen(
                                         task = task,
                                         shape = segmentedCardShape(i, items.size),
                                         onClick = { callbacks.onOpenTask(task) },
-                                        onLongClick = { deleteTaskTarget = task },
+                                        onLongClick = { completedActionTask = task },
                                     )
                                 }
                             }
@@ -306,6 +324,73 @@ private fun DownloadScreen(
                 }
             },
             onDismiss = { actionTask = null },
+        )
+    }
+
+    completedActionTask?.let { task ->
+        val currentGid = task.collection?.gid ?: -1
+        val groupPair = downloadedGroups.firstOrNull { it.first?.gid == currentGid }
+            ?: downloadedGroups.firstOrNull { p -> p.second?.any { it.did == task.did } == true }
+        val group = groupPair?.first
+        val siblings = groupPair?.second ?: emptyList()
+        val taskIndex = siblings.indexOfFirst { it.did == task.did }
+        val actions = buildList {
+            add(DownloadSheetAction("移动到分组") { moveTaskTarget = task })
+            if (group != null && taskIndex > 0) {
+                add(DownloadSheetAction("上移") { callbacks.onReorderTask(group, task, true) })
+            }
+            if (group != null && taskIndex in 0 until (siblings.size - 1)) {
+                add(DownloadSheetAction("下移") { callbacks.onReorderTask(group, task, false) })
+            }
+            add(DownloadSheetAction("删除任务") { deleteTaskTarget = task })
+        }
+        OptionSheetDialog(
+            title = "任务操作",
+            entries = actions.map { it.label },
+            selectedIndex = -1,
+            onSelected = { idx -> actions.getOrNull(idx)?.onClick?.invoke() },
+            onDismiss = { completedActionTask = null },
+        )
+    }
+
+    moveTaskTarget?.let { task ->
+        val existingGroups = downloadedGroups.mapNotNull { it.first }
+        val currentGid = downloadedGroups.firstOrNull { p -> p.second?.any { it.did == task.did } == true }
+            ?.first?.gid ?: task.collection?.gid ?: -1
+        val entries = existingGroups.map { it.title ?: "未分组" } + "+ 新建分组并移入"
+        val selectedIndex = existingGroups.indexOfFirst { it.gid == currentGid }
+        OptionSheetDialog(
+            title = "移动到分组",
+            entries = entries,
+            selectedIndex = selectedIndex,
+            onSelected = { idx ->
+                if (idx in existingGroups.indices) {
+                    val dest = existingGroups[idx]
+                    expandedGroups[dest.gid] = true
+                    if (dest.gid != currentGid) {
+                        callbacks.onMoveTaskToGroup(task, dest)
+                    }
+                } else if (idx == existingGroups.size) {
+                    createGroupForTaskTarget = task
+                }
+            },
+            onDismiss = { moveTaskTarget = null },
+        )
+    }
+
+    createGroupForTaskTarget?.let { task ->
+        InputSheetDialog(
+            title = "新建分组并移入",
+            hint = "输入分组名称",
+            initialText = "",
+            confirmText = "创建并移入",
+            onConfirm = { title ->
+                val trimmed = title.trim()
+                if (trimmed.isNotEmpty()) {
+                    callbacks.onCreateGroupAndMoveTask(task, trimmed)
+                }
+            },
+            onDismiss = { createGroupForTaskTarget = null },
         )
     }
 
@@ -368,14 +453,23 @@ private fun DownloadScreen(
     }
 
     groupActionTarget?.let { group ->
+        val groupList = downloadedGroups.mapNotNull { it.first }
+        val groupIndex = groupList.indexOfFirst { it.gid == group.gid }
+        val actions = buildList {
+            add(DownloadSheetAction("重命名分组") { renameGroupTarget = group })
+            if (groupIndex > 0) {
+                add(DownloadSheetAction("上移分组") { callbacks.onReorderGroup(group, true) })
+            }
+            if (groupIndex in 0 until (groupList.size - 1)) {
+                add(DownloadSheetAction("下移分组") { callbacks.onReorderGroup(group, false) })
+            }
+            add(DownloadSheetAction("删除分组") { deleteGroupTarget = group })
+        }
         OptionSheetDialog(
             title = "分组操作",
-            entries = listOf("重命名分组", "删除分组"),
+            entries = actions.map { it.label },
             selectedIndex = -1,
-            onSelected = { idx ->
-                if (idx == 0) renameGroupTarget = group
-                else if (idx == 1) deleteGroupTarget = group
-            },
+            onSelected = { idx -> actions.getOrNull(idx)?.onClick?.invoke() },
             onDismiss = { groupActionTarget = null },
         )
     }

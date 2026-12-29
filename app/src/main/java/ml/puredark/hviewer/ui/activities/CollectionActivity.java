@@ -18,6 +18,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.util.Pair;
 
 import com.umeng.analytics.MobclickAgent;
 
@@ -31,6 +32,7 @@ import java.util.concurrent.Executors;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Collection;
+import ml.puredark.hviewer.beans.CollectionGroup;
 import ml.puredark.hviewer.beans.Comment;
 import ml.puredark.hviewer.beans.DownloadTask;
 import ml.puredark.hviewer.beans.LocalCollection;
@@ -193,6 +195,21 @@ public class CollectionActivity extends BaseActivity {
             @Override
             public void onFavor() {
                 favor();
+            }
+
+            @Override
+            public void onRequestFavorGroups() {
+                requestFavorGroups();
+            }
+
+            @Override
+            public void onFavorToGroup(int gid) {
+                favorToGroup(gid);
+            }
+
+            @Override
+            public void onCreateGroupAndFavor(String title) {
+                createGroupAndFavor(title);
             }
 
             @Override
@@ -626,36 +643,295 @@ public class CollectionActivity extends BaseActivity {
         }
     }
 
-    private void favor() {
-        if (favorInFlight || myCollection == null) return;
-        favorInFlight = true;
-        final LocalCollection favSnapshot = new LocalCollection(collection, site);
-        final LocalCollection checkTarget = myCollection;
-        dbExecutor.execute(() -> {
-            if (activityDestroyed) return;
-            if (favouriteHolder == null) {
-                favouriteHolder = new FavouriteHolder(getApplicationContext());
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    private static boolean sameFavKey(Collection a, Collection b) {
+        if (a == null || b == null) return false;
+        return eq(a.idCode, b.idCode)
+                && eq(a.title, b.title)
+                && eq(a.referer, b.referer);
+    }
+
+    private LocalCollection createFavSnapshot() {
+        LocalCollection snapshot = new LocalCollection(collection, site);
+        snapshot.idCode = myCollection.idCode;
+        snapshot.title = myCollection.title;
+        snapshot.referer = myCollection.referer;
+        if (!TextUtils.isEmpty(myCollection.cover)) {
+            snapshot.cover = myCollection.cover;
+        }
+        return snapshot;
+    }
+
+    private LocalCollection createCheckTarget() {
+        return new LocalCollection(myCollection, site);
+    }
+
+    private int addFavGroupNormalized(String title) {
+        if (title == null) return -1;
+        String trimmed = title.trim();
+        if (trimmed.isEmpty()) return -1;
+        List<CollectionGroup> existing = favouriteHolder.getGroups();
+        CollectionGroup group = new CollectionGroup(0, trimmed);
+        int gid = favouriteHolder.addFavGroup(group);
+        if (gid <= 0) return -1;
+        group.gid = gid;
+        favouriteHolder.beginTransaction();
+        try {
+            for (int i = 0; i < existing.size(); i++) {
+                CollectionGroup g = existing.get(i);
+                g.index = i + 1;
+                favouriteHolder.updateFavGroupIndex(g);
             }
-            if (favouriteHolder.isFavourite(checkTarget)) {
-                favouriteHolder.removeFavourite(checkTarget);
-                mainHandler.post(() -> {
-                    favorInFlight = false;
-                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
-                    showSnackBar("已取消收藏");
-                    if (composeController != null) composeController.getFavored().setValue(false);
-                });
-            } else {
-                final int cid = favouriteHolder.addFavourite(favSnapshot);
-                mainHandler.post(() -> {
-                    favorInFlight = false;
-                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
-                    if (cid >= 0) {
-                        collection.cid = cid;
-                        myCollection.cid = cid;
-                        showSnackBar("收藏成功！");
+            group.index = existing.size() + 1;
+            favouriteHolder.updateFavGroupIndex(group);
+            favouriteHolder.setTransactionSuccessful();
+        } finally {
+            favouriteHolder.endTransaction();
+        }
+        return gid;
+    }
+
+    private String resolveGroupTitleOnDb(int gid, String fallback) {
+        List<CollectionGroup> groups = favouriteHolder.getGroups();
+        for (CollectionGroup group : groups) {
+            if (group != null && group.gid == gid && !TextUtils.isEmpty(group.title)) {
+                return group.title;
+            }
+        }
+        return fallback;
+    }
+
+    private LocalCollection findExistingFavouriteOnDb(Collection target) {
+        List<Pair<CollectionGroup, List<LocalCollection>>> all = favouriteHolder.getFavourites();
+        for (Pair<CollectionGroup, List<LocalCollection>> pair : all) {
+            if (pair == null || pair.first == null || pair.second == null) continue;
+            for (LocalCollection item : pair.second) {
+                if (sameFavKey(item, target)) {
+                    item.gid = pair.first.gid;
+                    return item;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void moveFavouriteToGroupOnDb(LocalCollection existing, int targetGid) {
+        List<Pair<CollectionGroup, List<LocalCollection>>> all = favouriteHolder.getFavourites();
+        favouriteHolder.beginTransaction();
+        try {
+            int nextIndex = 1;
+            for (Pair<CollectionGroup, List<LocalCollection>> pair : all) {
+                if (pair != null && pair.first != null && pair.first.gid == targetGid && pair.second != null) {
+                    for (LocalCollection item : pair.second) {
+                        if (item == null || item.cid == existing.cid) continue;
+                        item.gid = targetGid;
+                        item.index = nextIndex++;
+                        favouriteHolder.updateFavouriteIndex(item);
                     }
+                    break;
+                }
+            }
+            existing.gid = targetGid;
+            existing.index = nextIndex;
+            favouriteHolder.updateFavouriteIndex(existing);
+            favouriteHolder.setTransactionSuccessful();
+        } finally {
+            favouriteHolder.endTransaction();
+        }
+    }
+
+    private boolean persistFavouriteToGroupOnDb(
+            LocalCollection favSnapshot,
+            LocalCollection checkTarget,
+            int resolvedGid,
+            String groupTitle
+    ) {
+        if (favouriteHolder.isFavourite(checkTarget)) {
+            final LocalCollection existing = findExistingFavouriteOnDb(checkTarget);
+            if (existing != null) {
+                if (existing.gid == resolvedGid) {
+                    mainHandler.post(() -> {
+                        favorInFlight = false;
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        showSnackBar("已在「" + groupTitle + "」中");
+                        if (composeController != null) composeController.getFavored().setValue(true);
+                    });
+                    return true;
+                }
+                moveFavouriteToGroupOnDb(existing, resolvedGid);
+                mainHandler.post(() -> {
+                    favorInFlight = false;
+                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                    collection.cid = existing.cid;
+                    myCollection.cid = existing.cid;
+                    myCollection.gid = resolvedGid;
+                    showSnackBar("已移动到「" + groupTitle + "」");
                     if (composeController != null) composeController.getFavored().setValue(true);
                 });
+                return true;
+            }
+            favouriteHolder.removeFavourite(checkTarget);
+        }
+        favSnapshot.gid = resolvedGid;
+        final int cid = favouriteHolder.addFavourite(favSnapshot);
+        mainHandler.post(() -> {
+            favorInFlight = false;
+            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+            if (cid >= 0) {
+                collection.cid = cid;
+                myCollection.cid = cid;
+                myCollection.gid = resolvedGid;
+                showSnackBar("已收藏到「" + groupTitle + "」");
+            }
+            if (composeController != null) composeController.getFavored().setValue(true);
+        });
+        return true;
+    }
+
+    private void requestFavorGroups() {
+        if (favorInFlight || myCollection == null || activityDestroyed || dbExecutor.isShutdown()) return;
+        favorInFlight = true;
+        final LocalCollection checkTarget = createCheckTarget();
+        dbExecutor.execute(() -> {
+            boolean posted = false;
+            try {
+                if (activityDestroyed) return;
+                if (favouriteHolder == null) {
+                    favouriteHolder = new FavouriteHolder(getApplicationContext());
+                }
+                List<CollectionGroup> groups = favouriteHolder.getGroups();
+                if (groups == null) groups = new ArrayList<>();
+                if (groups.isEmpty()) {
+                    groups.add(new CollectionGroup(0, "未分类"));
+                }
+                int matchedGid = -1;
+                if (favouriteHolder.isFavourite(checkTarget)) {
+                    LocalCollection existing = findExistingFavouriteOnDb(checkTarget);
+                    if (existing != null) matchedGid = existing.gid;
+                }
+                final List<CollectionGroup> loadedGroups = groups;
+                final int currentGid = matchedGid;
+                mainHandler.post(() -> {
+                    favorInFlight = false;
+                    if (activityDestroyed || isFinishing() || isDestroyed() || composeController == null) return;
+                    composeController.showFavGroupPicker(loadedGroups, currentGid);
+                });
+                posted = true;
+            } finally {
+                if (!posted && !activityDestroyed) {
+                    mainHandler.post(() -> favorInFlight = false);
+                }
+            }
+        });
+    }
+
+    private void favorToGroup(final int targetGid) {
+        if (favorInFlight || myCollection == null || activityDestroyed || dbExecutor.isShutdown()) return;
+        favorInFlight = true;
+        final LocalCollection favSnapshot = createFavSnapshot();
+        final LocalCollection checkTarget = createCheckTarget();
+        dbExecutor.execute(() -> {
+            boolean posted = false;
+            try {
+                if (activityDestroyed) return;
+                if (favouriteHolder == null) {
+                    favouriteHolder = new FavouriteHolder(getApplicationContext());
+                }
+                int resolvedGid = targetGid;
+                if (resolvedGid <= 0) {
+                    CollectionGroup fallback = favouriteHolder.getGroupByTitle("未分类");
+                    resolvedGid = (fallback != null) ? fallback.gid : addFavGroupNormalized("未分类");
+                }
+                if (resolvedGid <= 0) {
+                    mainHandler.post(() -> {
+                        favorInFlight = false;
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        showSnackBar("收藏失败");
+                    });
+                    posted = true;
+                    return;
+                }
+                final String groupTitle = resolveGroupTitleOnDb(resolvedGid, "未分类");
+                posted = persistFavouriteToGroupOnDb(favSnapshot, checkTarget, resolvedGid, groupTitle);
+            } finally {
+                if (!posted && !activityDestroyed) {
+                    mainHandler.post(() -> favorInFlight = false);
+                }
+            }
+        });
+        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
+    }
+
+    private void createGroupAndFavor(final String rawTitle) {
+        if (favorInFlight || myCollection == null || activityDestroyed || dbExecutor.isShutdown() || rawTitle == null) return;
+        final String trimmed = rawTitle.trim();
+        if (trimmed.isEmpty()) return;
+        favorInFlight = true;
+        final LocalCollection favSnapshot = createFavSnapshot();
+        final LocalCollection checkTarget = createCheckTarget();
+        dbExecutor.execute(() -> {
+            boolean posted = false;
+            try {
+                if (activityDestroyed) return;
+                if (favouriteHolder == null) {
+                    favouriteHolder = new FavouriteHolder(getApplicationContext());
+                }
+                final int newGid = addFavGroupNormalized(trimmed);
+                if (newGid <= 0) {
+                    mainHandler.post(() -> {
+                        favorInFlight = false;
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        showSnackBar("新建收藏夹失败");
+                    });
+                    posted = true;
+                    return;
+                }
+                posted = persistFavouriteToGroupOnDb(favSnapshot, checkTarget, newGid, trimmed);
+            } finally {
+                if (!posted && !activityDestroyed) {
+                    mainHandler.post(() -> favorInFlight = false);
+                }
+            }
+        });
+        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
+    }
+
+    private void favor() {
+        if (favorInFlight || myCollection == null || activityDestroyed || dbExecutor.isShutdown()) return;
+        favorInFlight = true;
+        final LocalCollection checkTarget = createCheckTarget();
+        dbExecutor.execute(() -> {
+            boolean posted = false;
+            try {
+                if (activityDestroyed) return;
+                if (favouriteHolder == null) {
+                    favouriteHolder = new FavouriteHolder(getApplicationContext());
+                }
+                if (favouriteHolder.isFavourite(checkTarget)) {
+                    favouriteHolder.removeFavourite(checkTarget);
+                    mainHandler.post(() -> {
+                        favorInFlight = false;
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        showSnackBar("已取消收藏");
+                        if (composeController != null) composeController.getFavored().setValue(false);
+                    });
+                    posted = true;
+                } else {
+                    mainHandler.post(() -> {
+                        favorInFlight = false;
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        if (composeController != null) composeController.getFavored().setValue(false);
+                        requestFavorGroups();
+                    });
+                    posted = true;
+                }
+            } finally {
+                if (!posted && !activityDestroyed) {
+                    mainHandler.post(() -> favorInFlight = false);
+                }
             }
         });
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
