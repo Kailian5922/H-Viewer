@@ -380,32 +380,36 @@ public final class VlessManager {
                 String body = null;
                 int code = -1;
                 for (int hop = 0; hop < 6; hop++) {
-                    HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(20000);
-                    c.setInstanceFollowRedirects(false);
-                    c.setRequestProperty("User-Agent", "clash.meta");
-                    c.setRequestProperty("Accept", "*/*");
-                    code = c.getResponseCode();
-                    if (code >= 300 && code < 400) {
-                        String loc = c.getHeaderField("Location");
-                        c.disconnect();
-                        if (loc == null) break;
-                        current = new URL(new URL(current), loc).toString();
-                        continue;
-                    }
-                    StringBuilder sb = new StringBuilder();
-                    java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-                    if (in != null) {
-                        try (BufferedReader r = new BufferedReader(
-                                new InputStreamReader(in, "UTF-8"))) {
-                            char[] buf = new char[8192];
-                            int n;
-                            while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL(current).openConnection();
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(20000);
+                        c.setInstanceFollowRedirects(false);
+                        c.setRequestProperty("User-Agent", "clash.meta");
+                        c.setRequestProperty("Accept", "*/*");
+                        code = c.getResponseCode();
+                        if (code >= 300 && code < 400) {
+                            String loc = c.getHeaderField("Location");
+                            if (loc == null) break;
+                            current = new URL(new URL(current), loc).toString();
+                            continue;
                         }
+                        StringBuilder sb = new StringBuilder();
+                        java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                        if (in != null) {
+                            try (BufferedReader r = new BufferedReader(
+                                    new InputStreamReader(in, "UTF-8"))) {
+                                char[] buf = new char[8192];
+                                int n;
+                                while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+                            }
+                        }
+                        body = sb.toString();
+                        break;
+                    } finally {
+                        if (c != null) c.disconnect();
                     }
-                    body = sb.toString();
-                    break;
                 }
                 log("subscription fetch http=" + code + " bytes="
                         + (body == null ? 0 : body.length())
@@ -658,12 +662,13 @@ public final class VlessManager {
         return out;
     }
 
-    private void saveLatency(int index, long ms) {
+    private void saveLatencies(java.util.concurrent.atomic.AtomicLongArray results) {
         synchronized (this) {
             try {
-                JSONArray a = new JSONArray(prefs().getString("latencies", "[]"));
-                while (a.length() <= index) a.put(-1);
-                a.put(index, ms);
+                JSONArray a = new JSONArray();
+                for (int i = 0; i < results.length(); i++) {
+                    a.put(results.get(i));
+                }
                 prefs().edit().putString("latencies", a.toString()).apply();
             } catch (Exception ignored) {}
         }
@@ -671,8 +676,18 @@ public final class VlessManager {
 
     public void pingAll(final LatencyCallback cb) {
         final JSONArray nodes = nodes();
-        log("ping start nodes=" + nodes.length());
+        final int total = nodes.length();
+        log("ping start nodes=" + total);
+        if (total == 0) {
+            saveLatencies(new java.util.concurrent.atomic.AtomicLongArray(0));
+            return;
+        }
         final long pingStart = System.currentTimeMillis();
+        final java.util.concurrent.atomic.AtomicLongArray batchResults =
+                new java.util.concurrent.atomic.AtomicLongArray(total);
+        for (int i = 0; i < total; i++) {
+            batchResults.set(i, -1L);
+        }
         final java.util.concurrent.atomic.AtomicInteger pingDone =
                 new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicInteger pingOk =
@@ -682,31 +697,37 @@ public final class VlessManager {
         final java.util.concurrent.atomic.AtomicReference<String> pingBestName =
                 new java.util.concurrent.atomic.AtomicReference<>("");
         ExecutorService pool = Executors.newFixedThreadPool(32);
-        for (int i = 0; i < nodes.length(); i++) {
+        for (int i = 0; i < total; i++) {
             final int idx = i;
             final JSONObject node = nodes.optJSONObject(i);
             pool.execute(() -> {
-                long ms = pingNode(node);
-                if (ms >= 0) {
-                    pingOk.incrementAndGet();
-                    synchronized (pingBest) {
-                        if (ms < pingBest.get()) {
-                            pingBest.set(ms);
-                            pingBestName.set(node == null ? ""
-                                    : node.optString("name", ""));
+                long ms = -1L;
+                try {
+                    ms = pingNode(node);
+                    if (ms >= 0) {
+                        pingOk.incrementAndGet();
+                        synchronized (pingBest) {
+                            if (ms < pingBest.get()) {
+                                pingBest.set(ms);
+                                pingBestName.set(node == null ? ""
+                                        : node.optString("name", ""));
+                            }
                         }
                     }
+                    batchResults.set(idx, ms);
+                } finally {
+                    final long measured = ms;
+                    if (pingDone.incrementAndGet() == total) {
+                        saveLatencies(batchResults);
+                        log("ping done nodes=" + total
+                                + " responded=" + pingOk.get()
+                                + (pingOk.get() > 0
+                                    ? " fastest=" + pingBestName.get() + " "
+                                        + pingBest.get() + "ms" : "")
+                                + " took=" + (System.currentTimeMillis() - pingStart) + "ms");
+                    }
+                    mainHandler.post(() -> cb.onLatency(idx, measured));
                 }
-                if (pingDone.incrementAndGet() == nodes.length()) {
-                    log("ping done nodes=" + nodes.length()
-                            + " responded=" + pingOk.get()
-                            + (pingOk.get() > 0
-                                ? " fastest=" + pingBestName.get() + " "
-                                    + pingBest.get() + "ms" : "")
-                            + " took=" + (System.currentTimeMillis() - pingStart) + "ms");
-                }
-                saveLatency(idx, ms);
-                mainHandler.post(() -> cb.onLatency(idx, ms));
             });
         }
         pool.shutdown();
@@ -907,38 +928,50 @@ public final class VlessManager {
             deadline.start();
 
             BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String line;
+            boolean handoffToDrain = false;
             boolean ok = false;
-            while ((line = out.readLine()) != null) {
-                if (line.startsWith("READY ")) {
-                    socksPort = Integer.parseInt(line.substring(6).trim());
-                    ok = true;
-                    break;
+            try {
+                String line;
+                while ((line = out.readLine()) != null) {
+                    if (line.startsWith("READY ")) {
+                        socksPort = Integer.parseInt(line.substring(6).trim());
+                        ok = true;
+                        break;
+                    }
+                    if (line.trim().equals("READY")) { // xray sidecar, port preset
+                        ok = true;
+                        break;
+                    }
+                    if (line.startsWith("READY_NOHS")) break;
                 }
-                if (line.trim().equals("READY")) { // xray sidecar, port preset
-                    ok = true;
-                    break;
+                ready.set(true);
+                deadline.interrupt();
+                synchronized (this) {
+                    if (gen != generation) return;
                 }
-                if (line.startsWith("READY_NOHS")) break;
+                if (!ok) {
+                    log("FAILED node=" + node.optString("name")
+                            + " (sidecar handshake check failed)");
+                    setState(State.ERROR, "节点连接失败，换个节点试试");
+                    stopInternal();
+                    setState(State.ERROR, "节点连接失败，换个节点试试");
+                    return;
+                }
+                Thread drain = new Thread(() -> {
+                    try (BufferedReader r = out) {
+                        while (r.readLine() != null) {}
+                    } catch (Exception ignored) {}
+                }, "vless-stdout");
+                drain.setDaemon(true);
+                handoffToDrain = true;
+                drain.start();
+            } finally {
+                ready.set(true);
+                deadline.interrupt();
+                if (!handoffToDrain) {
+                    try { out.close(); } catch (Exception ignored) {}
+                }
             }
-            ready.set(true);
-            deadline.interrupt();
-            synchronized (this) {
-                if (gen != generation) return;
-            }
-            if (!ok) {
-                log("FAILED node=" + node.optString("name")
-                        + " (sidecar handshake check failed)");
-                setState(State.ERROR, "节点连接失败，换个节点试试");
-                stopInternal();
-                setState(State.ERROR, "节点连接失败，换个节点试试");
-                return;
-            }
-            Thread drain = new Thread(() -> {
-                try { while (out.readLine() != null) {} } catch (Exception ignored) {}
-            }, "vless-stdout");
-            drain.setDaemon(true);
-            drain.start();
             Thread watch = new Thread(() -> {
                 try {
                     int code = p.waitFor();
@@ -982,10 +1015,11 @@ public final class VlessManager {
     public void refreshExitIp() {
         if (!isRunning()) return;
         new Thread(() -> {
+            HttpURLConnection c = null;
             try {
                 Proxy proxy = new Proxy(Proxy.Type.SOCKS,
                         new InetSocketAddress("127.0.0.1", socksPort));
-                HttpURLConnection c = (HttpURLConnection)
+                c = (HttpURLConnection)
                         new URL("http://checkip.amazonaws.com").openConnection(proxy);
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(10000);
@@ -1001,6 +1035,8 @@ public final class VlessManager {
                 if (node != null && state == State.ON) setState(State.ON, detailText(node));
             } catch (Exception e) {
                 log("exit ip check failed: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
             }
         }, "vless-exitip").start();
     }

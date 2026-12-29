@@ -71,6 +71,25 @@ public final class WarpManager {
     }
 
     private static WarpManager instance;
+    private static volatile OkHttpClient directApiClient;
+
+    private static OkHttpClient getDirectApiClient() {
+        OkHttpClient client = directApiClient;
+        if (client == null) {
+            synchronized (WarpManager.class) {
+                client = directApiClient;
+                if (client == null) {
+                    client = new OkHttpClient.Builder()
+                            .proxy(Proxy.NO_PROXY)
+                            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                            .build();
+                    directApiClient = client;
+                }
+            }
+        }
+        return client;
+    }
 
     private final Context context;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -424,7 +443,9 @@ public final class WarpManager {
                 appendWarpLog("attempt " + attempt + "/" + endpoints.size() + " " + endpoint
                         + " stage=" + result.stage);
                 if (!isCurrent(gen)) return;
-                lastError = logTail.toString().trim();
+                synchronized (logTail) {
+                    lastError = logTail.toString().trim();
+                }
                 killProcessIf(current);
                 current = null;
                 synchronized (this) {
@@ -528,7 +549,9 @@ public final class WarpManager {
             }
             process = p;
         }
-        logTail.setLength(0);
+        synchronized (logTail) {
+            logTail.setLength(0);
+        }
         Thread errThread = new Thread(() -> {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getErrorStream()))) {
                 String line;
@@ -573,6 +596,7 @@ public final class WarpManager {
         deadline.start();
 
         BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream()));
+        boolean handoffToDrain = false;
         try {
             String line;
             while ((line = out.readLine()) != null) {
@@ -585,9 +609,12 @@ public final class WarpManager {
                             line.substring(line.lastIndexOf(' ') + 1).trim());
                     // Drain stdout so the pipe never blocks the child.
                     Thread drain = new Thread(() -> {
-                        try { while (out.readLine() != null) {} } catch (Exception ignored) {}
+                        try (BufferedReader r = out) {
+                            while (r.readLine() != null) {}
+                        } catch (Exception ignored) {}
                     }, "warp-stdout");
                     drain.setDaemon(true);
+                    handoffToDrain = true;
                     drain.start();
                     return new RunResult(p, true, nodns ? "nodns" : "ready");
                 }
@@ -601,6 +628,9 @@ public final class WarpManager {
             Logger.d("Warp", "stdout read ended: " + e.getMessage());
         } finally {
             deadline.interrupt();
+            if (!handoffToDrain) {
+                try { out.close(); } catch (Exception ignored) {}
+            }
         }
         return new RunResult(p, false);
     }
@@ -897,17 +927,25 @@ public final class WarpManager {
         try {
             File f = new File(context.getFilesDir(), "warp.log");
             if (!f.exists()) return "（暂无 warp.log，开一次 WARP 后再看）";
-            byte[] buf = new byte[(int) Math.min(f.length(), 6000)];
+            long len = f.length();
+            if (len <= 0) return "";
+            int toRead = (int) Math.min(len, 6000L);
+            byte[] buf = new byte[toRead];
+            int off = 0;
             try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
-                fis.skip(f.length() - buf.length);
-                int off = 0;
+                long toSkip = len - toRead;
+                while (toSkip > 0) {
+                    long skipped = fis.skip(toSkip);
+                    if (skipped <= 0) break;
+                    toSkip -= skipped;
+                }
                 while (off < buf.length) {
                     int n = fis.read(buf, off, buf.length - off);
                     if (n < 0) break;
                     off += n;
                 }
             }
-            return new String(buf, "UTF-8");
+            return new String(buf, 0, off, "UTF-8");
         } catch (Throwable e) {
             return "读取 warp.log 失败：" + e.getMessage();
         }
@@ -1045,11 +1083,7 @@ public final class WarpManager {
     }
 
     private JSONObject httpJson(String method, String url, JSONObject body, String token) throws Exception {
-        OkHttpClient client = new OkHttpClient.Builder()
-                .proxy(Proxy.NO_PROXY)
-                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .build();
+        OkHttpClient client = getDirectApiClient();
         Request.Builder rb = new Request.Builder().url(url)
                 .header("User-Agent", "okhttp/3.12.1")
                 .header("CF-Client-Version", CF_VERSION)
@@ -1076,10 +1110,11 @@ public final class WarpManager {
     private void refreshExitIp(final int gen) {
         if (!isRunning()) return;
         new Thread(() -> {
+            HttpURLConnection conn = null;
             try {
                 Proxy proxy = new Proxy(Proxy.Type.SOCKS,
                         new InetSocketAddress("127.0.0.1", socksPort));
-                HttpURLConnection conn = (HttpURLConnection)
+                conn = (HttpURLConnection)
                         new URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(15000);
@@ -1099,6 +1134,8 @@ public final class WarpManager {
                 Logger.d("Warp", "exit ip check failed: " + e.getMessage());
                 if (state == State.ON)
                     setStateIfCurrent(gen, State.ON, onDetail("出口 IP 检测失败（隧道可能未通数据）"));
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }, "warp-exitip").start();
     }
