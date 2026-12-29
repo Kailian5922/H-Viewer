@@ -4,13 +4,15 @@ import android.app.Activity
 import android.webkit.WebView
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import me.zhanghai.android.patternlock.PatternView
+import ml.puredark.hviewer.ui.compose.components.PatternDisplayMode
 import ml.puredark.hviewer.ui.compose.screens.LockMode
 import ml.puredark.hviewer.ui.compose.screens.LockScreen
 import ml.puredark.hviewer.ui.compose.screens.LoginWebViewScreen
+import ml.puredark.hviewer.ui.compose.screens.SetPatternScreen
 import ml.puredark.hviewer.ui.compose.screens.SetPinScreen
 import ml.puredark.hviewer.ui.compose.screens.TextViewerScreen
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
@@ -76,6 +78,24 @@ object ComposeHost {
     }
 
     @JvmStatic
+    fun setSetPatternContent(
+        activity: Activity,
+        onBack: Runnable,
+        onCancel: Runnable,
+        onPatternConfirmed: PatternCallback,
+        onErrorVibrate: Runnable,
+    ) {
+        setComposeContent(activity) {
+            SetPatternScreen(
+                onBack = { onBack.run() },
+                onCancel = { onCancel.run() },
+                onPatternConfirmed = { pattern -> onPatternConfirmed.onPattern(pattern) },
+                onErrorVibrate = { onErrorVibrate.run() },
+            )
+        }
+    }
+
+    @JvmStatic
     fun setLoginWebViewContent(
         activity: Activity,
         title: String,
@@ -110,6 +130,8 @@ object ComposeHost {
         val modeState = mutableStateOf(initialMode)
         val messageState = mutableStateOf(initialMessage)
         val showFpButtonsState = mutableStateOf(initialShowFpButtons)
+        val patternDisplayModeState = mutableStateOf(PatternDisplayMode.Normal)
+        val patternErrorTokenState = mutableIntStateOf(0)
 
         fun setMessage(msg: String) {
             messageState.value = msg
@@ -117,6 +139,13 @@ object ComposeHost {
 
         fun setShowFingerprintButtons(show: Boolean) {
             showFpButtonsState.value = show
+        }
+
+        fun setPatternDisplayMode(mode: PatternDisplayMode) {
+            patternDisplayModeState.value = mode
+            if (mode == PatternDisplayMode.Wrong) {
+                patternErrorTokenState.intValue += 1
+            }
         }
     }
 
@@ -138,9 +167,16 @@ object ComposeHost {
                 message = state.messageState.value,
                 fingerprintEnabled = fingerprintEnabled,
                 showFingerprintButtons = state.showFpButtonsState.value,
+                patternDisplayMode = state.patternDisplayModeState.value,
+                patternErrorToken = state.patternErrorTokenState.intValue,
+                onPatternAutoClear = {
+                    if (state.patternDisplayModeState.value == PatternDisplayMode.Wrong) {
+                        state.patternDisplayModeState.value = PatternDisplayMode.Normal
+                    }
+                },
                 onPinComplete = { pin -> onPinComplete.onPin(pin) },
                 onPinChanged = { len -> onPinChanged.onValue(len) },
-                onPatternDetected = { pattern, pv -> onPatternDetected.onPattern(pattern, pv) },
+                onPatternDetected = { pattern -> onPatternDetected.onPattern(pattern) },
                 onPatternStart = { onPatternStart.run() },
                 onTriggerFingerprint = { onTriggerFingerprint.run() },
                 onExit = { onExit.run() },
@@ -165,6 +201,6 @@ object ComposeHost {
     }
 
     fun interface PatternCallback {
-        fun onPattern(pattern: List<PatternView.Cell>, patternView: PatternView)
+        fun onPattern(pattern: List<@JvmSuppressWildcards Int>)
     }
 }

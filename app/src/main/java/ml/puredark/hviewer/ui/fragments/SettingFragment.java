@@ -9,16 +9,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.preference.PreferenceFragment;
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import net.rdrei.android.dirchooser.DirectoryChooserConfig;
-import net.rdrei.android.dirchooser.DirectoryChooserFragment;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,8 +37,7 @@ import static ml.puredark.hviewer.HViewerApplication.mContext;
 /**
  * Created by PureDark on 2016/9/25.
  */
-public class SettingFragment extends PreferenceFragment
-        implements DirectoryChooserFragment.OnFragmentInteractionListener {
+public class SettingFragment extends PreferenceFragment {
 
     public static final String KEY_PRER_VIEW_REMLASTSITE = "pref_view_rememberLastSite";
     public static final String KEY_PREF_VIEW_HIGH_RES = "pref_view_high_res";
@@ -93,7 +88,6 @@ public class SettingFragment extends PreferenceFragment
     private static final int RESULT_CHOOSE_DIRECTORY = 1;
 
     private BaseActivity activity;
-    private DirectoryChooserFragment mDialog;
 
     private final WarpManager.Listener warpListener = (state, detail) -> refreshWarpPrefs();
     private final VlessManager.Listener vlessListener = (state, detail) -> refreshWarpPrefs();
@@ -116,14 +110,6 @@ public class SettingFragment extends PreferenceFragment
         if (activity == null && getActivity() instanceof BaseActivity) {
             activity = (BaseActivity) getActivity();
         }
-        String downloadPath = DownloadManager.getDownloadPath();
-        final DirectoryChooserConfig config = DirectoryChooserConfig.builder()
-                .initialDirectory((downloadPath != null && downloadPath.startsWith("/")) ? downloadPath : DownloadManager.DEFAULT_PATH)
-                .newDirectoryName("download")
-                .allowNewDirectoryNameModification(true)
-                .build();
-        mDialog = DirectoryChooserFragment.newInstance(config);
-        mDialog.setTargetFragment(this, 0);
     }
 
     @Override
@@ -136,16 +122,16 @@ public class SettingFragment extends PreferenceFragment
                 this::showWarpDialog,
                 this::showVlessDialog,
                 () -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                        intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                        try {
-                            startActivityForResult(intent, RESULT_CHOOSE_DIRECTORY);
-                        } catch (ActivityNotFoundException e) {
-                            mDialog.show(getFragmentManager(), null);
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try {
+                        startActivityForResult(intent, RESULT_CHOOSE_DIRECTORY);
+                    } catch (ActivityNotFoundException e) {
+                        if (getActivity() != null) {
+                            Toast.makeText(getActivity(), "未找到系统文件选择器", Toast.LENGTH_SHORT).show();
                         }
-                    } else {
-                        mDialog.show(getFragmentManager(), null);
                     }
                 },
                 this::DownloadedImport,
@@ -836,26 +822,6 @@ public class SettingFragment extends PreferenceFragment
             VlessManager.get(activity).addListener(vlessListener);
         }
         refreshWarpPrefs();
-    }
-
-    @Override
-    public void onSelectDirectory(@NonNull String path) {
-        if (getActivity() != null) {
-            SharedPreferencesUtil.saveData(getActivity(), KEY_PREF_DOWNLOAD_PATH, Uri.encode(path));
-        }
-        if (composeController != null) {
-            composeController.refresh(true);
-        }
-        if (mDialog != null && mDialog.isAdded()) {
-            mDialog.dismiss();
-        }
-    }
-
-    @Override
-    public void onCancelChooser() {
-        if (mDialog != null && mDialog.isAdded()) {
-            mDialog.dismiss();
-        }
     }
 
     @Override

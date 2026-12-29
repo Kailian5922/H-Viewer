@@ -9,11 +9,11 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import java.util.List;
 
-import me.zhanghai.android.patternlock.PatternView;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.ui.compose.ComposeHost;
+import ml.puredark.hviewer.ui.compose.components.PatternDisplayMode;
 import ml.puredark.hviewer.ui.compose.screens.LockMode;
 import ml.puredark.hviewer.ui.fragments.LockMethodFragment;
 import ml.puredark.hviewer.utils.BiometricAuthHelper;
@@ -94,10 +94,13 @@ public class LockActivity extends AppCompatActivity {
                         stateHolder.setMessage("");
                     }
                 },
-                (pattern, patternView) -> handlePatternDetected(pattern, patternView),
-                () -> stateHolder.setMessage(fpEnabled
-                        ? getString(R.string.pattern_lock_message)
-                        : getString(R.string.pl_draw_pattern)),
+                this::handlePatternDetected,
+                () -> {
+                    stateHolder.setPatternDisplayMode(PatternDisplayMode.Normal);
+                    stateHolder.setMessage(fpEnabled
+                            ? getString(R.string.pattern_lock_message)
+                            : getString(R.string.pl_draw_pattern));
+                },
                 this::triggerFingerPrintAuth,
                 this::onExitClicked
         );
@@ -111,13 +114,13 @@ public class LockActivity extends AppCompatActivity {
         return LockMethodFragment.getCurrentLockMethod(context) != LockMethodFragment.METHOD_NONE;
     }
 
-    private void handlePatternDetected(List<PatternView.Cell> list, PatternView patternView) {
+    private void handlePatternDetected(List<Integer> list) {
         if (success) return;
         if (PatternLockUtils.isPatternCorrect(this, list)) {
-            patternView.setDisplayMode(PatternView.DisplayMode.Correct);
+            stateHolder.setPatternDisplayMode(PatternDisplayMode.Correct);
             onSuccessUnlock();
         } else {
-            patternView.setDisplayMode(PatternView.DisplayMode.Wrong);
+            stateHolder.setPatternDisplayMode(PatternDisplayMode.Wrong);
             showErrorMessage(getString(R.string.pattern_lock_wrong), true);
         }
     }

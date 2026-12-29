@@ -23,7 +23,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,10 +38,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import me.zhanghai.android.patternlock.PatternView
+import kotlinx.coroutines.delay
 import ml.puredark.hviewer.R
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
+import ml.puredark.hviewer.ui.compose.components.PatternDisplayMode
+import ml.puredark.hviewer.ui.compose.components.PatternLockGrid
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 enum class LockMode {
@@ -51,7 +54,7 @@ enum class LockMode {
 /**
  * Migrated from res/layout/activity_lock.xml.
  * Preserves the clean M3E surface design with native Compose PIN keypad,
- * fingerprint-only unlock controls, and AndroidView bridge for PatternView.
+ * fingerprint-only unlock controls, and pure Compose PatternLockGrid.
  */
 @Composable
 fun LockScreen(
@@ -59,9 +62,12 @@ fun LockScreen(
     message: String,
     fingerprintEnabled: Boolean,
     showFingerprintButtons: Boolean,
+    patternDisplayMode: PatternDisplayMode = PatternDisplayMode.Normal,
+    patternErrorToken: Int = 0,
+    onPatternAutoClear: () -> Unit = {},
     onPinComplete: (String) -> Unit,
     onPinChanged: (Int) -> Unit,
-    onPatternDetected: (List<PatternView.Cell>, PatternView) -> Unit,
+    onPatternDetected: (List<Int>) -> Unit,
     onPatternStart: () -> Unit,
     onTriggerFingerprint: () -> Unit,
     onExit: () -> Unit,
@@ -194,29 +200,25 @@ fun LockScreen(
                 }
 
                 LockMode.PATTERN -> {
+                    var clearTrigger by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(patternDisplayMode, patternErrorToken) {
+                        if (patternDisplayMode == PatternDisplayMode.Wrong) {
+                            delay(900)
+                            onPatternAutoClear()
+                            clearTrigger += 1
+                        }
+                    }
                     Box(
                         modifier = Modifier.size(288.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        AndroidView(
+                        PatternLockGrid(
                             modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                PatternView(ctx).apply {
-                                    setOnPatternListener(object : PatternView.OnPatternListener {
-                                        override fun onPatternStart() {
-                                            onPatternStart()
-                                        }
-
-                                        override fun onPatternCleared() {}
-
-                                        override fun onPatternCellAdded(pattern: MutableList<PatternView.Cell>) {}
-
-                                        override fun onPatternDetected(pattern: MutableList<PatternView.Cell>) {
-                                            onPatternDetected(pattern, this@apply)
-                                        }
-                                    })
-                                }
-                            },
+                            displayMode = patternDisplayMode,
+                            enabled = patternDisplayMode != PatternDisplayMode.Correct,
+                            clearTrigger = clearTrigger,
+                            onPatternStart = onPatternStart,
+                            onPatternComplete = onPatternDetected,
                         )
                     }
                 }
@@ -334,7 +336,7 @@ private fun LockScreenPinPreview() {
             showFingerprintButtons = false,
             onPinComplete = {},
             onPinChanged = {},
-            onPatternDetected = { _, _ -> },
+            onPatternDetected = {},
             onPatternStart = {},
             onTriggerFingerprint = {},
             onExit = {},
