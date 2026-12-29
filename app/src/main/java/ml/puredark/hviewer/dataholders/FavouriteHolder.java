@@ -61,6 +61,13 @@ public class FavouriteHolder {
                 new String[]{item.cid + ""});
     }
 
+    /** Delete by the same key isFavourite matches on (cid of a parsed
+     *  collection is its list index, not the favourites row id). */
+    public synchronized void removeFavourite(Collection item) {
+        dbHelper.delete(dbName, "`idCode` = ? AND `title` = ? AND `referer` = ?",
+                new String[]{item.idCode, item.title, item.referer});
+    }
+
     public synchronized void updateFavGroup(CollectionGroup item) {
         ContentValues contentValues = new ContentValues();
         contentValues.put("`title`", item.title);

@@ -59,6 +59,7 @@ public class DownloadTaskActivity extends BaseActivity {
         composeController = new CollectionComposeHost.Controller(this, false, false);
         composeController.updateCollection(task.collection,
                 task.collection.site != null ? task.collection.site.title : "");
+        composeController.getFavored().setValue(favouriteHolder.isFavourite(task.collection));
         composeController.updatePictures(task.collection.pictures);
         composeController.updateVideos(task.collection.videos);
         composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !task.collection.videos.isEmpty());
@@ -275,12 +276,17 @@ public class DownloadTaskActivity extends BaseActivity {
     }
 
     private void favor() {
-        int cid = favouriteHolder.addFavourite(new LocalCollection(task.collection, task.collection.site));
-        if (cid >= 0) {
-            task.collection.cid = cid;
-            showSnackBar("收藏成功！");
+        if (favouriteHolder.isFavourite(task.collection)) {
+            favouriteHolder.removeFavourite(task.collection);
+            showSnackBar("已取消收藏");
+            if (composeController != null) composeController.getFavored().setValue(false);
         } else {
-            showSnackBar("图册已收藏！");
+            int cid = favouriteHolder.addFavourite(new LocalCollection(task.collection, task.collection.site));
+            if (cid >= 0) {
+                task.collection.cid = cid;
+                showSnackBar("收藏成功！");
+            }
+            if (composeController != null) composeController.getFavored().setValue(true);
         }
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,8 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -125,7 +125,11 @@ object CollectionComposeHost {
         val headlessWebView = mutableStateOf<WebView?>(null)
 
         fun updateCollection(collection: Collection, siteTitle: String?) {
-            favored.value = collection.cid > 0
+            // cid is not a favourite marker: list parsing assigns
+            // cid = index + 1, so cid > 0 is always true and every
+            // gallery looked favourited. The activity sets this from
+            // the favourites table (FavouriteHolder.isFavourite).
+            favored.value = false
             title.value = collection.title ?: ""
             coverUrl.value = collection.cover
             siteName.value = siteTitle ?: ""
@@ -311,22 +315,51 @@ private fun CollectionDetailScreen(
                 )
             }
 
-            TabRow(
-                selectedTabIndex = pagerState.currentPage.coerceAtMost(tabTitles.lastIndex),
-                containerColor = MaterialTheme.colorScheme.surface,
+            // Capsule segmented control: pill container, sliding
+            // indicator follows the pager (finger included).
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
-                tabTitles.forEachIndexed { idx, label ->
-                    Tab(
-                        selected = pagerState.currentPage == idx,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
-                        text = {
+                val tabCount = tabTitles.size.coerceAtLeast(1)
+                val tabWidth = (maxWidth - 8.dp) / tabCount
+                val indicatorPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, (tabCount - 1).toFloat())
+                Box(
+                    modifier = Modifier
+                        .offset(x = 4.dp + tabWidth * indicatorPos, y = 4.dp)
+                        .width(tabWidth)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    tabTitles.forEachIndexed { idx, label ->
+                        val selected = pagerState.currentPage == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { scope.launch { pagerState.animateScrollToPage(idx) } },
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
-                        },
-                    )
+                        }
+                    }
                 }
             }
 

@@ -193,6 +193,7 @@ public class CollectionActivity extends BaseActivity {
 
         historyHolder = new HistoryHolder(this);
         favouriteHolder = new FavouriteHolder(this);
+        composeController.getFavored().setValue(favouriteHolder.isFavourite(myCollection));
         siteTagHolder = new SiteTagHolder(this);
         historyHolder.addHistory(myCollection);
 
@@ -459,15 +460,19 @@ public class CollectionActivity extends BaseActivity {
     }
 
     private void favor() {
-        int cid = favouriteHolder.addFavourite(new LocalCollection(collection, site));
-        if (cid >= 0) {
-            collection.cid = cid;
-            myCollection.cid = cid;
-            showSnackBar("收藏成功！");
+        if (favouriteHolder.isFavourite(myCollection)) {
+            favouriteHolder.removeFavourite(myCollection);
+            showSnackBar("已取消收藏");
+            if (composeController != null) composeController.getFavored().setValue(false);
         } else {
-            showSnackBar("图册已收藏！");
+            int cid = favouriteHolder.addFavourite(new LocalCollection(collection, site));
+            if (cid >= 0) {
+                collection.cid = cid;
+                myCollection.cid = cid;
+                showSnackBar("收藏成功！");
+            }
+            if (composeController != null) composeController.getFavored().setValue(true);
         }
-        if (composeController != null) composeController.getFavored().setValue(true);
         MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
