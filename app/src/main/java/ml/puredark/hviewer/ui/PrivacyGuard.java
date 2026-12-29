@@ -69,6 +69,15 @@ public final class PrivacyGuard {
     private static final Set<Activity> overlayActivities =
             Collections.newSetFromMap(new WeakHashMap<>());
     private static final Map<Activity, Runnable> pendingCoverChecks = new WeakHashMap<>();
+    // Cover confirmation: onUserLeaveHint/onPause also fire for in-app
+    // navigation (user chose to open another activity of this app), and
+    // covering then puts the blur snapshot under the page transition --
+    // visible as a one-frame flash around the entering page. So a cover
+    // is only applied if no activity of this app is created/resumed
+    // within the confirmation window; a real leave (Home/recents/screen
+    // off/external app) creates nothing and still gets covered.
+    private static final long COVER_CONFIRM_MS = 300;
+    private static final Map<Activity, Runnable> pendingCovers = new WeakHashMap<>();
 
     /**
      * The Google code scanner is an external activity: leaving for it and
@@ -122,6 +131,9 @@ public final class PrivacyGuard {
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+                // A new activity of this app is coming up: the pause that
+                // scheduled a cover was in-app navigation, not leaving.
+                cancelAllPendingCovers();
                 applySecureFlag(activity);
             }
 
@@ -136,6 +148,7 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityResumed(Activity activity) {
+                cancelAllPendingCovers();
                 resumedActivities.add(activity);
                 overlayActivities.remove(activity);
                 cancelPendingCoverCheck(activity);
@@ -175,6 +188,7 @@ public final class PrivacyGuard {
                 resumedActivities.remove(activity);
                 overlayActivities.remove(activity);
                 cancelPendingCoverCheck(activity);
+                cancelPendingCover(activity);
             }
         });
     }
@@ -227,10 +241,15 @@ public final class PrivacyGuard {
 
     /**
      * Cover the window with the frosted blur when the app leaves the
-     * foreground. Called from onUserLeaveHint (Home/recents press,
-     * before onPause) and onActivityPaused. The recents screenshot is
-     * left enabled so the card shows this blur where the OEM captures
-     * it.
+     * foreground. Called from onUserLeaveHint and onActivityPaused --
+     * both of which also fire for in-app navigation -- so the cover is
+     * confirmed after COVER_CONFIRM_MS: if another activity of this app
+     * was created/resumed meanwhile it was an internal transition and
+     * no cover is applied (covering there flashed the blur snapshot
+     * under the entering page). A real leave creates nothing, so the
+     * cover still lands before the app settles in the background. The
+     * recents screenshot is left enabled so the card shows this blur
+     * where the OEM captures it.
      */
     public static void coverForBackground(Activity activity) {
         if (activity == null) return;
@@ -240,9 +259,29 @@ public final class PrivacyGuard {
         if (activity.getClass().getName().contains("GmsBarcodeScanningDelegateActivity")) {
             return;
         }
-        if (isSecureScreenEnabled(activity)) {
+        if (!isSecureScreenEnabled(activity)) return;
+        if (pendingCovers.containsKey(activity)) return;
+        Runnable cover = () -> {
+            pendingCovers.remove(activity);
+            // Something of ours is in the foreground again (internal
+            // navigation target or the user came straight back).
+            if (!resumedActivities.isEmpty()) return;
             showBlurOverlay(activity);
+        };
+        pendingCovers.put(activity, cover);
+        MAIN.postDelayed(cover, COVER_CONFIRM_MS);
+    }
+
+    private static void cancelPendingCover(Activity activity) {
+        Runnable pending = pendingCovers.remove(activity);
+        if (pending != null) MAIN.removeCallbacks(pending);
+    }
+
+    private static void cancelAllPendingCovers() {
+        for (Runnable pending : pendingCovers.values()) {
+            MAIN.removeCallbacks(pending);
         }
+        pendingCovers.clear();
     }
 
     /** Remove the blur cover (window focus regained / resumed). */

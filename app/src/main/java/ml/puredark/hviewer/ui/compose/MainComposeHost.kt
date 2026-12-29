@@ -84,6 +84,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.util.Pair
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Category
@@ -412,17 +418,18 @@ private fun MainScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     // Quick actions in drawer footer
+                    // Close the drawer first, then navigate: starting the
+                    // activity while the drawer is still sliding makes
+                    // the drawer animation, the page transition and the
+                    // exiting window stack up as a visible flash.
                     DrawerFooterRow("添加站点", HViewerIcons.Add) {
-                        scope.launch { drawerState.close() }
-                        callbacks.onOpenAddSite()
+                        scope.launch { drawerState.close(); callbacks.onOpenAddSite() }
                     }
                     DrawerFooterRow("站点市场", HViewerIcons.Public) {
-                        scope.launch { drawerState.close() }
-                        callbacks.onOpenMarket()
+                        scope.launch { drawerState.close(); callbacks.onOpenMarket() }
                     }
                     DrawerFooterRow("设置", HViewerIcons.Settings) {
-                        scope.launch { drawerState.close() }
-                        callbacks.onOpenSetting()
+                        scope.launch { drawerState.close(); callbacks.onOpenSetting() }
                     }
                     Spacer(Modifier.height(6.dp))
                 }
@@ -751,33 +758,55 @@ private fun MainScreen(
         }
     // Left-edge swipe opens the site drawer. The category drawer is
     // nested inside the site drawer and its full-screen horizontal
-    // drag detector (RTL: right-edge swipe opens it) also swallows
-    // left-edge rightward drags -- for it that is the clamped
-    // "close" direction -- so the outer site drawer never receives
-    // them. This narrow strip sits above both drawers and claims
-    // rightward drags starting at the left edge; vertical scrolling
-    // and taps pass through, and it hides while either drawer or
-    // the cover-expand overlay is up so swipe-to-close is intact.
+    // drag detector (RTL: right-edge swipe opens it, follow-finger)
+    // also swallows left-edge rightward drags -- for it that is the
+    // clamped "close" direction -- so the outer site drawer never
+    // receives them. This strip sits above both drawers and claims
+    // rightward drags starting near the left edge. It matches the
+    // right side's sensitivity as closely as a strip can: 56dp wide
+    // (the old 32dp sat almost entirely inside the system back-gesture
+    // edge, so touches were eaten before they registered) and it
+    // triggers after only 12dp of rightward travel with no touch-slop
+    // wait (the old draggable waited out the slop plus 48dp, then
+    // popped the drawer open). Taps and vertical scrolls are not
+    // consumed and pass through to the grid; it hides while either
+    // drawer or the cover-expand overlay is up so swipe-to-close and
+    // the cover animation are intact.
     if (!drawerState.isOpen && !categoryDrawerState.isOpen && expandingItem == null) {
-        var edgeDragAcc by remember { mutableStateOf(0f) }
-        val edgeThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
-                .width(32.dp)
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = rememberDraggableState { delta ->
-                        edgeDragAcc += delta
-                        if (edgeDragAcc > edgeThresholdPx) {
-                            edgeDragAcc = 0f
-                            scope.launch { drawerState.open() }
+                .width(56.dp)
+                .pointerInput(Unit) {
+                    val triggerPx = 12.dp.toPx()
+                    awaitPointerEventScope {
+                        while (true) {
+                            val down = awaitPointerEvent(PointerEventPass.Initial)
+                                .changes.firstOrNull { it.changedToDown() } ?: continue
+                            val start = down.position
+                            var triggered = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (change.changedToUpOrCanceled()) break
+                                val dx = change.position.x - start.x
+                                val dy = change.position.y - start.y
+                                if (!triggered && dx > triggerPx && dx > abs(dy) * 1.5f) {
+                                    triggered = true
+                                    change.consume()
+                                    scope.launch { drawerState.open() }
+                                } else if (triggered) {
+                                    change.consume()
+                                } else if (abs(dy) > triggerPx && abs(dy) > dx) {
+                                    // Vertical intent: leave it to the grid.
+                                    break
+                                }
+                            }
                         }
-                    },
-                    onDragStarted = { edgeDragAcc = 0f },
-                    onDragStopped = { edgeDragAcc = 0f },
-                ),
+                    }
+                },
         )
     }
     // Site action sheets render above both drawers (outside the RTL
@@ -789,13 +818,11 @@ private fun MainScreen(
             onDismiss = { siteActionsTarget = null },
             onLogin = {
                 siteActionsTarget = null
-                scope.launch { drawerState.close() }
-                callbacks.onSiteLogin(site)
+                scope.launch { drawerState.close(); callbacks.onSiteLogin(site) }
             },
             onEdit = {
                 siteActionsTarget = null
-                scope.launch { drawerState.close() }
-                callbacks.onSiteEdit(site)
+                scope.launch { drawerState.close(); callbacks.onSiteEdit(site) }
             },
             onDelete = {
                 siteActionsTarget = null
@@ -1106,8 +1133,22 @@ private fun ExpandingCoverOverlay(item: Collection, startRect: Rect) {
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = p)),
         )
+        // Same request (size + memory-cache key) as the detail hero:
+        // with a plain URL model Coil keys the memory cache by the
+        // laid-out size, so the hero re-decoded at its own size on
+        // arrival and showed its container colour for a frame -- the
+        // photo flashing once it landed. Decoding once at hero size
+        // here means the hero hits the identical cache entry.
+        val context = LocalContext.current
+        val heroRequest = remember(item.cover, fullW, fullH) {
+            ImageRequest.Builder(context)
+                .data(item.cover)
+                .size(fullW.toInt(), fullH.toInt())
+                .memoryCacheKey("${item.cover}#hero")
+                .build()
+        }
         AsyncImage(
-            model = item.cover,
+            model = heroRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier

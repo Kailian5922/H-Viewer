@@ -72,6 +72,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.beans.Comment
@@ -229,8 +233,25 @@ private fun CollectionDetailScreen(
                     .height((76 + 134 * heroAnim).dp)
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
+                // Identical request to the cover-expand overlay on the
+                // list page (hero size + shared memory-cache key), so
+                // arriving from the expand animation the bitmap is
+                // already decoded and no placeholder frame flashes.
+                val heroContext = LocalContext.current
+                val heroDensity = LocalDensity.current
+                val heroWidthPx = with(heroDensity) {
+                    LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+                }
+                val heroHeightPx = with(heroDensity) { 210.dp.roundToPx() }
+                val heroRequest = remember(controller.coverUrl.value, heroWidthPx) {
+                    ImageRequest.Builder(heroContext)
+                        .data(controller.coverUrl.value)
+                        .size(heroWidthPx, heroHeightPx)
+                        .memoryCacheKey("${controller.coverUrl.value}#hero")
+                        .build()
+                }
                 AsyncImage(
-                    model = controller.coverUrl.value,
+                    model = heroRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
