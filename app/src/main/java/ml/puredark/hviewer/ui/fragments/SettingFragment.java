@@ -8,31 +8,14 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.preference.ListPreference;
-import android.preference.Preference;
 import android.preference.PreferenceFragment;
-import android.preference.PreferenceScreen;
-import android.preference.SwitchPreference;
 import androidx.annotation.NonNull;
-import androidx.documentfile.provider.DocumentFile;
-import androidx.core.util.Pair;
 import androidx.appcompat.app.AlertDialog;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.TextView;
-import android.widget.EditText;
 import android.widget.Toast;
-
-import com.facebook.common.util.ByteConstants;
-import com.facebook.drawee.backends.pipeline.Fresco;
-import com.facebook.imagepipeline.core.ImagePipeline;
-import com.google.gson.Gson;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.reflect.TypeToken;
 
 import net.rdrei.android.dirchooser.DirectoryChooserConfig;
 import net.rdrei.android.dirchooser.DirectoryChooserFragment;
@@ -40,29 +23,11 @@ import net.rdrei.android.dirchooser.DirectoryChooserFragment;
 import java.util.ArrayList;
 import java.util.List;
 
-import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
-import ml.puredark.hviewer.beans.CollectionGroup;
-import ml.puredark.hviewer.beans.LocalCollection;
-import ml.puredark.hviewer.configs.Names;
-import ml.puredark.hviewer.configs.UrlConfig;
 import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
-import ml.puredark.hviewer.dataholders.FavouriteHolder;
 import ml.puredark.hviewer.download.DownloadManager;
-import ml.puredark.hviewer.helpers.DataBackup;
-import ml.puredark.hviewer.helpers.DataRestore;
-import ml.puredark.hviewer.helpers.DynamicIjkLibLoader;
-import ml.puredark.hviewer.helpers.DynamicLibDownloader;
-import ml.puredark.hviewer.helpers.FileHelper;
-import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.UpdateManager;
-import ml.puredark.hviewer.http.DownloadUtil;
-import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.activities.BaseActivity;
-import ml.puredark.hviewer.ui.activities.LicenseActivity;
-import ml.puredark.hviewer.ui.customs.HeroPageIndicatorView;
-import ml.puredark.hviewer.ui.activities.PrivacyActivity;
-import ml.puredark.hviewer.ui.preferences.LongClickPreference;
 import ml.puredark.hviewer.ui.preferences.OpenUiSheet;
 import ml.puredark.hviewer.ui.preferences.PreferenceCardHelper;
 import ml.puredark.hviewer.utils.DensityUtil;
@@ -77,7 +42,7 @@ import static ml.puredark.hviewer.HViewerApplication.mContext;
  * Created by PureDark on 2016/9/25.
  */
 public class SettingFragment extends PreferenceFragment
-        implements Preference.OnPreferenceChangeListener, DirectoryChooserFragment.OnFragmentInteractionListener {
+        implements DirectoryChooserFragment.OnFragmentInteractionListener {
 
     public static final String KEY_PRER_VIEW_REMLASTSITE = "pref_view_rememberLastSite";
     public static final String KEY_PREF_VIEW_HIGH_RES = "pref_view_high_res";
@@ -130,18 +95,8 @@ public class SettingFragment extends PreferenceFragment
     private BaseActivity activity;
     private DirectoryChooserFragment mDialog;
 
-    private boolean checking = false;
-
     private final WarpManager.Listener warpListener = (state, detail) -> refreshWarpPrefs();
     private final VlessManager.Listener vlessListener = (state, detail) -> refreshWarpPrefs();
-
-    private String proxyMode() {
-        return activity.getSharedPreferences("vless_nodes", android.content.Context.MODE_PRIVATE)
-                .getString(VlessManager.KEY_MODE, "warp");
-    }
-
-    //是否已打开路径选择器
-    private boolean opened = false;
 
     public SettingFragment() {
     }
@@ -212,21 +167,6 @@ public class SettingFragment extends PreferenceFragment
         );
     }
 
-    private View warpHeroCard;
-    private View warpHeroIconBg;
-    private android.widget.ImageView warpHeroIcon;
-    private TextView warpHeroTitle;
-    private TextView warpHeroStatus;
-    private android.widget.Switch warpHeroSwitch;
-    private boolean updatingHeroSwitch = false;
-    private HeroPageIndicatorView heroIndicator;
-    private boolean heroIndicatorSynced = false;
-    private String heroPage = null;
-    private boolean heroAnimating = false;
-    private boolean heroGestureActive = false;
-    private boolean heroRefreshDeferred = false;
-    private static final String[] HERO_PAGES = {"warp", "vless"};
-
     @Override
     public void onActivityCreated(Bundle savedInstanceState) {
         super.onActivityCreated(savedInstanceState);
@@ -235,390 +175,9 @@ public class SettingFragment extends PreferenceFragment
         }
     }
 
-    private void unusedLegacyOnActivityCreated() {
-        heroIndicatorSynced = false;
-        if (heroPage == null) {
-            heroPage = VlessManager.get(activity).isEnabledPref() ? "vless"
-                    : WarpManager.get(activity).isEnabledPref() ? "warp"
-                    : "vless".equals(proxyMode()) ? "vless" : "warp";
-        }
-        if (warpHeroCard != null) {
-            warpHeroCard.setOnClickListener(v -> {
-                if ("vless".equals(heroPage)) showVlessDialog();
-                else showWarpDialog();
-            });
-            attachHeroSwipe(warpHeroCard);
-        }
-        if (warpHeroSwitch != null) {
-            warpHeroSwitch.setOnCheckedChangeListener((btn, isChecked) -> {
-                if (updatingHeroSwitch || activity == null) return;
-                if ("vless".equals(heroPage)) {
-                    VlessManager.get(activity).setEnabled(isChecked);
-                } else {
-                    WarpManager.get(activity).setEnabled(isChecked);
-                }
-                refreshWarpPrefs();
-            });
-        }
-        PreferenceCardHelper.bindScrollTitleFade(this, "设置");
-        refreshWarpPrefs();
-    }
-
-    /**
-     * Horizontal swipe on the hero card toggles WARP <-> VLESS.
-     * The card consumes the whole gesture itself (DOWN included) and blocks
-     * parent interception up front: returning false on DOWN let the
-     * ListView/DrawerLayout parents steal the move stream, which made the
-     * card unswipeable on device. A tap (no swipe) is replayed as a click
-     * on UP. Touches on the switch are consumed by the switch itself.
-     */
-    private void attachHeroSwipe(final View card) {
-        final float density = activity.getResources().getDisplayMetrics().density;
-        final float slop = 6 * density;
-        final float[] down = new float[2];
-        final float[] baseTx = new float[1];
-        final boolean[] swiping = {false};
-        final float[] dotBasePos = {0f};
-        final android.view.VelocityTracker[] tracker = new android.view.VelocityTracker[1];
-        card.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN: {
-                    if (heroAnimating) return true;
-                    down[0] = event.getRawX();
-                    down[1] = event.getRawY();
-                    swiping[0] = false;
-                    // Grabbing a card that is still settling back: keep its
-                    // current offset as the origin so it does not jump.
-                    v.animate().cancel();
-                    baseTx[0] = v.getTranslationX();
-                    if (tracker[0] != null) tracker[0].recycle();
-                    tracker[0] = android.view.VelocityTracker.obtain();
-                    tracker[0].addMovement(event);
-                    if (v.getParent() != null) {
-                        v.getParent().requestDisallowInterceptTouchEvent(true);
-                    }
-                    if (Math.abs(baseTx[0]) < 1f) {
-                        v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(90)
-                                .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                                .start();
-                    }
-                    return true;
-                }
-                case android.view.MotionEvent.ACTION_MOVE: {
-                    if (tracker[0] != null) tracker[0].addMovement(event);
-                    float dx = event.getRawX() - down[0];
-                    float dy = event.getRawY() - down[1];
-                    if (!swiping[0] && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
-                        swiping[0] = true;
-                        heroGestureActive = true;
-                        v.animate().cancel();
-                        // Finger takes the dots over from wherever a
-                        // settle/switch animation had left them, so
-                        // grabbing mid-animation does not jump.
-                        if (heroIndicator != null) {
-                            dotBasePos[0] = heroIndicator.getPosition();
-                            heroIndicator.cancelAnimation();
-                        }
-                    }
-                    if (swiping[0]) {
-                        // 1:1 follow, rubber-banding past 45% of the width.
-                        float w = Math.max(1, v.getWidth());
-                        float tx = baseTx[0] + dx;
-                        float limit = w * 0.45f;
-                        if (Math.abs(tx) > limit) {
-                            tx = Math.signum(tx) * (limit + (Math.abs(tx) - limit) * 0.35f);
-                        }
-                        float progress = Math.min(1f, Math.abs(tx) / (w * 0.55f));
-                        v.setTranslationX(tx);
-                        v.setAlpha(1f - 0.45f * progress);
-                        float scale = 1f - 0.035f * progress;
-                        v.setScaleX(scale);
-                        v.setScaleY(scale);
-                        // Dots morph toward the other page as you drag.
-                        // Exponential approach: ~2/3 morphed at the 20%
-                        // commit threshold, still creeping (never frozen
-                        // at a hard clamp) as the drag continues, and
-                        // continuous if the finger reverses direction.
-                        if (heroIndicator != null) {
-                            float target = 1 - heroPageIndex();
-                            float mix = 1f - (float) Math.exp(-Math.abs(tx) / (w * 0.18f));
-                            heroIndicator.setPosition(
-                                    dotBasePos[0] + (target - dotBasePos[0]) * mix);
-                        }
-                    }
-                    return true;
-                }
-                case android.view.MotionEvent.ACTION_UP: {
-                    float dx = event.getRawX() - down[0];
-                    float dy = event.getRawY() - down[1];
-                    float velocity = 0f;
-                    if (tracker[0] != null) {
-                        tracker[0].addMovement(event);
-                        tracker[0].computeCurrentVelocity(1000);
-                        velocity = tracker[0].getXVelocity();
-                        tracker[0].recycle();
-                        tracker[0] = null;
-                    }
-                    if (v.getParent() != null) {
-                        v.getParent().requestDisallowInterceptTouchEvent(false);
-                    }
-                    if (swiping[0]) {
-                        swiping[0] = false;
-                        float w = Math.max(1, v.getWidth());
-                        float tx = v.getTranslationX();
-                        // Commit on distance, or on a fling in the drag direction.
-                        boolean fling = Math.abs(velocity) > 650 * density
-                                && Math.signum(velocity) == Math.signum(tx)
-                                && Math.abs(tx) > 24 * density;
-                        if ((Math.abs(tx) >= w * 0.2f || fling) && !heroAnimating) {
-                            int dir = tx < 0 ? 1 : -1; // swipe left = next page
-                            int idx = heroPageIndex();
-                            String next = HERO_PAGES[(idx + dir + HERO_PAGES.length) % HERO_PAGES.length];
-                            animateHeroSwitch(next, dir, velocity);
-                        } else {
-                            settleHeroCardBack(v);
-                        }
-                    } else {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(220)
-                                .setInterpolator(new android.view.animation.OvershootInterpolator(1.0f))
-                                .start();
-                        if (Math.abs(dx) < slop && Math.abs(dy) < slop) {
-                            v.performClick();
-                        }
-                    }
-                    return true;
-                }
-                case android.view.MotionEvent.ACTION_CANCEL: {
-                    if (tracker[0] != null) {
-                        tracker[0].recycle();
-                        tracker[0] = null;
-                    }
-                    if (v.getParent() != null) {
-                        v.getParent().requestDisallowInterceptTouchEvent(false);
-                    }
-                    if (swiping[0]) {
-                        swiping[0] = false;
-                        settleHeroCardBack(v);
-                    } else {
-                        v.animate().translationX(0).alpha(1f).scaleX(1f).scaleY(1f)
-                                .setDuration(200).start();
-                    }
-                    return true;
-                }
-                default:
-                    return true;
-            }
-        });
-    }
-
-    /** Spring the card back to rest after an uncommitted drag. */
-    private void settleHeroCardBack(final View card) {
-        heroGestureActive = false;
-        // Same duration/overshoot as the card springing back, so the
-        // dots land exactly when the card does.
-        if (heroIndicator != null) {
-            heroIndicator.animateTo(heroPageIndex(), 300,
-                    new android.view.animation.OvershootInterpolator(0.8f));
-        }
-        card.animate().translationX(0).alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(300)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(0.8f))
-                .withEndAction(() -> {
-                    if (heroRefreshDeferred) {
-                        heroRefreshDeferred = false;
-                        refreshWarpPrefs();
-                    }
-                })
-                .start();
-    }
-
-    /**
-     * Keep the dots on the shown page when refresh comes from outside a
-     * gesture (state listeners, node picker enabling a mode). First sync
-     * is instant so entering settings does not play a fake switch; later
-     * external page changes morph over 260ms. During a drag/switch the
-     * gesture code owns the dots and this is a no-op.
-     */
-    private void syncHeroIndicator() {
-        if (heroIndicator == null || heroGestureActive) return;
-        float target = heroPageIndex();
-        // Already morphing to this page (switch/settle owns it): leave it.
-        // Morphing to the other page but the page changed again: retarget
-        // from the current position instead of landing on the wrong dot.
-        if (heroIndicator.isAnimating()
-                && heroIndicator.getTargetPosition() == target) return;
-        if (!heroIndicatorSynced) {
-            heroIndicatorSynced = true;
-            heroIndicator.setPosition(target);
-        } else if (Math.abs(heroIndicator.getPosition() - target) > 0.001f) {
-            heroIndicator.animateTo(target, 260,
-                    new android.view.animation.OvershootInterpolator(0.6f));
-        }
-    }
-
-    private int heroPageIndex() {
-        for (int i = 0; i < HERO_PAGES.length; i++) {
-            if (HERO_PAGES[i].equals(heroPage)) return i;
-        }
-        return 0;
-    }
-
-    private void animateHeroSwitch(final String next, final int dir, float velocity) {
-        final View card = warpHeroCard;
-        if (card == null) {
-            heroGestureActive = false;
-            switchHeroPage(next, dir);
-            return;
-        }
-        heroAnimating = true;
-        float w = Math.max(1, card.getWidth());
-        // Exit continues from wherever the finger left the card, speeding
-        // with the fling velocity; content only swaps once fully faded,
-        // so there is no visible jump.
-        float exitTx = -dir * w * 0.92f;
-        float remaining = Math.abs(exitTx - card.getTranslationX());
-        float speed = Math.max(Math.abs(velocity), w * 2.4f);
-        long exitDuration = Math.max(130, Math.min(250,
-                (long) (remaining / speed * 1000f)));
-        int targetIdx = (heroPageIndex() + dir + HERO_PAGES.length) % HERO_PAGES.length;
-        // Morph across the exit + card entry, landing with the card's
-        // overshoot so pill and card settle together.
-        if (heroIndicator != null) {
-            heroIndicator.animateTo(targetIdx, exitDuration + 320,
-                    new android.view.animation.OvershootInterpolator(0.65f));
-        }
-        card.animate().cancel();
-        card.animate().translationX(exitTx).alpha(0f).scaleX(0.955f).scaleY(0.955f)
-                .setDuration(exitDuration)
-                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.3f))
-                .withEndAction(() -> {
-                    heroGestureActive = false;
-                    heroRefreshDeferred = false;
-                    switchHeroPage(next, dir);
-                    // Enter from the opposite side, slightly small, and
-                    // settle with a soft overshoot (open-ui spring feel).
-                    card.setTranslationX(dir * w * 0.38f);
-                    card.setAlpha(0f);
-                    card.setScaleX(0.965f);
-                    card.setScaleY(0.965f);
-                    card.animate().translationX(0).alpha(1f).scaleX(1f).scaleY(1f)
-                            .setDuration(360)
-                            .setInterpolator(new android.view.animation.OvershootInterpolator(0.65f))
-                            .withEndAction(() -> {
-                                heroAnimating = false;
-                                card.setTranslationX(0);
-                                card.setAlpha(1f);
-                                card.setScaleX(1f);
-                                card.setScaleY(1f);
-                                if (heroRefreshDeferred) {
-                                    heroRefreshDeferred = false;
-                                    refreshWarpPrefs();
-                                }
-                            })
-                            .start();
-                }).start();
-    }
-
-    /**
-     * Show a card page. If a mode was on, the newly shown mode takes over
-     * (managers are mutually exclusive); if both were off, swiping only
-     * changes the shown card and stays off until the switch is flipped.
-     */
-    private void switchHeroPage(String page, int dir) {
-        boolean wasOn = WarpManager.get(activity).isEnabledPref()
-                || VlessManager.get(activity).isEnabledPref();
-        heroPage = page;
-        if (wasOn) {
-            if ("vless".equals(page)) {
-                VlessManager.get(activity).setEnabled(true);
-            } else {
-                WarpManager.get(activity).setEnabled(true);
-            }
-        }
-        refreshWarpPrefs();
-    }
-
     private void refreshWarpPrefs() {
         if (composeController != null) {
             composeController.refresh();
-            return;
-        }
-        if (heroGestureActive) {
-            heroRefreshDeferred = true;
-            return;
-        }
-        if (getPreferenceManager() == null || activity == null) return;
-        WarpManager warp = WarpManager.get(activity);
-        VlessManager vless = VlessManager.get(activity);
-        // Follow whoever is actually on (e.g. node picker enabling VLESS),
-        // but keep the shown page when both are off so the switch can be
-        // flipped back on from the same page.
-        if (vless.isEnabledPref()) heroPage = "vless";
-        else if (warp.isEnabledPref()) heroPage = "warp";
-        else if (!"vless".equals(heroPage) && !"warp".equals(heroPage)) {
-            heroPage = "vless".equals(proxyMode()) ? "vless" : "warp";
-        }
-        boolean vlessMode = "vless".equals(heroPage);
-        boolean enabled = vlessMode ? vless.isEnabledPref() : warp.isEnabledPref();
-        boolean active = vlessMode
-                ? (vless.getState() == VlessManager.State.ON
-                        || vless.getState() == VlessManager.State.STARTING)
-                : (warp.getState() == WarpManager.State.ON
-                        || warp.getState() == WarpManager.State.STARTING);
-        if (warpHeroTitle != null) {
-            warpHeroTitle.setText(vlessMode ? "VLESS 加速" : "WARP 加速");
-        }
-        syncHeroIndicator();
-
-        if (warpHeroCard != null) {
-            warpHeroCard.setBackgroundResource(active ? R.drawable.bg_m3e_hero_on : R.drawable.bg_m3e_hero_off);
-        }
-        if (warpHeroIconBg != null && warpHeroIcon != null) {
-            float d = activity.getResources().getDisplayMetrics().density;
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-            bg.setCornerRadius(14 * d);
-            bg.setColor(active ? 0x2EFFFFFF : activity.getResources().getColor(R.color.warp_icon_bg_off));
-            warpHeroIconBg.setBackground(bg);
-            warpHeroIcon.setColorFilter(active ? 0xFFFFFFFF : activity.getResources().getColor(R.color.warp_icon_tint_off),
-                    android.graphics.PorterDuff.Mode.SRC_IN);
-        }
-        if (warpHeroTitle != null) {
-            warpHeroTitle.setTextColor(active ? 0xFFFFFFFF : ml.puredark.hviewer.HViewerApplication.mContext.getResources().getColor(R.color.m3e_on_surface));
-        }
-        if (warpHeroStatus != null) {
-            warpHeroStatus.setTextColor(active ? 0xE6FFFFFF : activity.getResources().getColor(R.color.m3e_on_surface_variant));
-            String detail = warp.getDetail();
-            if (vlessMode) {
-                warpHeroStatus.setText(vless.getState() == VlessManager.State.OFF
-                        ? "未开启 · 点按管理节点与订阅" : vless.getDetail());
-            } else if (warp.getState() == WarpManager.State.ON) {
-                String ep = warp.getBestEndpoint();
-                long rtt = warp.getBestRttMs();
-                String loc = "";
-                if (detail != null) {
-                    int lp = detail.indexOf(" (");
-                    int rp = lp >= 0 ? detail.indexOf(")", lp) : -1;
-                    if (lp >= 0 && rp > lp + 2) {
-                        loc = " · " + detail.substring(lp + 2, rp);
-                    }
-                }
-                if (ep != null && !ep.isEmpty()) {
-                    String host = ep.contains(":") ? ep.substring(0, ep.indexOf(':')) : ep;
-                    warpHeroStatus.setText("已连接 · " + host + (rtt >= 0 ? " · " + rtt + "ms" : "") + loc);
-                } else {
-                    warpHeroStatus.setText("已连接 · 点按管理节点" + loc);
-                }
-            } else if ("未开启".equals(detail)) {
-                warpHeroStatus.setText("未开启 · 点按管理节点与账号");
-            } else {
-                warpHeroStatus.setText(detail);
-            }
-        }
-        if (warpHeroSwitch != null && warpHeroSwitch.isChecked() != enabled) {
-            updatingHeroSwitch = true;
-            warpHeroSwitch.setChecked(enabled);
-            updatingHeroSwitch = false;
         }
     }
 
@@ -1263,7 +822,6 @@ public class SettingFragment extends PreferenceFragment
     @Override
     public void onPause() {
         super.onPause();
-        opened = true;
         if (activity != null) {
             WarpManager.get(activity).removeListener(warpListener);
             VlessManager.get(activity).removeListener(vlessListener);
@@ -1273,7 +831,6 @@ public class SettingFragment extends PreferenceFragment
     @Override
     public void onResume() {
         super.onResume();
-        opened = false;
         if (activity != null) {
             WarpManager.get(activity).addListener(warpListener);
             VlessManager.get(activity).addListener(vlessListener);
@@ -1299,189 +856,6 @@ public class SettingFragment extends PreferenceFragment
         if (mDialog != null && mDialog.isAdded()) {
             mDialog.dismiss();
         }
-    }
-
-    @Override
-    public boolean onPreferenceChange(Preference preference, Object newValue) {
-        if (preference.getKey().equals(KEY_PREF_VIEW_DIRECTION)) {
-            ListPreference directionPreference = (ListPreference) preference;
-            CharSequence[] entries = directionPreference.getEntries();
-            int i = directionPreference.findIndexOfValue((String) newValue);
-            i = (i <= 0) ? 0 : i;
-            directionPreference.setSummary(entries[i]);
-        } else if (preference.getKey().equals(KEY_PREF_VIEW_VIDEO_PLAYER)) {
-            ListPreference videoPlayerPreference = (ListPreference) preference;
-            CharSequence[] entries = videoPlayerPreference.getEntries();
-            int i = videoPlayerPreference.findIndexOfValue((String) newValue);
-            i = (i <= 0) ? 0 : i;
-            videoPlayerPreference.setSummary(entries[i]);
-            if (VIDEO_IJKPLAYER.equals(newValue) && !DynamicIjkLibLoader.isLibrariesDownloaded()) {
-                // 未下载播放器解码so包
-                new DynamicLibDownloader(activity).checkDownloadLib();
-            }
-        }
-        return true;
-    }
-
-    @Override
-    public boolean onPreferenceTreeClick(PreferenceScreen preferenceScreen, Preference preference) {
-        if (preference.getKey().equals(KEY_PREF_ABOUT_UPGRADE)) {
-            //检查新版本
-            if (!checking)
-                UpdateManager.checkUpdate(activity);
-        } else if (preference.getKey().equals(KEY_PREF_BKRS_BACKUP)) {
-            //备份
-            OpenUiSheet.showConfirm(
-                    activity,
-                    "备份设置与站点",
-                    "将会覆盖之前保存在下载目录中的备份文件。",
-                    "开始备份",
-                    false,
-                    () -> {
-                        String backup = new DataBackup().DoBackup();
-                        activity.showSnackBar(backup);
-                    });
-
-        } else if (preference.getKey().equals(KEY_PREF_BKRS_RESTORE)) {
-            //还原
-            OpenUiSheet.showConfirm(
-                    activity,
-                    "恢复备份",
-                    "从备份中恢复站点与设置；如已存在同名站点则不会覆盖。",
-                    "开始恢复",
-                    false,
-                    () -> {
-                        String restore = new DataRestore().DoRestore();
-                        Intent intent = new Intent();
-                        activity.setResult(RESULT_OK, intent);
-                        Toast.makeText(activity, restore, Toast.LENGTH_LONG).show();
-                        activity.finish();
-                    });
-
-        } else if (preference.getKey().equals(KEY_PREF_ABOUT_LICENSE)) {
-            //开源协议
-            Intent intent = new Intent(activity, LicenseActivity.class);
-            startActivity(intent);
-        } else if (preference.getKey().equals(KEY_PREF_ABOUT_PRIVACY)) {
-            //隐私权政策
-            Intent intent = new Intent(activity, PrivacyActivity.class);
-            startActivity(intent);
-        } else if (preference.getKey().equals(KEY_PREF_ABOUT_H_VIEWER)) {
-            //关于
-            FragmentTransaction transaction = getFragmentManager().beginTransaction();
-            transaction.replace(R.id.setting_content, new AboutFragment(activity));
-            transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
-            transaction.addToBackStack(null);
-            transaction.commit();
-        } else if (preference.getKey().equals(KEY_PREF_DOWNLOAD_PATH)) {
-            //下载路径
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                try {
-                    startActivityForResult(intent, RESULT_CHOOSE_DIRECTORY);
-                } catch (ActivityNotFoundException e) {
-                    e.printStackTrace();
-                    mDialog.show(getFragmentManager(), null);
-                }
-                new Handler().postDelayed(() -> {
-                    if (!opened)
-                        activity.showSnackBar("如无法开启系统文档，长按使用旧工具");
-                }, 1000);
-            } else {
-                mDialog.show(getFragmentManager(), null);
-            }
-        } else if (preference.getKey().equals(KEY_PREF_DOWNLOAD_IMPORT)) {
-            //导入已下载
-            OpenUiSheet.showConfirm(
-                    activity,
-                    "导入已下载图册",
-                    "将扫描当前指定的下载目录并导入本地已下载的图册。",
-                    "开始扫描",
-                    false,
-                    this::DownloadedImport);
-        } else if (preference.getKey().equals(KEY_PREF_FAVOURITE_EXPORT)) {
-            //导出收藏夹
-            OpenUiSheet.showConfirm(
-                    activity,
-                    "导出收藏夹",
-                    "将所有收藏夹分组与条目导出至当前指定的下载目录。",
-                    "导出",
-                    false,
-                    () -> {
-                        DocumentFile file = FileHelper.createFileIfNotExist(Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname);
-                        if (file != null) {
-                            FavouriteHolder holder = new FavouriteHolder(activity);
-                            String json = new Gson().toJson(holder.getFavourites());
-                            FileHelper.writeString(json, file);
-                            holder.onDestroy();
-                            activity.showSnackBar("导出收藏夹成功");
-                        } else
-                            activity.showSnackBar("创建文件失败，请检查下载目录");
-                    });
-        } else if (preference.getKey().equals(KEY_PREF_FAVOURITE_IMPORT)) {
-            //导入收藏夹
-            OpenUiSheet.showConfirm(
-                    activity,
-                    "导入收藏夹",
-                    "将从当前指定的下载目录读取收藏夹备份并合并到现有收藏。",
-                    "导入",
-                    false,
-                    () -> {
-                        String json = FileHelper.readString(Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname);
-                        if (json == null) {
-                            activity.showSnackBar("未在下载目录中找到收藏夹备份");
-                        } else {
-                            try {
-                                List<Pair<CollectionGroup, List<LocalCollection>>> favGroups =
-                                        new Gson().fromJson(json, new TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<LocalCollection>>>>() {
-                                        }.getType());
-                                FavouriteHolder holder = new FavouriteHolder(activity);
-                                for (Pair<CollectionGroup, List<LocalCollection>> pair : favGroups) {
-                                    Logger.d("DataStore", "" + pair.first);
-                                    CollectionGroup group = holder.getGroupByTitle(pair.first.title);
-                                    if (group == null) {
-                                        group = pair.first;
-                                        group.gid = holder.addFavGroup(group);
-                                    }
-                                    for (LocalCollection collection : pair.second) {
-                                        collection.gid = group.gid;
-                                        holder.addFavourite(collection);
-                                    }
-                                }
-                                holder.onDestroy();
-                                activity.showSnackBar("导入收藏夹成功");
-                            } catch (Exception e) {
-                                e.printStackTrace();
-                                activity.showSnackBar("导入收藏夹失败");
-                            }
-                        }
-                    });
-        } else if (preference.getKey().equals(KEY_PREF_CACHE_CLEAN)) {
-            //清空图片缓存
-            OpenUiSheet.showConfirm(
-                    activity,
-                    "清空图片缓存",
-                    "清理本地磁盘图片缓存，近期浏览过的图片再次查看时将重新加载。",
-                    "清空缓存",
-                    true,
-                    () -> {
-                        ImagePipeline imagePipeline = Fresco.getImagePipeline();
-                        imagePipeline.clearDiskCaches();
-                        activity.showSnackBar("缓存清理成功");
-                        preference.setSummary("已使用 0.00 MB");
-                    });
-        } else if (preference.getKey().equals(WarpManager.KEY_PREF_WARP_STATUS)) {
-            showWarpDialog();
-        } else if (preference.getKey().equals(KEY_PREF_LOCK_METHODS_DETAIL)) {
-            //应用解锁方式
-            FragmentTransaction transaction = getFragmentManager().beginTransaction();
-            transaction.replace(R.id.setting_content, new LockMethodFragment(activity));
-            transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN);
-            transaction.addToBackStack(null);
-            transaction.commit();
-        }
-        return super.onPreferenceTreeClick(preferenceScreen, preference);
     }
 
     @Override

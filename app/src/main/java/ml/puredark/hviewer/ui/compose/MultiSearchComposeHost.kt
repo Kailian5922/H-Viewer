@@ -83,7 +83,6 @@ object MultiSearchComposeHost {
         val selectedSort = mutableIntStateOf(0)
         val showSort = mutableStateOf(false)
         val histories = mutableStateListOf<String>()
-        val hotWords = mutableStateListOf<String>()
         val results = mutableStateListOf<Collection>()
 
         fun setSites(sites: List<Site>, selected: Set<Int>) {
@@ -110,11 +109,6 @@ object MultiSearchComposeHost {
             histories.addAll(list)
         }
 
-        fun setHotWords(list: List<String>) {
-            hotWords.clear()
-            hotWords.addAll(list)
-        }
-
         fun setResults(list: List<Collection>) {
             results.clear()
             results.addAll(list)
@@ -136,7 +130,6 @@ object MultiSearchComposeHost {
                         selectedSort = selectedSort.intValue,
                         showSort = showSort.value,
                         histories = histories,
-                        hotWords = hotWords,
                         results = results,
                         callbacks = callbacks,
                     )
@@ -161,7 +154,6 @@ private fun MultiSearchScreen(
     selectedSort: Int,
     showSort: Boolean,
     histories: List<String>,
-    hotWords: List<String>,
     results: List<Collection>,
     callbacks: MultiSearchComposeHost.Callbacks,
 ) {
@@ -357,32 +349,6 @@ private fun MultiSearchScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             histories.forEach { word ->
-                                SelectableChip(
-                                    label = word,
-                                    selected = false,
-                                    onClick = {
-                                        onKeywordChange(word)
-                                        keyboard?.hide()
-                                        callbacks.onSearch(word)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (hotWords.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "热门搜索",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            hotWords.forEach { word ->
                                 SelectableChip(
                                     label = word,
                                     selected = false,

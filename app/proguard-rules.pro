@@ -20,8 +20,6 @@
 -dontusemixedcaseclassnames
 #不跳过library中的非public的类
 -dontskipnonpubliclibraryclasses
-#打印混淆的详细信息
--verbose
 #不进行优化
 -dontoptimize
 #不进行预校验，预校验是作用在Java平台上的，Android平台上不需要这项功能，去掉之后还可以加快混淆速度

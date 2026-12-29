@@ -1,7 +1,6 @@
 package ml.puredark.hviewer.ui.activities;
 
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -9,11 +8,6 @@ import android.text.TextUtils;
 import android.widget.Toast;
 
 import androidx.core.util.Pair;
-
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
-import org.jsoup.nodes.Element;
-import org.jsoup.select.Elements;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
@@ -194,7 +188,6 @@ public class MultiSearchActivity extends BaseActivity {
 
                 composeController.setSites(allSites, selectedSids);
                 syncSortUi();
-                fetchHotSearch();
 
                 String kw = pendingKeyword;
                 pendingKeyword = null;
@@ -241,57 +234,6 @@ public class MultiSearchActivity extends BaseActivity {
             }
         }
         composeController.setHistories(trimmed);
-    }
-
-    private void fetchHotSearch() {
-        Site hotSite = null;
-        for (Site site : allSites) {
-            if (site.hasFlag(Site.FLAG_EMBED_VIDEO)) {
-                hotSite = site;
-                break;
-            }
-        }
-        if (hotSite == null || TextUtils.isEmpty(hotSite.indexUrl)) return;
-        Uri uri = Uri.parse(hotSite.indexUrl);
-        if (uri.getScheme() == null || uri.getHost() == null) return;
-        String url = uri.getScheme() + "://" + uri.getHost() + "/top-search/";
-        HViewerHttpClient.get(url, null, new HViewerHttpClient.OnResponseListener() {
-            @Override
-            public void onSuccess(String contentType, Object result) {
-                if (!(result instanceof String) || isFinishing() || isDestroyed()) return;
-                final String html = (String) result;
-                if (parseExecutor.isShutdown()) return;
-                parseExecutor.execute(() -> {
-                    try {
-                        Document doc = Jsoup.parse(html);
-                        Elements links = doc.select("table a[href]");
-                        final List<String> words = new ArrayList<>();
-                        Set<String> seen = new HashSet<>();
-                        for (Element link : links) {
-                            String href = link.attr("href").trim();
-                            String title = link.text().trim();
-                            if (title.isEmpty() || !seen.add(title)) continue;
-                            if (!href.contains("/category/") && !href.contains("/tag/")) continue;
-                            words.add(title);
-                            if (words.size() >= 24) break;
-                        }
-                        if (!words.isEmpty()) {
-                            mainHandler.post(() -> {
-                                if (!isFinishing() && !isDestroyed() && composeController != null) {
-                                    composeController.setHotWords(words);
-                                }
-                            });
-                        }
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
-                });
-            }
-
-            @Override
-            public void onFailure(HViewerHttpClient.HttpError error) {
-            }
-        });
     }
 
     private String applySort(Site site, String url) {
