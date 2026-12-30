@@ -552,6 +552,13 @@ public class RuleParser {
                     String pUrl = parseSingleProperty(element, pictureUrl, sourceUrl, true);
                     String PHighRes = parseSingleProperty(element, pictureHighRes, sourceUrl, true);
                     String pThumbnail = parseSingleProperty(element, pictureThumbnail, sourceUrl, true);
+                    // Ad/nav boxes injected into galleries link back to the
+                    // gallery page itself; a "picture" whose url and
+                    // thumbnail are both the source page can never render.
+                    if (pUrl != null && pUrl.equals(sourceUrl)
+                            && pThumbnail != null && pThumbnail.equals(sourceUrl)) {
+                        continue;
+                    }
                     pictures.add(new Picture(pid, pUrl, pThumbnail, PHighRes, sourceUrl));
                 }
             } else {
@@ -571,6 +578,10 @@ public class RuleParser {
                     String url = urls.get(i);
                     String thumbnail = (i < thumbnails.size()) ? thumbnails.get(i) : "";
                     String highRes = (i < highReses.size()) ? highReses.get(i) : "";
+                    if (url != null && url.equals(sourceUrl)
+                            && thumbnail != null && thumbnail.equals(sourceUrl)) {
+                        continue;
+                    }
                     pictures.add(new Picture(pid, url, thumbnail, highRes, sourceUrl));
                 }
             }
