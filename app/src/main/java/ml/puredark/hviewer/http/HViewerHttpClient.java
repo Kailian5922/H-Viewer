@@ -406,14 +406,16 @@ public class HViewerHttpClient {
             return get(url, headers, false, null, callback);
         else {
             String jsonParam = Site.getJsonParams(url, 0, "", null);
+            String targetUrl = url;
             String params;
             if (jsonParam != null) {
                 params = jsonParam;
+                targetUrl = url.replaceFirst("\\{json:.*\\}", "");
             } else {
                 int q = (url != null) ? url.indexOf('?') : -1;
                 params = (q >= 0 && q + 1 < url.length()) ? url.substring(q + 1) : "";
             }
-            return postCall(url, params, (jsonParam != null), headers, callback);
+            return postCall(targetUrl, params, (jsonParam != null), headers, callback);
         }
     }
 
@@ -436,6 +438,11 @@ public class HViewerHttpClient {
                     @Override
                     void onFailure(IOException e) {
                         if (callback != null) callback.onFailure(new HttpError(HttpError.ERROR_NETWORK));
+                    }
+
+                    @Override
+                    void onHttpError(HttpError error) {
+                        if (callback != null) callback.onFailure(error);
                     }
 
                     @Override
@@ -549,6 +556,22 @@ public class HViewerHttpClient {
         return chs;
     }
 
+    public static boolean isCloudflareChallenge(int code, Response response, String body) {
+        if (code != 403 && code != 503 && code != 429) return false;
+        if (response != null) {
+            String mitigated = response.header("cf-mitigated");
+            if (mitigated != null && mitigated.toLowerCase(java.util.Locale.ROOT).contains("challenge")) {
+                return true;
+            }
+        }
+        if (body == null || body.isEmpty()) return false;
+        return body.contains("Just a moment...")
+                || body.contains("cf-turnstile")
+                || body.contains("challenge-platform")
+                || body.contains("__cf_chl_")
+                || body.contains("Attention Required! | Cloudflare");
+    }
+
     public interface OnResponseListener {
         void onSuccess(String contentType, Object result);
 
@@ -558,6 +581,10 @@ public class HViewerHttpClient {
     // UI Thread Handler
     public static abstract class HCallback implements Callback {
         abstract void onFailure(IOException e);
+
+        void onHttpError(HttpError error) {
+            onFailure(new IOException(error != null ? error.getErrorString() : "HTTP error"));
+        }
 
         abstract void onResponse(String contentType, Object body);
 
@@ -573,8 +600,6 @@ public class HViewerHttpClient {
                 final String contentType = res.header("Content-Type");
                 final Object body;
                 if (contentType != null && contentType.contains("image")) {
-                    //不经过图片加载库容易导致OOM，宁愿重新加载一次
-                    //body = BitmapFactory.decodeStream(response.body().byteStream());
                     body = null;
                 } else {
                     ResponseBody rb = res.body();
@@ -586,7 +611,13 @@ public class HViewerHttpClient {
                     String charset = (contentType != null && contentType.contains("charset"))
                             ? matchCharset(contentType)
                             : getCharsetFromBytes(b);
-                    body = decodeString(b, charset);
+                    String text = decodeString(b, charset);
+                    if (isCloudflareChallenge(res.code(), res, text)) {
+                        final String challengeUrl = res.request().url().toString();
+                        mHandler.post(() -> onHttpError(HttpError.cloudflare(challengeUrl)));
+                        return;
+                    }
+                    body = text;
                 }
                 mHandler.post(() -> onResponse(contentType, body));
             } catch (IOException e) {
@@ -606,9 +637,17 @@ public class HViewerHttpClient {
         public static final int ERROR_JSON = 1001;  //JSON解析错误
         public static final int ERROR_NETWORK = 1009;  //网络错误
         public static final int ERROR_WRONG_URL = 1011;  //URL格式错误
+        public static final int ERROR_CLOUDFLARE = 1012; //Cloudflare 安全验证
 
         private int errorCode;
         private String errorString = "";
+        public String challengeUrl = null;
+
+        public static HttpError cloudflare(String url) {
+            HttpError err = new HttpError(ERROR_CLOUDFLARE);
+            err.challengeUrl = url;
+            return err;
+        }
 
         public HttpError(int errorCode) {
             this.errorCode = errorCode;
@@ -624,6 +663,9 @@ public class HViewerHttpClient {
                     break;
                 case ERROR_WRONG_URL:
                     errorString = "URL格式错误";
+                    break;
+                case ERROR_CLOUDFLARE:
+                    errorString = "触发站点安全验证（Cloudflare），请完成验证";
                     break;
                 default:
                     errorString = "未定义的错误码";
