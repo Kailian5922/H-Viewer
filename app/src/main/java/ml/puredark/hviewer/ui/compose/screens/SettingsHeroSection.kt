@@ -1,7 +1,8 @@
 package ml.puredark.hviewer.ui.compose.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,18 +25,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
+import kotlin.math.abs
+import kotlinx.coroutines.flow.collectLatest
 import ml.puredark.hviewer.ui.compose.components.DraggableSwitch
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
@@ -124,8 +135,10 @@ fun SettingsHeroSection(
                 // currentPage + offsetFraction stays continuous across the
                 // halfway page flip, so the droplet tracks the finger (and
                 // the settle animation) frame by frame.
-                progress = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                    .coerceIn(0f, 1f),
+                progress = {
+                    (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, 1f)
+                },
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.outlineVariant,
             )
@@ -140,85 +153,93 @@ fun SettingsHeroSection(
 }
 
 /**
- * Two-dot page indicator with a liquid droplet morph: as [progress] moves
- * 0 -> 1 the active capsule's leading edge reaches out first while the
- * trailing edge lags, so the blob stretches, thins and pinches in the
- * middle like a droplet being pulled, then contracts onto the next dot.
- * Symmetric in reverse. Driven directly by pager scroll progress, so it
- * follows the finger rather than playing after release.
+ * Two-dot page indicator with liquid glass droplet morph, following the
+ * LiquidBottomTabs example from Kyant0/AndroidLiquidGlass: the capsule is
+ * drawn with [drawBackdrop] (lens / highlight / shadow / inner shadow over
+ * the dots layer), its position follows the pager progress through a
+ * critically damped spring (DampedDragAnimation's value spec), and the
+ * spring velocity drives scaleX/scaleY deformation with the example's
+ * formula, so the droplet stretches while moving and elastically
+ * contracts on settle. Follows the finger via pager progress.
  */
 @Composable
 private fun LiquidPageIndicator(
-    progress: Float,
+    progress: () -> Float,
     activeColor: Color,
     inactiveColor: Color,
 ) {
-    Canvas(modifier = Modifier.size(width = 36.dp, height = 10.dp)) {
-        val dp = density
-        val centerY = size.height / 2f
-        val dotRadius = 3f * dp
-        val center0 = 12f * dp
-        val center1 = 30f * dp
+    val valueAnimation = remember { Animatable(progress(), 0.001f) }
 
-        // Inactive dots underneath; the droplet covers whichever it sits on.
-        drawCircle(inactiveColor, dotRadius, Offset(center0, centerY))
-        drawCircle(inactiveColor, dotRadius, Offset(center1, centerY))
-
-        fun smoothstep(x: Float): Float {
-            val t = x.coerceIn(0f, 1f)
-            return t * t * (3f - 2f * t)
+    LaunchedEffect(Unit) {
+        snapshotFlow { progress() }.collectLatest { target ->
+            // DampedDragAnimation value spec from the library example.
+            valueAnimation.animateTo(target, spring(1f, 1000f, 0.001f))
         }
-        fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+    }
 
-        // Capsule edges at rest: 18dp wide, 6dp tall.
-        val halfCapsule = 9f * dp
-        val leftRest0 = center0 - halfCapsule
-        val leftRest1 = center1 - halfCapsule
-        val rightRest0 = center0 + halfCapsule
-        val rightRest1 = center1 + halfCapsule
+    val dotsBackdrop = rememberLayerBackdrop()
 
-        // Leading (right) edge moves early, trailing (left) edge late.
-        val right = lerp(rightRest0, rightRest1, smoothstep(progress / 0.7f))
-        val left = lerp(leftRest0, leftRest1, smoothstep((progress - 0.3f) / 0.7f))
-        val width = right - left
-
-        // Stretch thins the droplet and pinches its neck.
-        val stretch = ((width - 18f * dp) / (12f * dp)).coerceIn(0f, 1f)
-        val height = 6f * dp * (1f - 0.28f * stretch)
-        val halfH = height / 2f
-        val pinch = halfH * 0.55f * stretch
-        val midX = (left + right) / 2f
-        val neck = width * 0.18f
-
-        val path = Path().apply {
-            moveTo(left + halfH, centerY - halfH)
-            // Top edge, dipping toward the centre when stretched.
-            cubicTo(
-                midX - neck, centerY - halfH + pinch,
-                midX + neck, centerY - halfH + pinch,
-                right - halfH, centerY - halfH,
-            )
-            // Right cap.
-            cubicTo(
-                right, centerY - halfH,
-                right, centerY + halfH,
-                right - halfH, centerY + halfH,
-            )
-            // Bottom edge, mirroring the pinch.
-            cubicTo(
-                midX + neck, centerY + halfH - pinch,
-                midX - neck, centerY + halfH - pinch,
-                left + halfH, centerY + halfH,
-            )
-            // Left cap.
-            cubicTo(
-                left, centerY + halfH,
-                left, centerY - halfH,
-                left + halfH, centerY - halfH,
-            )
-            close()
+    Box(modifier = Modifier.size(width = 36.dp, height = 10.dp)) {
+        // Inactive dots, captured as the backdrop the droplet refracts.
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .layerBackdrop(dotsBackdrop),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(2) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(inactiveColor),
+                )
+            }
         }
-        drawPath(path, activeColor)
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .graphicsLayer {
+                    translationX = valueAnimation.value * 18.dp.toPx()
+                }
+                .drawBackdrop(
+                    backdrop = dotsBackdrop,
+                    shape = { Capsule() },
+                    effects = {
+                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
+                        lens(
+                            6f.dp.toPx() * stretch,
+                            8f.dp.toPx() * stretch,
+                            chromaticAberration = true,
+                        )
+                    },
+                    highlight = {
+                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
+                        Highlight.Default.copy(alpha = stretch)
+                    },
+                    shadow = {
+                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
+                        Shadow(alpha = stretch)
+                    },
+                    innerShadow = {
+                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
+                        InnerShadow(radius = 4f.dp * stretch, alpha = stretch)
+                    },
+                    layerBlock = {
+                        // LiquidBottomTabs velocity deformation formula
+                        // (velocity in pages/sec, scaled like the example).
+                        val velocity = abs(valueAnimation.velocity) / 10f
+                        scaleX = 1f / (1f - (velocity * 0.75f).coerceIn(0f, 0.2f))
+                        scaleY = 1f - (velocity * 0.25f).coerceIn(0f, 0.2f)
+                    },
+                    onDrawSurface = {
+                        drawRect(activeColor.copy(alpha = 0.92f))
+                    },
+                )
+                .size(width = 18.dp, height = 6.dp),
+        )
     }
 }
 
