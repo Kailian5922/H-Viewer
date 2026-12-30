@@ -55,6 +55,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -67,8 +68,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -171,6 +174,10 @@ object CollectionComposeHost {
         val tags = mutableStateListOf<Tag>()
         val comments = mutableStateListOf<Comment>()
         val headlessWebView = mutableStateOf<WebView?>(null)
+        // Set by the activity right before a cover-expand return so
+        // the title/capsule chrome fades out before the cover
+        // shrinks back into the list card, instead of vanishing.
+        val chromeExiting = mutableStateOf(false)
         val favPickerVisible = mutableStateOf(false)
         val favGroups = mutableStateListOf<CollectionGroup>()
         val currentFavGid = mutableStateOf(-1)
@@ -278,6 +285,7 @@ object CollectionComposeHost {
 private fun HeroHeader(
     controller: CollectionComposeHost.Controller,
     heroFractionProvider: () -> Float,
+    chromeProgressProvider: () -> Float,
     onBack: () -> Unit,
 ) {
     val heroAnimState = animateFloatAsState(
@@ -330,6 +338,12 @@ private fun HeroHeader(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // The gradient belongs to the chrome, not the cover:
+                // fade it in with the title so the hero matches the
+                // bare cover overlay at handover, then darkens.
+                .graphicsLayer {
+                    alpha = 0.25f + 0.75f * chromeProgressProvider().coerceIn(0f, 1f)
+                }
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -342,6 +356,7 @@ private fun HeroHeader(
         )
         Row(
             modifier = Modifier
+                .graphicsLayer { alpha = chromeProgressProvider().coerceIn(0f, 1f) }
                 .statusBarsPadding()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -365,7 +380,11 @@ private fun HeroHeader(
         }
         Column(
             modifier = Modifier
-                .graphicsLayer { alpha = heroAnimState.value.coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    val chrome = chromeProgressProvider().coerceIn(0f, 1f)
+                    alpha = heroAnimState.value.coerceIn(0f, 1f) * chrome
+                    translationY = (1f - chrome) * 10.dp.toPx()
+                }
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -404,6 +423,7 @@ private fun HeroHeader(
 private fun CapsuleTabBar(
     tabTitles: List<String>,
     pagerState: PagerState,
+    chromeProgressProvider: () -> Float,
     onTabClick: (Int) -> Unit,
 ) {
     // Capsule segmented control: pill container, sliding
@@ -411,6 +431,11 @@ private fun CapsuleTabBar(
     // triggering composition on every offset fraction tick.
     BoxWithConstraints(
         modifier = Modifier
+            .graphicsLayer {
+                val chrome = chromeProgressProvider().coerceIn(0f, 1f)
+                alpha = chrome
+                translationY = (1f - chrome) * 14.dp.toPx()
+            }
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .height(44.dp)
@@ -484,6 +509,35 @@ private fun CollectionDetailScreen(
     val scope = rememberCoroutineScope()
     var fabExpanded by remember { mutableStateOf(false) }
     var showCreateFavGroupDialog by remember { mutableStateOf(false) }
+    // Chrome entrance: the cover expand hands over a bare hero, so
+    // the title and capsule tab bar fade/rise in right after it
+    // lands instead of popping. Same expo-out curve as the expand;
+    // capsule trails the title slightly. On a cover-expand return
+    // the activity flips chromeExiting and both fade out before
+    // the cover shrinks. Push entries just get the same gentle
+    // entrance riding the slide-in.
+    var chromeEntered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { chromeEntered = true }
+    val chromeExiting = controller.chromeExiting.value
+    val chromeEasing = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val titleChrome by animateFloatAsState(
+        targetValue = if (chromeEntered && !chromeExiting) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (chromeExiting) 160 else 280,
+            delayMillis = if (chromeExiting) 0 else 40,
+            easing = chromeEasing,
+        ),
+        label = "titleChrome",
+    )
+    val capsuleChrome by animateFloatAsState(
+        targetValue = if (chromeEntered && !chromeExiting) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (chromeExiting) 160 else 280,
+            delayMillis = if (chromeExiting) 0 else 90,
+            easing = chromeEasing,
+        ),
+        label = "capsuleChrome",
+    )
     // Hero top bar collapses as content scrolls up, expands back at top.
     var heroFraction by remember { mutableFloatStateOf(1f) }
     val heroScroll = remember {
@@ -516,6 +570,7 @@ private fun CollectionDetailScreen(
             HeroHeader(
                 controller = controller,
                 heroFractionProvider = { heroFraction },
+                chromeProgressProvider = { titleChrome },
                 onBack = remember(callbacks) { { callbacks.onBack() } },
             )
 
@@ -530,6 +585,7 @@ private fun CollectionDetailScreen(
             CapsuleTabBar(
                 tabTitles = tabTitles,
                 pagerState = pagerState,
+                chromeProgressProvider = { capsuleChrome },
                 onTabClick = remember(scope, pagerState) {
                     { idx -> scope.launch { pagerState.animateScrollToPage(idx) } }
                 },

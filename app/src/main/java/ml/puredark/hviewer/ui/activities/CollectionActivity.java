@@ -104,6 +104,7 @@ public class CollectionActivity extends BaseActivity {
     /** Opened by tapping a cover: expand/shrink replaces the push. */
     public static final String EXTRA_FROM_COVER_EXPAND = "fromCoverExpand";
     private boolean fromCoverExpand;
+    private boolean chromeExitStarted;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
@@ -1126,6 +1127,20 @@ public class CollectionActivity extends BaseActivity {
             showSnackBar("下载任务创建失败，请重新选择下载目录");
         else
             showSnackBar("下载任务已添加");
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (fromCoverExpand && !chromeExitStarted && composeController != null) {
+            // Fade the title/capsule chrome out first, then finish
+            // so the list cover shrink starts from a bare hero,
+            // mirroring the entrance. 170ms covers the 160ms fade.
+            chromeExitStarted = true;
+            composeController.getChromeExiting().setValue(true);
+            mainHandler.postDelayed(this::finish, 170);
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
