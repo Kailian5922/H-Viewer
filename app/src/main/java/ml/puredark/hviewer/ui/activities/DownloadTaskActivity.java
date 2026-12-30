@@ -129,6 +129,21 @@ public class DownloadTaskActivity extends BaseActivity {
             }
 
             @Override
+            public void onUploaderClick(String uploader) {
+                if (TextUtils.isEmpty(uploader)) return;
+                Site site = task.collection.site;
+                if (site == null || TextUtils.isEmpty(site.searchUrl)) {
+                    showSnackBar("本站不支持搜索");
+                    return;
+                }
+                Intent intent = new Intent(DownloadTaskActivity.this, MainActivity.class);
+                intent.setAction("search");
+                intent.putExtra("tag", new Tag(0, uploader.trim()));
+                startActivity(intent);
+                finish();
+            }
+
+            @Override
             public void onOpenBrowser() {
                 openInBrowser();
             }

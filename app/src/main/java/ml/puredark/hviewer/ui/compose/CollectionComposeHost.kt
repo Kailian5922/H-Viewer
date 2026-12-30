@@ -151,6 +151,7 @@ object CollectionComposeHost {
         fun onPictureClick(index: Int)
         fun onVideoClick(index: Int)
         fun onTagClick(tag: Tag)
+        fun onUploaderClick(uploader: String)
         fun onOpenBrowser()
         fun onFavor()
         fun onRequestFavorGroups()
@@ -909,7 +910,10 @@ private fun CollectionDetailScreen(
                                         ),
                                     )
                                     if (controller.uploader.value.isNotEmpty()) {
-                                        InfoRow("作者 / 上传", controller.uploader.value)
+                                        UploaderRow(
+                                            uploader = controller.uploader.value,
+                                            onUploaderClick = callbacks::onUploaderClick,
+                                        )
                                     }
                                     if (controller.category.value.isNotEmpty()) {
                                         InfoRow("分类", controller.category.value)
@@ -1589,6 +1593,41 @@ private fun parseHtmlContent(
         }
     }
     return ParsedHtmlContent(annotated, extractedImages)
+}
+
+@Composable
+private fun UploaderRow(uploader: String, onUploaderClick: (String) -> Unit) {
+    // Some sources join multiple authors with " / "; make each name
+    // independently searchable instead of searching the joined string.
+    val names = uploader.split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "作者 / 上传",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(80.dp),
+        )
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            names.forEachIndexed { index, name ->
+                Text(
+                    text = if (index < names.lastIndex) "$name /" else name,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onUploaderClick(name) }
+                        .padding(horizontal = 2.dp, vertical = 1.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable

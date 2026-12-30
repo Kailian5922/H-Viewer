@@ -199,20 +199,19 @@ public class CollectionActivity extends BaseActivity {
 
             @Override
             public void onTagClick(Tag tag) {
-                // MainActivity records this detail in its nav stack so
-                // back from the tag search returns here. temp/temp2 may
-                // have been cleared by the picture viewer, so reset them.
-                HViewerApplication.temp = site;
-                HViewerApplication.temp2 = collection;
-                Intent intent = new Intent(CollectionActivity.this, MainActivity.class);
-                intent.setAction("search");
-                intent.putExtra("tag", tag);
-                intent.putExtra("returnToCollection", true);
-                startActivity(intent);
-                // Tag search is page navigation, not a cover return:
-                // keep the push transition for it.
-                fromCoverExpand = false;
-                finish();
+                openSearch(tag);
+            }
+
+            @Override
+            public void onUploaderClick(String uploader) {
+                if (TextUtils.isEmpty(uploader)) return;
+                if (site == null || TextUtils.isEmpty(site.searchUrl)) {
+                    showSnackBar("本站不支持搜索");
+                    return;
+                }
+                // A tag without a URL makes MainActivity search the
+                // current site's searchUrl with the author as keyword.
+                openSearch(new Tag(0, uploader.trim()));
             }
 
             @Override
@@ -275,6 +274,23 @@ public class CollectionActivity extends BaseActivity {
         if (onePic && site.hasFlag(Site.FLAG_ONE_PIC_GALLERY)) {
             openPictureViewerActivity(0);
         }
+    }
+
+    private void openSearch(Tag tag) {
+        // MainActivity records this detail in its nav stack so back
+        // from the search returns here. temp/temp2 may have been
+        // cleared by the picture viewer, so reset them.
+        HViewerApplication.temp = site;
+        HViewerApplication.temp2 = collection;
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setAction("search");
+        intent.putExtra("tag", tag);
+        intent.putExtra("returnToCollection", true);
+        startActivity(intent);
+        // Search is page navigation, not a cover return: keep the
+        // push transition for it.
+        fromCoverExpand = false;
+        finish();
     }
 
     private void cancelJsPending() {
