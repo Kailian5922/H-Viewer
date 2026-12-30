@@ -141,7 +141,3 @@ class DampedDragAnimation(
     }
 }
 
-/** Catalog util from AndroidLiquidGlass examples: wait one frame. */
-private suspend fun withFrameNanos {} {
-    withFrameMillis { }
-}
