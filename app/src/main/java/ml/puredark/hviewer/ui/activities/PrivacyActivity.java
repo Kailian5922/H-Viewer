@@ -6,6 +6,7 @@ import java.io.IOException;
 
 import ml.puredark.hviewer.ui.compose.ComposeHost;
 import ml.puredark.hviewer.utils.SimpleFileUtil;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class PrivacyActivity extends BaseActivity {
 
@@ -17,7 +18,7 @@ public class PrivacyActivity extends BaseActivity {
         try {
             privacy = SimpleFileUtil.getFromAssets(this, "Privacy.txt");
         } catch (IOException e) {
-            e.printStackTrace();
+            AppLog.error("PrivacyActivity", "onCreate", e);
             privacy = "获取失败";
         }
 

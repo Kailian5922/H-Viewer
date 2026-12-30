@@ -31,7 +31,7 @@ import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.SiteGroup;
 import ml.puredark.hviewer.dataholders.SiteHolder;
-import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.PrivacyGuard;
 import ml.puredark.hviewer.ui.compose.SiteEditorComposeHost;
@@ -480,8 +480,8 @@ public class AddSiteActivity extends BaseActivity {
             }
             return site;
         } catch (JsonSyntaxException e) {
-            e.printStackTrace();
-            Logger.d("AddSiteActivity", json);
+            // Never log the whole rule JSON: it can carry cookies/headers
+            AppLog.error("AddSiteActivity", "parseSite failed " + ruleHint(json), e);
             String rawDetail = (e.getCause() != null && e.getCause().getMessage() != null)
                     ? e.getCause().getMessage()
                     : (e.getMessage() != null ? e.getMessage() : "语法无效");
@@ -491,8 +491,7 @@ public class AddSiteActivity extends BaseActivity {
             });
             return null;
         } catch (Exception e) {
-            e.printStackTrace();
-            Logger.d("AddSiteActivity", json);
+            AppLog.error("AddSiteActivity", "parseSite failed " + ruleHint(json), e);
             String rawDetail = (e.getMessage() != null) ? e.getMessage() : "解析失败";
             final String detail = rawDetail.replace('\n', ' ').trim();
             runOnUiThread(() -> {
@@ -500,5 +499,15 @@ public class AddSiteActivity extends BaseActivity {
             });
             return null;
         }
+    }
+
+    /** Title + length only, for parse-failure logs (rule JSON may hold secrets). */
+    private static String ruleHint(String json) {
+        if (json == null) return "len=0";
+        String title = "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"title\"\\s*:\\s*\"([^\"]{0,60})\"").matcher(json);
+        if (m.find()) title = m.group(1);
+        return "title=" + title + " len=" + json.length();
     }
 }

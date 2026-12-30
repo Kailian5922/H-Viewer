@@ -6,9 +6,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -42,6 +45,7 @@ import ml.puredark.hviewer.core.RuleParser;
 import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.dataholders.SiteTagHolder;
 import ml.puredark.hviewer.download.DownloadManager;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.UpdateManager;
 import ml.puredark.hviewer.http.HViewerHttpClient;
@@ -1210,6 +1214,9 @@ public class MainActivity extends BaseActivity {
             jsTimeoutRunnable = () -> {
                 if (activityDestroyed || isFinishing() || isDestroyed()) return;
                 if (generation != fetchGeneration || jsResultDelivered) return;
+                AppLog.append("webview", "main list JS timeout 30s page=" + page
+                        + " loadMore=" + isLoadMore + " scroll=" + isScroll
+                        + " url=" + AppLog.safeUrl(targetUrl));
                 jsResultDelivered = true;
                 if (mWebView != null) mWebView.stopLoading();
                 composeController.getLoading().setValue(false);
@@ -1273,6 +1280,8 @@ public class MainActivity extends BaseActivity {
 
                 @Override
                 public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                    AppLog.append("webview", "main list onReceivedError code=" + errorCode
+                            + " desc=" + description + " url=" + AppLog.safeUrl(failingUrl));
                     if (activityDestroyed || generation != fetchGeneration || jsResultDelivered) return;
                     jsResultDelivered = true;
                     cancelJsPending();
@@ -1286,6 +1295,11 @@ public class MainActivity extends BaseActivity {
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                     if (request != null && !request.isForMainFrame()) return;
+                    AppLog.append("webview", "main list onReceivedError code="
+                            + (error != null ? error.getErrorCode() : -1)
+                            + " desc=" + (error != null ? error.getDescription() : null)
+                            + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                    ? request.getUrl().toString() : targetUrl));
                     if (activityDestroyed || generation != fetchGeneration || jsResultDelivered) return;
                     jsResultDelivered = true;
                     cancelJsPending();
@@ -1294,6 +1308,35 @@ public class MainActivity extends BaseActivity {
                     if (isLoadMore) {
                         composeController.getLoadMoreFailed().setValue(true);
                     }
+                }
+
+                @Override
+                public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                WebResourceResponse errorResponse) {
+                    int status = errorResponse != null ? errorResponse.getStatusCode() : -1;
+                    boolean mainFrame = request == null || request.isForMainFrame();
+                    // Subresource 404s are noise; 403/429/5xx hint at blocking/CF.
+                    if (!mainFrame && status != 403 && status != 429 && status < 500) return;
+                    AppLog.append("webview", "main list onReceivedHttpError status=" + status
+                            + " mainFrame=" + mainFrame
+                            + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                    ? request.getUrl().toString() : targetUrl));
+                }
+            });
+            mWebView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                    if (consoleMessage != null
+                            && (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                                    || consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING)) {
+                        String msg = consoleMessage.message();
+                        if (msg != null && msg.length() > 300) msg = msg.substring(0, 300);
+                        AppLog.append("webview", "main list console "
+                                + consoleMessage.messageLevel() + " " + msg
+                                + " src=" + AppLog.safeUrl(consoleMessage.sourceId())
+                                + ":" + consoleMessage.lineNumber());
+                    }
+                    return super.onConsoleMessage(consoleMessage);
                 }
             });
             java.util.Map<String, String> extraHeaders = buildWebViewHeaders(site, targetUrl);

@@ -74,7 +74,32 @@ public class HlsVideoDownloader {
     private static final Pattern P_URI = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern P_IV = Pattern.compile("IV=0[xX]([0-9a-fA-F]+)");
 
+    // Failure-only request logging: segment successes would flood the log.
+    private static okhttp3.Interceptor failureLogInterceptor(final String tag) {
+        return chain -> {
+            okhttp3.Request req = chain.request();
+            long t0 = System.currentTimeMillis();
+            try {
+                okhttp3.Response resp = chain.proceed(req);
+                if (resp.code() >= 400) {
+                    ml.puredark.hviewer.helpers.AppLog.append(tag,
+                            req.method() + " " + ml.puredark.hviewer.helpers.AppLog.safeUrl(req.url().toString())
+                                    + " -> " + resp.code() + " "
+                                    + (System.currentTimeMillis() - t0) + "ms");
+                }
+                return resp;
+            } catch (IOException e) {
+                ml.puredark.hviewer.helpers.AppLog.append(tag,
+                        req.method() + " " + ml.puredark.hviewer.helpers.AppLog.safeUrl(req.url().toString())
+                                + " -> FAIL " + (System.currentTimeMillis() - t0) + "ms "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
+                throw e;
+            }
+        };
+    }
+
     private static final OkHttpClient SHARED_CLIENT = HViewerHttpClient.newSharedClientBuilder()
+            .addInterceptor(failureLogInterceptor("hls"))
             .retryOnConnectionFailure(true)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -182,6 +207,9 @@ public class HlsVideoDownloader {
         String currentUrl = m3u8Url;
         String playlist = httpGetString(currentUrl, referer, siteHeaders);
         if (!playlist.contains("#EXTM3U")) {
+            ml.puredark.hviewer.helpers.AppLog.append("hls",
+                    "playlist parse failed: not m3u8 len=" + playlist.length()
+                            + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(currentUrl));
             throw new HlsDownloadException("不是有效的 M3U8 清单");
         }
 
@@ -204,6 +232,9 @@ public class HlsVideoDownloader {
                 }
             }
             if (bestUrl == null) {
+                ml.puredark.hviewer.helpers.AppLog.append("hls",
+                        "playlist parse failed: master no variant len=" + playlist.length()
+                                + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(currentUrl));
                 throw new HlsDownloadException("M3U8 主清单无可用画质流");
             }
             currentUrl = bestUrl;
@@ -233,12 +264,18 @@ public class HlsVideoDownloader {
                 } else if ("AES-128".equals(method)) {
                     Matcher mu = P_URI.matcher(line);
                     if (!mu.find()) {
+                        ml.puredark.hviewer.helpers.AppLog.append("hls",
+                                "playlist parse failed: missing AES-128 key uri url="
+                                        + ml.puredark.hviewer.helpers.AppLog.safeUrl(currentUrl));
                         throw new HlsDownloadException("M3U8 缺少 AES-128 密钥地址");
                     }
                     activeKeyUri = resolveUrl(currentUrl, mu.group(1));
                     Matcher miv = P_IV.matcher(line);
                     explicitIv = miv.find() ? parseHexIv(miv.group(1)) : null;
                 } else {
+                    ml.puredark.hviewer.helpers.AppLog.append("hls",
+                            "playlist parse failed: unsupported encryption method=" + method
+                                    + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(currentUrl));
                     throw new HlsDownloadException("不支持的 HLS 加密方式：" + method);
                 }
             } else if (line.startsWith("#EXT-X-MAP:")) {
@@ -260,6 +297,9 @@ public class HlsVideoDownloader {
             }
         }
         if (segments.isEmpty()) {
+            ml.puredark.hviewer.helpers.AppLog.append("hls",
+                    "playlist parse failed: no segments len=" + playlist.length()
+                            + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(currentUrl));
             throw new HlsDownloadException("M3U8 视频分片为空");
         }
         Logger.d("HlsVideoDownloader", "parsed segments=" + segments.size()
@@ -345,6 +385,14 @@ public class HlsVideoDownloader {
                     }
                 }
                 if (data == null) {
+                    ml.puredark.hviewer.helpers.AppLog.append("hls",
+                            "segment final failure " + (i + 1) + "/" + segments.size()
+                                    + " initMap=" + seg.isInitMap
+                                    + " encrypted=" + (seg.keyUri != null)
+                                    + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(seg.url)
+                                    + " " + (lastErr != null
+                                            ? lastErr.getClass().getSimpleName() + ": "
+                                                    + lastErr.getMessage() : "unknown"));
                     throw lastErr != null ? lastErr : new IOException("Segment download failed");
                 }
                 out.write(data);
@@ -375,6 +423,9 @@ public class HlsVideoDownloader {
                     new IvParameterSpec(iv != null && iv.length == 16 ? iv : new byte[16]));
             return cipher.doFinal(encrypted);
         } catch (Exception e) {
+            ml.puredark.hviewer.helpers.AppLog.append("hls",
+                    "segment decrypt failed len=" + (encrypted != null ? encrypted.length : 0)
+                            + " " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw new HlsDownloadException("HLS 分片 AES-128 解密失败：" + e.getMessage());
         }
     }

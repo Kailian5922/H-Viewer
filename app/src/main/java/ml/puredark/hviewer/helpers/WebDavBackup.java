@@ -192,10 +192,17 @@ public class WebDavBackup {
     }
 
     public static String restoreBundle(String json, boolean overwrite) {
-        if (json == null || json.trim().isEmpty()) return "备份内容为空";
+        if (json == null || json.trim().isEmpty()) {
+            AppLog.append("webdav", "restore failed: empty bundle overwrite=" + overwrite);
+            return "备份内容为空";
+        }
         try {
             JsonElement rootElem = JsonParser.parseString(json);
-            if (rootElem == null || !rootElem.isJsonObject()) return "备份内容为空";
+            if (rootElem == null || !rootElem.isJsonObject()) {
+                AppLog.append("webdav", "restore failed: bundle not object len="
+                        + json.length() + " overwrite=" + overwrite);
+                return "备份内容为空";
+            }
             JsonObject bundle = rootElem.getAsJsonObject();
             Gson gson = HViewerApplication.getGson();
             boolean hasProxyPrefs = false;
@@ -329,7 +336,9 @@ public class WebDavBackup {
             restoreCookies(bundle, gson);
             return hasProxyPrefs ? "恢复成功，代理配置重启应用后生效" : "恢复成功";
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.append("webdav", "restore failed len=" + json.length()
+                    + " overwrite=" + overwrite + " "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
             return "恢复失败: " + e.getMessage();
         }
     }
@@ -554,8 +563,12 @@ public class WebDavBackup {
                 return "WebDAV 备份成功";
             }
             drainQuietly(conn.getErrorStream());
+            AppLog.append("webdav", "backup upload failed http=" + code
+                    + " bytes=" + body.length + " url=" + AppLog.safeUrl(base));
             return "WebDAV 备份失败: HTTP " + code;
         } catch (Exception e) {
+            AppLog.append("webdav", "backup upload failed url=" + AppLog.safeUrl(base)
+                    + " " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return "WebDAV 备份失败: " + e.getMessage();
         } finally {
             if (conn != null) conn.disconnect();
@@ -569,6 +582,8 @@ public class WebDavBackup {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 drainQuietly(conn.getErrorStream());
+                AppLog.append("webdav", "restore download failed http=" + code
+                        + " overwrite=" + overwrite + " url=" + AppLog.safeUrl(base));
                 return "WebDAV 恢复失败: HTTP " + code;
             }
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -579,6 +594,9 @@ public class WebDavBackup {
             }
             return restoreBundle(buf.toString("UTF-8"), overwrite);
         } catch (Exception e) {
+            AppLog.append("webdav", "restore download failed overwrite=" + overwrite
+                    + " url=" + AppLog.safeUrl(base) + " "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
             return "WebDAV 恢复失败: " + e.getMessage();
         } finally {
             if (conn != null) conn.disconnect();

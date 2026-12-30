@@ -7,6 +7,7 @@ import android.widget.FrameLayout;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.ui.compose.SettingActivityComposeHost;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class SettingActivity extends BaseActivity {
 
@@ -46,7 +47,7 @@ public class SettingActivity extends BaseActivity {
             else
                 super.onBackPressed();
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("SettingActivity", "back", e);
             super.onBackPressed();
         }
     }

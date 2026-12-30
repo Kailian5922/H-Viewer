@@ -12,9 +12,12 @@ import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -49,6 +52,7 @@ import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.core.RuleParser;
 import ml.puredark.hviewer.download.DownloadManager;
 import ml.puredark.hviewer.helpers.FileHelper;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
 import ml.puredark.hviewer.helpers.WebViewHelper;
@@ -676,6 +680,8 @@ public class PictureViewerActivity extends BaseActivity {
 
         final Runnable timeoutRunnable = () -> {
             if (settled[0] || activeWebViews.get(index) != webView) return;
+            AppLog.append("webview", "picture resolve JS timeout 30s index=" + index
+                    + " url=" + AppLog.safeUrl(url));
             settled[0] = true;
             destroyWebViewForIndex(index);
             handleResolutionFailure(index, picture, selectors, forceHighRes, generation, true);
@@ -750,10 +756,43 @@ public class PictureViewerActivity extends BaseActivity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && !request.isForMainFrame()) return;
+                AppLog.append("webview", "picture resolve onReceivedError index=" + index
+                        + " code=" + (error != null ? error.getErrorCode() : -1)
+                        + " desc=" + (error != null ? error.getDescription() : null)
+                        + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                ? request.getUrl().toString() : url));
                 if (settled[0] || activeWebViews.get(index) != view) return;
                 settled[0] = true;
                 destroyWebViewForIndex(index);
                 handleResolutionFailure(index, picture, selectors, forceHighRes, generation, true);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                            WebResourceResponse errorResponse) {
+                int status = errorResponse != null ? errorResponse.getStatusCode() : -1;
+                boolean mainFrame = request == null || request.isForMainFrame();
+                if (!mainFrame && status != 403 && status != 429 && status < 500) return;
+                AppLog.append("webview", "picture resolve onReceivedHttpError index=" + index
+                        + " status=" + status + " mainFrame=" + mainFrame
+                        + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                ? request.getUrl().toString() : url));
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                if (consoleMessage != null
+                        && (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                                || consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING)) {
+                    String msg = consoleMessage.message();
+                    if (msg != null && msg.length() > 300) msg = msg.substring(0, 300);
+                    AppLog.append("webview", "picture resolve console index=" + index + " "
+                            + consoleMessage.messageLevel() + " " + msg
+                            + " src=" + AppLog.safeUrl(consoleMessage.sourceId())
+                            + ":" + consoleMessage.lineNumber());
+                }
+                return super.onConsoleMessage(consoleMessage);
             }
         });
 

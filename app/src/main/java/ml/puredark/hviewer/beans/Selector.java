@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.beans;
 
 import java.lang.reflect.Field;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class Selector {
     public String selector, path, fun, param, regex, replacement, transform;
@@ -55,7 +56,7 @@ public class Selector {
                     f.set(this, f.get(selector));
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("Selector", "replace", e);
         }
     }
 

@@ -42,6 +42,7 @@ import ml.puredark.hviewer.ui.PrivacyGuard;
 import ml.puredark.hviewer.ui.customs.AnimationOnActivity;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/8/13.
@@ -359,7 +360,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
         try {
             return super.dispatchTouchEvent(event);
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("BaseActivity", "dispatchTouchEvent", e);
             return false;
         }
     }
@@ -382,7 +383,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
                 ContextCompat.registerReceiver(this, receiver, downloadIntentFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
                 receiverRegistered = true;
             } catch (Throwable t) {
-                t.printStackTrace();
+                AppLog.error("BaseActivity", "onResume", t);
             }
         }
         if (appBar != null)

@@ -37,6 +37,7 @@ import androidx.media3.ui.PlayerView;
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.beans.Video;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.MDStatusBarCompat;
 import ml.puredark.hviewer.http.HViewerHttpClient;
@@ -300,7 +301,7 @@ public class VideoViewerActivity extends BaseActivity {
                             });
                             return new WebResourceResponse(null, null, null);
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            AppLog.error("VideoViewerActivity", "shouldInterceptRequest", e);
                         }
                     } else if (VIDEO_OTHERPLAYER.equals(videoPlayerType)) {
                         mainHandler.post(() -> {
@@ -313,7 +314,7 @@ public class VideoViewerActivity extends BaseActivity {
                                 startActivity(intent);
                                 finish();
                             } catch (Exception e) {
-                                e.printStackTrace();
+                                AppLog.error("VideoViewerActivity", "shouldInterceptRequest", e);
                             }
                         });
                         return new WebResourceResponse(null, null, null);
@@ -463,7 +464,25 @@ public class VideoViewerActivity extends BaseActivity {
                             }
                         } catch (Throwable ignored) {}
                     }
-                    return chain.proceed(builder.build());
+                    // Failure-only logging: HLS segment successes would flood the log.
+                    Request built = builder.build();
+                    long t0 = System.currentTimeMillis();
+                    try {
+                        okhttp3.Response resp = chain.proceed(built);
+                        if (resp.code() >= 400) {
+                            AppLog.append("exoplayer", built.method() + " "
+                                    + AppLog.safeUrl(built.url().toString())
+                                    + " -> " + resp.code() + " "
+                                    + (System.currentTimeMillis() - t0) + "ms");
+                        }
+                        return resp;
+                    } catch (java.io.IOException e) {
+                        AppLog.append("exoplayer", built.method() + " "
+                                + AppLog.safeUrl(built.url().toString())
+                                + " -> FAIL " + (System.currentTimeMillis() - t0) + "ms "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
+                        throw e;
+                    }
                 })
                 .build();
 
@@ -495,7 +514,23 @@ public class VideoViewerActivity extends BaseActivity {
 
             @Override
             public void onPlayerError(PlaybackException error) {
-                Logger.d("VideoViewerActivity", "ExoPlayer error: " + error);
+                String mediaUrl = null;
+                try {
+                    if (exoPlayer != null && exoPlayer.getCurrentMediaItem() != null
+                            && exoPlayer.getCurrentMediaItem().localConfiguration != null) {
+                        mediaUrl = String.valueOf(
+                                exoPlayer.getCurrentMediaItem().localConfiguration.uri);
+                    }
+                } catch (Throwable ignored) {}
+                Throwable cause = error != null ? error.getCause() : null;
+                AppLog.append("exoplayer", "onPlayerError code="
+                        + (error != null ? error.getErrorCode() : -1)
+                        + " msg=" + (error != null ? error.getMessage() : null)
+                        + " cause=" + (cause != null
+                                ? cause.getClass().getSimpleName() + ": " + cause.getMessage()
+                                : null)
+                        + " local=" + !TextUtils.isEmpty(localVideo)
+                        + " url=" + AppLog.safeUrl(mediaUrl));
                 if (!TextUtils.isEmpty(localVideo)) {
                     Toast.makeText(VideoViewerActivity.this,
                             "本地视频播放失败", Toast.LENGTH_SHORT).show();

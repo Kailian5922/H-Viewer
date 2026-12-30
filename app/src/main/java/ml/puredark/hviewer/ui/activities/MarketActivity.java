@@ -29,6 +29,7 @@ import ml.puredark.hviewer.beans.SiteGroup;
 import ml.puredark.hviewer.configs.UrlConfig;
 import ml.puredark.hviewer.dataholders.MarketSourceHolder;
 import ml.puredark.hviewer.dataholders.SiteHolder;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.MarketComposeHost;
@@ -200,6 +201,8 @@ public class MarketActivity extends BaseActivity {
             public void onSuccess(String contentType, Object result) {
                 if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
                 if (!(result instanceof String) || "".equals(result)) {
+                    AppLog.append("market", "source parse failed: empty/non-string result url="
+                            + AppLog.safeUrl(source.jsonUrl));
                     marketState.setLoading(false);
                     return;
                 }
@@ -234,11 +237,20 @@ public class MarketActivity extends BaseActivity {
                                 marketState.setLoading(false);
                             });
                         } else {
+                            AppLog.append("market", "source parse failed: empty/unexpected array size="
+                                    + siteSources.size() + " len=" + jsonStr.length()
+                                    + " url=" + AppLog.safeUrl(source.jsonUrl));
                             onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                         }
                     } catch (JsonSyntaxException e) {
+                        AppLog.append("market", "source parse failed len=" + jsonStr.length()
+                                + " url=" + AppLog.safeUrl(source.jsonUrl) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
                         onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
                     } catch (Exception e) {
+                        AppLog.append("market", "source parse failed len=" + jsonStr.length()
+                                + " url=" + AppLog.safeUrl(source.jsonUrl) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
                         onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                     }
                 });
@@ -246,6 +258,9 @@ public class MarketActivity extends BaseActivity {
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
+                AppLog.append("market", "source onFailure url=" + AppLog.safeUrl(source.jsonUrl)
+                        + " error=" + (error != null
+                                ? error.getErrorCode() + " " + error.getErrorString() : "null"));
                 if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
                 runOnUiThread(() -> {
                     if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
@@ -285,6 +300,8 @@ public class MarketActivity extends BaseActivity {
             public void onSuccess(String contentType, Object result) {
                 if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
                 if (!(result instanceof String)) {
+                    AppLog.append("market", "multi source parse failed: non-string result index="
+                            + curr + "/" + total + " url=" + AppLog.safeUrl(sourceUrls[curr]));
                     onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
                     return;
                 }
@@ -317,8 +334,16 @@ public class MarketActivity extends BaseActivity {
                             });
                         }
                     } catch (JsonSyntaxException e) {
+                        AppLog.append("market", "multi source parse failed index=" + curr + "/" + total
+                                + " len=" + jsonStr.length()
+                                + " url=" + AppLog.safeUrl(sourceUrls[curr]) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
                         onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
                     } catch (Exception e) {
+                        AppLog.append("market", "multi source parse failed index=" + curr + "/" + total
+                                + " len=" + jsonStr.length()
+                                + " url=" + AppLog.safeUrl(sourceUrls[curr]) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
                         onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                     }
                 });
@@ -326,6 +351,10 @@ public class MarketActivity extends BaseActivity {
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
+                AppLog.append("market", "multi source onFailure index=" + curr + "/" + total
+                        + " url=" + AppLog.safeUrl(sourceUrls[curr])
+                        + " error=" + (error != null
+                                ? error.getErrorCode() + " " + error.getErrorString() : "null"));
                 if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
                 runOnUiThread(() -> {
                     if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
@@ -435,6 +464,8 @@ public class MarketActivity extends BaseActivity {
         final int nextFlatPos = currentPos;
         final String title = categoryTitle == null ? "未分类" : categoryTitle;
         final int versionCode = marketSite.versionCode;
+        final String siteTitle = marketSite.title;
+        final String siteJsonUrl = marketSite.json;
         getting = true;
         HViewerHttpClient.get(marketSite.json, null, new HViewerHttpClient.OnResponseListener() {
             @Override
@@ -444,6 +475,8 @@ public class MarketActivity extends BaseActivity {
                     return;
                 }
                 if (!(result instanceof String)) {
+                    AppLog.append("market", "site rule parse failed: non-string result site="
+                            + siteTitle + " url=" + AppLog.safeUrl(siteJsonUrl));
                     getting = false;
                     onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
                     return;
@@ -461,6 +494,9 @@ public class MarketActivity extends BaseActivity {
                     try {
                         final Site newSite = gson.fromJson(jsonStr, Site.class);
                         if (newSite == null || newSite.title == null) {
+                            AppLog.append("market", "site rule parse failed: null site/title site="
+                                    + siteTitle + " len=" + jsonStr.length()
+                                    + " url=" + AppLog.safeUrl(siteJsonUrl));
                             runOnUiThread(() -> {
                                 getting = false;
                                 toast("站点规则解析失败");
@@ -510,11 +546,19 @@ public class MarketActivity extends BaseActivity {
                             });
                         }
                     } catch (JsonSyntaxException e) {
+                        AppLog.append("market", "site rule parse failed site=" + siteTitle
+                                + " len=" + jsonStr.length()
+                                + " url=" + AppLog.safeUrl(siteJsonUrl) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
                         runOnUiThread(() -> {
                             getting = false;
                             onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_JSON));
                         });
                     } catch (Exception e) {
+                        AppLog.append("market", "site rule parse failed site=" + siteTitle
+                                + " len=" + jsonStr.length()
+                                + " url=" + AppLog.safeUrl(siteJsonUrl) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
                         runOnUiThread(() -> {
                             getting = false;
                             onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
@@ -525,6 +569,10 @@ public class MarketActivity extends BaseActivity {
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
+                AppLog.append("market", "site rule onFailure site=" + siteTitle
+                        + " url=" + AppLog.safeUrl(siteJsonUrl)
+                        + " error=" + (error != null
+                                ? error.getErrorCode() + " " + error.getErrorString() : "null"));
                 getting = false;
                 if (error != null) toast(error.getErrorString());
             }

@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.beans;
 
 import java.lang.reflect.Field;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Optional dynamic category extraction rule for Site.
@@ -20,7 +21,7 @@ public class CategoryRule extends SubRule {
                 notEmpty |= (value != null);
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("CategoryRule", "isEmpty", e);
         }
         return !notEmpty;
     }

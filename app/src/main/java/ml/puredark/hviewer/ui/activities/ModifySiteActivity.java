@@ -30,6 +30,7 @@ import ml.puredark.hviewer.helpers.FileHelper;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.SiteEditorComposeHost;
 import ml.puredark.hviewer.utils.QRCodeUtil;
+import ml.puredark.hviewer.helpers.AppLog;
 import okhttp3.FormBody;
 import okhttp3.RequestBody;
 
@@ -183,7 +184,7 @@ public class ModifySiteActivity extends BaseActivity {
                                 return;
                             }
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            AppLog.error("ModifySiteActivity", "onSuccess", e);
                             onFailure(null);
                             return;
                         }
@@ -201,7 +202,7 @@ public class ModifySiteActivity extends BaseActivity {
                                     bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                                 }
                             } catch (Exception e) {
-                                e.printStackTrace();
+                                AppLog.error("ModifySiteActivity", "createQRImage", e);
                             } finally {
                                 if (logo != null && !logo.isRecycled()) {
                                     logo.recycle();
@@ -251,7 +252,7 @@ public class ModifySiteActivity extends BaseActivity {
                     ok = true;
                 }
             } catch (IOException e) {
-                e.printStackTrace();
+                AppLog.error("ModifySiteActivity", "saveQrCode", e);
             }
             final boolean saved = ok;
             runOnUiThread(() -> {

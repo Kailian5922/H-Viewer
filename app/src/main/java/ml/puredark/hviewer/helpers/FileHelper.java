@@ -103,7 +103,7 @@ public class FileHelper {
         try (FileInputStream fis = new FileInputStream(fromFile)) {
             return DocumentUtil.writeFromInputStream(HViewerApplication.mContext, fis, file);
         } catch (IOException e) {
-            e.printStackTrace();
+            AppLog.error("FileHelper", "writeFromFile", e);
             return false;
         }
     }
@@ -157,9 +157,9 @@ public class FileHelper {
             }
             return bos.toByteArray();
         } catch (FileNotFoundException e) {
-            e.printStackTrace();
+            AppLog.error("FileHelper", "getBytes", e);
         } catch (IOException e) {
-            e.printStackTrace();
+            AppLog.error("FileHelper", "getBytes", e);
         }
         return null;
     }

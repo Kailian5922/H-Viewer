@@ -62,7 +62,32 @@ public class EmbedVideoDownloader {
     private static final Pattern P_BANDWIDTH =
             Pattern.compile("BANDWIDTH=(\\d+)");
 
+    // Failure-only request logging: segment successes would flood the log.
+    private static okhttp3.Interceptor failureLogInterceptor(final String tag) {
+        return chain -> {
+            okhttp3.Request req = chain.request();
+            long t0 = System.currentTimeMillis();
+            try {
+                okhttp3.Response resp = chain.proceed(req);
+                if (resp.code() >= 400) {
+                    ml.puredark.hviewer.helpers.AppLog.append(tag,
+                            req.method() + " " + ml.puredark.hviewer.helpers.AppLog.safeUrl(req.url().toString())
+                                    + " -> " + resp.code() + " "
+                                    + (System.currentTimeMillis() - t0) + "ms");
+                }
+                return resp;
+            } catch (IOException e) {
+                ml.puredark.hviewer.helpers.AppLog.append(tag,
+                        req.method() + " " + ml.puredark.hviewer.helpers.AppLog.safeUrl(req.url().toString())
+                                + " -> FAIL " + (System.currentTimeMillis() - t0) + "ms "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
+                throw e;
+            }
+        };
+    }
+
     private static final OkHttpClient SHARED_CLIENT = HViewerHttpClient.newSharedClientBuilder()
+            .addInterceptor(failureLogInterceptor("embed"))
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build();
@@ -87,8 +112,12 @@ public class EmbedVideoDownloader {
         String html = httpGetString(embedUrl, galleryUrl);
         Matcher mUrl = P_VIDEO_URL.matcher(html);
         Matcher mKey = P_KEY.matcher(html);
-        if (!mUrl.find() || !mKey.find())
+        if (!mUrl.find() || !mKey.find()) {
+            ml.puredark.hviewer.helpers.AppLog.append("embed",
+                    "resolve failed: embed page pattern miss htmlLen=" + html.length()
+                            + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
             throw new EmbedDownloadException("视频地址解析失败（embed 页结构变化）");
+        }
         String m3u8Url;
         try {
             byte[] data = Base64.decode(mUrl.group(1), Base64.DEFAULT);
@@ -98,10 +127,17 @@ public class EmbedVideoDownloader {
                     new IvParameterSpec(data, 0, 16));
             m3u8Url = new String(cipher.doFinal(data, 16, data.length - 16), "UTF-8").trim();
         } catch (Exception e) {
+            ml.puredark.hviewer.helpers.AppLog.append("embed",
+                    "resolve failed: decrypt " + e.getClass().getSimpleName()
+                            + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
             throw new EmbedDownloadException("视频地址解密失败");
         }
-        if (!m3u8Url.startsWith("http"))
+        if (!m3u8Url.startsWith("http")) {
+            ml.puredark.hviewer.helpers.AppLog.append("embed",
+                    "resolve failed: decrypted url not http url="
+                            + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
             throw new EmbedDownloadException("视频地址解密结果异常");
+        }
 
         String playlist = httpGetString(m3u8Url, embedUrl);
         // master 清单：选 BANDWIDTH 最高的变体
@@ -122,21 +158,34 @@ public class EmbedVideoDownloader {
                     pendingBandwidth = 0;
                 }
             }
-            if (bestUrl == null)
+            if (bestUrl == null) {
+                ml.puredark.hviewer.helpers.AppLog.append("embed",
+                        "resolve failed: master playlist no variant playlistLen="
+                                + playlist.length() + " url="
+                                + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
                 throw new EmbedDownloadException("视频清单无可用画质");
+            }
             m3u8Url = bestUrl;
             playlist = httpGetString(m3u8Url, embedUrl);
         }
-        if (playlist.contains("#EXT-X-KEY"))
+        if (playlist.contains("#EXT-X-KEY")) {
+            ml.puredark.hviewer.helpers.AppLog.append("embed",
+                    "resolve failed: encrypted segments url="
+                            + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
             throw new EmbedDownloadException("视频分片已加密，无法下载");
+        }
         List<String> segments = new ArrayList<>();
         for (String line : playlist.split("\n")) {
             line = line.trim();
             if (!line.isEmpty() && !line.startsWith("#"))
                 segments.add(resolveUrl(m3u8Url, line));
         }
-        if (segments.isEmpty())
+        if (segments.isEmpty()) {
+            ml.puredark.hviewer.helpers.AppLog.append("embed",
+                    "resolve failed: playlist empty playlistLen=" + playlist.length()
+                            + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
             throw new EmbedDownloadException("视频清单为空");
+        }
         Logger.d("EmbedVideoDownloader", "segments=" + segments.size());
         return segments;
     }
@@ -257,6 +306,13 @@ public class EmbedVideoDownloader {
                             continue;
                         }
                     }
+                    ml.puredark.hviewer.helpers.AppLog.append("embed",
+                            "segment final failure " + (i + 1) + "/" + segments.size()
+                                    + " reresolve=" + reresolve + " url="
+                                    + ml.puredark.hviewer.helpers.AppLog.safeUrl(segments.get(i))
+                                    + " " + (lastError != null
+                                            ? lastError.getClass().getSimpleName() + ": "
+                                                    + lastError.getMessage() : "unknown"));
                     throw new EmbedDownloadException("视频分片下载失败（"
                             + (i + 1) + "/" + segments.size() + "）："
                             + (lastError != null ? lastError.getMessage() : "未知错误"));
@@ -275,8 +331,12 @@ public class EmbedVideoDownloader {
             } catch (IOException ignored) {
             }
         }
-        if (tempFile.length() == 0)
+        if (tempFile.length() == 0) {
+            ml.puredark.hviewer.helpers.AppLog.append("embed",
+                    "download final failure: empty result segments=" + segments.size()
+                            + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(embedUrl));
             throw new EmbedDownloadException("视频下载结果为空");
+        }
         idxFile.delete();
     }
 

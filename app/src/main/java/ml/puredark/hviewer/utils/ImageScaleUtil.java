@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
 import java.security.MessageDigest;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/5/11.
@@ -125,7 +126,7 @@ public class ImageScaleUtil {
             md5 = bi.toString(16);
             return md5;
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("ImageScaleUtil", "getFileMd5", e);
         }
         return "";
     }

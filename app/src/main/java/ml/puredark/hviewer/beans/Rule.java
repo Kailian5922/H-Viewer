@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.beans;
 
 import java.lang.reflect.Field;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class Rule {
     public Selector item, idCode, title, uploader, cover, category, datetime, rating, tags, description;
@@ -31,7 +32,7 @@ public class Rule {
                 notEmpty |= (value != null);
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("Rule", "isEmpty", e);
         }
         return !notEmpty;
     }
@@ -62,7 +63,7 @@ public class Rule {
                 }
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("Rule", "replace", e);
         }
     }
 

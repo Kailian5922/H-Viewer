@@ -2,6 +2,7 @@ package ml.puredark.hviewer.beans;
 
 import java.lang.reflect.Field;
 import java.util.List;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class Collection {
     public int cid;
@@ -56,7 +57,7 @@ public class Collection {
                     f.set(this, v2);
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("Collection", "fillEmpty", e);
         }
     }
 
@@ -71,7 +72,7 @@ public class Collection {
                     f.set(this, v2);
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("Collection", "replace", e);
         }
     }
 

@@ -13,6 +13,9 @@ import androidx.core.util.Pair;
 import androidx.documentfile.provider.DocumentFile;
 import android.text.TextUtils;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -42,6 +45,7 @@ import ml.puredark.hviewer.beans.Video;
 import ml.puredark.hviewer.core.RuleParser;
 import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.helpers.FileHelper;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.http.ImageLoader;
@@ -125,6 +129,15 @@ public class DownloadService extends Service {
     }
 
     private void sendFailureBroadcast(String message) {
+        DownloadTask task = currTask;
+        String context = "";
+        if (task != null && task.collection != null) {
+            int pics = task.collection.pictures != null ? task.collection.pictures.size() : 0;
+            int vids = task.collection.videos != null ? task.collection.videos.size() : 0;
+            context = " status=" + task.status + " pictures=" + pics + " videos=" + vids
+                    + " site=" + (task.collection.site != null ? task.collection.site.title : null);
+        }
+        AppLog.append("download", "final failure: " + message + context);
         Intent failure = new Intent(ON_FAILURE);
         failure.putExtra("message", message);
         sendAppBroadcast(failure);
@@ -551,6 +564,8 @@ public class DownloadService extends Service {
             final boolean[] resolved = {false};
             final Runnable timeout = () -> {
                 if (resolved[0]) return;
+                AppLog.append("webview", "download video sniff timeout 20s vid=" + video.vid
+                        + " url=" + AppLog.safeUrl(video.content));
                 resolved[0] = true;
                 destroyQueuedWebView(wvKey);
                 if (task == currTask && task.status == DownloadTask.STATUS_GETTING && !directVideoCancelled) {
@@ -560,6 +575,29 @@ public class DownloadService extends Service {
             mainHandler.postDelayed(timeout, 20000L);
 
             sniffer.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request,
+                                            WebResourceError error) {
+                    if (request != null && !request.isForMainFrame()) return;
+                    AppLog.append("webview", "download video sniff onReceivedError vid=" + video.vid
+                            + " code=" + (error != null ? error.getErrorCode() : -1)
+                            + " desc=" + (error != null ? error.getDescription() : null)
+                            + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                    ? request.getUrl().toString() : video.content));
+                }
+
+                @Override
+                public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                WebResourceResponse errorResponse) {
+                    int status = errorResponse != null ? errorResponse.getStatusCode() : -1;
+                    boolean mainFrame = request == null || request.isForMainFrame();
+                    if (!mainFrame && status != 403 && status != 429 && status < 500) return;
+                    AppLog.append("webview", "download video sniff onReceivedHttpError vid=" + video.vid
+                            + " status=" + status + " mainFrame=" + mainFrame
+                            + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                    ? request.getUrl().toString() : video.content));
+                }
+
                 @Override
                 public android.webkit.WebResourceResponse shouldInterceptRequest(
                         WebView view, android.webkit.WebResourceRequest request) {
@@ -692,6 +730,8 @@ public class DownloadService extends Service {
                 }
             } catch (HlsVideoDownloader.HlsDownloadException e) {
                 if ("cancelled".equals(e.getMessage()) || directVideoCancelled) return;
+                AppLog.append("hls", "download final failure vid=" + video.vid
+                        + " url=" + AppLog.safeUrl(video.vlink) + " " + e.getMessage());
                 task.status = STATUS_PAUSED;
                 video.status = STATUS_WAITING;
                 updateTaskInDb(task);
@@ -700,6 +740,10 @@ public class DownloadService extends Service {
                 if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                     return;
                 }
+                AppLog.append("hls", "download io failure vid=" + video.vid
+                        + " retries=" + video.retries
+                        + " url=" + AppLog.safeUrl(video.vlink) + " "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage());
                 onDirectVideoError(video, task, e.getMessage());
             }
         }, "hls-video-download").start();
@@ -732,11 +776,13 @@ public class DownloadService extends Service {
                 }
             }, delay);
         } else {
+            AppLog.append("download", "video final failure vid=" + video.vid
+                    + " retriesExhausted content=" + AppLog.safeUrl(video.content)
+                    + " vlink=" + AppLog.safeUrl(video.vlink) + " error=" + errorMsg);
             video.retries = 0;
             task.status = STATUS_PAUSED;
             video.status = STATUS_WAITING;
             updateTaskInDb(task);
-            Logger.d("DownloadService", "video.content : " + video.content);
             sendFailureBroadcast(!TextUtils.isEmpty(errorMsg) ? errorMsg : "视频下载失败，请检查网络连接");
         }
     }
@@ -1032,11 +1078,16 @@ public class DownloadService extends Service {
                         updateTaskInDb(task);
                         return;
                     }
+                    AppLog.append("embed", "download final failure vid=" + video.vid
+                            + " url=" + AppLog.safeUrl(video.content) + " " + e.getMessage());
                     task.status = STATUS_PAUSED;
                     updateTaskInDb(task);
                     sendFailureBroadcast(e.getMessage());
                     return;
                 } catch (Exception e) {
+                    AppLog.append("embed", "download final failure vid=" + video.vid
+                            + " url=" + AppLog.safeUrl(video.content) + " "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
                     video.status = STATUS_WAITING;
                     task.status = STATUS_PAUSED;
                     updateTaskInDb(task);
@@ -1192,6 +1243,31 @@ public class DownloadService extends Service {
 
                     webView.setWebViewClient(new WebViewClient() {
                         @Override
+                        public void onReceivedError(WebView view, WebResourceRequest request,
+                                                    WebResourceError error) {
+                            if (request != null && !request.isForMainFrame()) return;
+                            AppLog.append("webview", "download picture url onReceivedError pid="
+                                    + picture.pid
+                                    + " code=" + (error != null ? error.getErrorCode() : -1)
+                                    + " desc=" + (error != null ? error.getDescription() : null)
+                                    + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                            ? request.getUrl().toString() : picture.url));
+                        }
+
+                        @Override
+                        public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                        WebResourceResponse errorResponse) {
+                            int status = errorResponse != null ? errorResponse.getStatusCode() : -1;
+                            boolean mainFrame = request == null || request.isForMainFrame();
+                            if (!mainFrame && status != 403 && status != 429 && status < 500) return;
+                            AppLog.append("webview", "download picture url onReceivedHttpError pid="
+                                    + picture.pid + " status=" + status
+                                    + " mainFrame=" + mainFrame
+                                    + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                            ? request.getUrl().toString() : picture.url));
+                        }
+
+                        @Override
                         public void onPageFinished(WebView view, String url) {
                             if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                                 destroyQueuedWebView(picture.pid);
@@ -1205,6 +1281,10 @@ public class DownloadService extends Service {
                     });
                     webView.loadUrl(picture.url);
                     mainHandler.postDelayed(() -> {
+                        if (pictureInQueue.containsKey(picture.pid)) {
+                            AppLog.append("webview", "download picture url JS timeout 30s pid="
+                                    + picture.pid + " url=" + AppLog.safeUrl(picture.url));
+                        }
                         pictureInQueue.remove(picture.pid);
                         destroyQueuedWebView(picture.pid);
                     }, 30000);
@@ -1300,6 +1380,10 @@ public class DownloadService extends Service {
                 }
             }, delay);
         } else {
+            AppLog.append("download", "picture final failure pid=" + picture.pid
+                    + " highRes=" + highRes + " retriesExhausted url="
+                    + AppLog.safeUrl(highRes ? picture.highRes : picture.pic)
+                    + " page=" + AppLog.safeUrl(picture.url) + " error=" + message);
             picture.retries = 0;
             task.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
@@ -1407,12 +1491,14 @@ public class DownloadService extends Service {
 
             //Log.d("DownloadManager", "picture.pid = " + picture.pid);
         } catch (IOException e) {
-            e.printStackTrace();
+            AppLog.append("download", "picture save failed pid=" + picture.pid + " "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
             task.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
             updateTaskInDb(task);
             sendFailureBroadcast("保存失败，请重新设置下载目录");
         } catch (OutOfMemoryError error) {
+            AppLog.append("download", "picture save failed pid=" + picture.pid + " OutOfMemoryError");
             task.status = STATUS_PAUSED;
             picture.status = STATUS_WAITING;
             updateTaskInDb(task);

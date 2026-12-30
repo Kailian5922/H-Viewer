@@ -3,6 +3,7 @@ package ml.puredark.hviewer.http
 import android.content.Context
 import android.os.Environment
 import android.webkit.CookieManager
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -14,10 +15,13 @@ import coil3.network.NetworkHeaders
 import coil3.network.NetworkRequest
 import coil3.network.NetworkResponse
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
 import coil3.request.Options
 import java.io.File
 import java.util.concurrent.TimeUnit
 import ml.puredark.hviewer.R
+import ml.puredark.hviewer.helpers.AppLog
 import ml.puredark.hviewer.helpers.WebViewHelper
 import ml.puredark.hviewer.ui.fragments.SettingFragment
 import ml.puredark.hviewer.utils.SharedPreferencesUtil
@@ -90,6 +94,24 @@ object CoilSetup {
         val cacheDir = File(getDiskCacheDir(context), "coil_image_cache")
 
         return ImageLoader.Builder(context)
+            .eventListener(object : EventListener() {
+                override fun onError(request: ImageRequest, result: ErrorResult) {
+                    val data = request.data
+                    val where = when (data) {
+                        is String -> AppLog.safeUrl(data)
+                        is android.net.Uri -> data.scheme + "://" +
+                            (data.lastPathSegment ?: "")
+                        is File -> "file://" + data.name
+                        else -> data?.javaClass?.simpleName ?: "null"
+                    }
+                    val t = result.throwable
+                    AppLog.append(
+                        "img",
+                        "coil onError data=" + where + " " +
+                            t.javaClass.simpleName + ": " + t.message
+                    )
+                }
+            })
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(

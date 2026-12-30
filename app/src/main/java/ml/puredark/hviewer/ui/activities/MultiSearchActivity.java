@@ -32,6 +32,7 @@ import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.MultiSearchComposeHost;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
+import ml.puredark.hviewer.helpers.AppLog;
 import okhttp3.Call;
 
 /**
@@ -380,7 +381,7 @@ public class MultiSearchActivity extends BaseActivity {
         try {
             encoded = URLEncoder.encode(keyword, "utf-8");
         } catch (UnsupportedEncodingException e) {
-            e.printStackTrace();
+            AppLog.error("MultiSearchActivity", "startSearch", e);
         }
 
         for (Site site : sites) {
@@ -440,7 +441,7 @@ public class MultiSearchActivity extends BaseActivity {
                                         }
                                     }
                                 } catch (Exception e) {
-                                    e.printStackTrace();
+                                    AppLog.error("MultiSearchActivity", "onSuccess", e);
                                 }
                                 mainHandler.post(() -> markFinished(gen, state, STATE_DONE, parsed));
                             });

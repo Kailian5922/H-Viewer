@@ -6,6 +6,7 @@ import org.apache.commons.mail.EmailException;
 import org.apache.commons.mail.HtmlEmail;
 
 import static ml.puredark.hviewer.HViewerApplication.mContext;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/8/26.
@@ -26,7 +27,7 @@ public class EmailUtil {
             sendMailByApache(to, title, content);
             SharedPreferencesUtil.saveData(mContext, "unupload_log", false);
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("EmailUtil", "sendEmail", e);
         }
     }
 

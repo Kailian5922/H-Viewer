@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import ml.puredark.hviewer.HViewerApplication;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.utils.EmailUtil;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
@@ -137,7 +138,9 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
                 pw.flush();
             }
             try (FileOutputStream fos = new FileOutputStream(f)) {
-                fos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+                // sanitize before it hits disk: exception messages can carry
+                // URLs with tokens; the file is later uploaded/exported
+                fos.write(AppLog.sanitize(sw.toString()).getBytes(StandardCharsets.UTF_8));
                 fos.flush();
             }
             pruneOldCrashLogs(dir, MAX_CRASH_LOG_FILES);
@@ -224,8 +227,7 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
             }
 
         }.start();
-        if (HViewerApplication.DEBUG)
-            ex.printStackTrace();
+        AppLog.error("CrashHandler", "handleException", ex);
         Logger.d("CrashHandler", "catched");
         MobclickAgent.reportError(mContext, ex);
         return true;
@@ -244,7 +246,7 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
             pw.flush();
             infos.put("error information", writer.toString());
         } catch (IOException e1) {
-            e1.printStackTrace();
+            AppLog.error("CrashHandler", "getErrorInfo", e1);
         }
     }
 
@@ -264,10 +266,10 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
                 infos.put(field.getName(), String.valueOf(val));
             }
         } catch (IllegalArgumentException e) {
-            e.printStackTrace();
+            AppLog.error("CrashHandler", "getMobileInfo", e);
             Log.e("UncaughtHandler", "has IllegalArgument error at method 'getMobileInfo()'");
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("CrashHandler", "getMobileInfo", e);
             Log.e("UncaughtHandler", "has IllegalAccess error at method 'getMobileInfo()'");
         }
         return sb.toString();
@@ -289,7 +291,7 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
                 infos.put("versionCode", versionCode);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("CrashHandler", "getVersionInfo", e);
             Log.e("UncaughtHandler", "has error at method 'getVersionInfo()'");
         }
     }
@@ -309,12 +311,12 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
             String filePath = path + File.separator + name;
             SimpleFileUtil.createIfNotExist(filePath);
             try {
-                SimpleFileUtil.writeString(filePath, buffer.toString(), "utf-8");
+                // sanitized: this file is emailed/uploaded on next launch
+                SimpleFileUtil.writeString(filePath, AppLog.sanitize(buffer.toString()), "utf-8");
                 SharedPreferencesUtil.saveDataSync(mContext, "unupload_log", true);
                 SharedPreferencesUtil.saveDataSync(mContext, "unupload_log_file_path", filePath);
                 Logger.d("CrashHandler", "get");
             } catch (Exception e) {
-                e.printStackTrace();
                 Logger.e("UncaughtHandler", "an error occured while writing file...", e);
             }
         }

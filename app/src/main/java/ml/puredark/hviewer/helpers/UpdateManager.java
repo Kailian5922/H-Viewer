@@ -71,25 +71,41 @@ public class UpdateManager {
         HViewerHttpClient.get(url, null, new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                if (!(result instanceof String)) return;
+                if (!(result instanceof String)) {
+                    AppLog.append("update", "check parse failed: non-string result url="
+                            + AppLog.safeUrl(url));
+                    return;
+                }
                 if (context instanceof Activity) {
                     Activity a = (Activity) context;
                     if (a.isFinishing() || a.isDestroyed()) return;
                 }
                 try {
                     JsonElement root = JsonParser.parseString((String) result);
-                    if (root == null || !root.isJsonObject()) return;
+                    if (root == null || !root.isJsonObject()) {
+                        AppLog.append("update", "check parse failed: root not object len="
+                                + ((String) result).length() + " url=" + AppLog.safeUrl(url));
+                        return;
+                    }
                     JsonObject version = root.getAsJsonObject();
                     if (version.has("prerelease") && !version.get("prerelease").isJsonNull()
                             && version.get("prerelease").getAsBoolean())
                         return;
-                    if (!version.has("assets") || !version.get("assets").isJsonArray()) return;
+                    if (!version.has("assets") || !version.get("assets").isJsonArray()) {
+                        AppLog.append("update", "check parse failed: no assets array url="
+                                + AppLog.safeUrl(url));
+                        return;
+                    }
                     JsonArray assets = version.getAsJsonArray("assets");
                     if (assets.size() > 0) {
                         String oldVersion = HViewerApplication.getVersionName();
                         String tagName = (version.has("tag_name") && !version.get("tag_name").isJsonNull())
                                 ? version.get("tag_name").getAsString() : "";
-                        if (TextUtils.isEmpty(tagName)) return;
+                        if (TextUtils.isEmpty(tagName)) {
+                            AppLog.append("update", "check parse failed: empty tag_name url="
+                                    + AppLog.safeUrl(url));
+                            return;
+                        }
                         String newVersion = (tagName.startsWith("v") || tagName.startsWith("V"))
                                 ? tagName.substring(1) : tagName;
                         // full/lite share one release: pick the asset for
@@ -105,13 +121,17 @@ public class UpdateManager {
                                 break;
                             }
                         }
-                        if (!firstAsset.has("browser_download_url") || firstAsset.get("browser_download_url").isJsonNull())
+                        if (!firstAsset.has("browser_download_url") || firstAsset.get("browser_download_url").isJsonNull()) {
+                            AppLog.append("update", "check parse failed: no browser_download_url tag="
+                                    + tagName + " url=" + AppLog.safeUrl(url));
                             return;
+                        }
                         String dlUrl = firstAsset.get("browser_download_url").getAsString();
                         String detail = (version.has("body") && !version.get("body").isJsonNull())
                                 ? version.get("body").getAsString() : "";
                         Matcher matcher = MD_LINK_PATTERN.matcher(detail);
-                        Logger.d("UpdateManager", detail);
+                        Logger.d("UpdateManager", detail.length() > 500
+                                ? detail.substring(0, 500) : detail);
                         if (matcher.find() && matcher.groupCount() > 0) {
                             dlUrl = matcher.group(1);
                             detail = matcher.replaceAll("");
@@ -120,12 +140,16 @@ public class UpdateManager {
                                 .checkUpdateInfo(oldVersion, newVersion);
                     }
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    AppLog.append("update", "check parse failed url=" + AppLog.safeUrl(url)
+                            + " " + e.getClass().getSimpleName() + ": " + e.getMessage());
                 }
             }
 
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
+                AppLog.append("update", "check onFailure url=" + AppLog.safeUrl(url)
+                        + " error=" + (error != null
+                                ? error.getErrorCode() + " " + error.getErrorString() : "null"));
             }
         });
     }
@@ -184,7 +208,8 @@ public class UpdateManager {
             if (!noticeDialog.isShowing()) NOTICE_SHOWING.set(false);
         } catch (Exception e) {
             NOTICE_SHOWING.set(false);
-            e.printStackTrace();
+            AppLog.append("update", "show notice dialog failed "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
@@ -237,12 +262,13 @@ public class UpdateManager {
 
             @Override
             public void onDownloadFailed(Exception e) {
-                e.printStackTrace();
+                AppLog.append("update", "apk download failed url=" + AppLog.safeUrl(apkUrl)
+                        + " " + (e != null
+                                ? e.getClass().getSimpleName() + ": " + e.getMessage() : "unknown"));
                 MAIN.post(() -> {
                     if (downloadDialog != null && downloadDialog.isShowing()) {
                         try { downloadDialog.dismiss(); } catch (Exception ignored) {}
                     }
-                    Logger.d("UpdateManager", "apkUrl: " + apkUrl);
                     if (!isActivityDead() && mContext instanceof BaseActivity)
                         ((BaseActivity) mContext).alert("下载失败", "网络错误");
                 });
@@ -266,7 +292,8 @@ public class UpdateManager {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             mContext.startActivity(intent);
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.append("update", "install apk failed "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
             Toast.makeText(mContext.getApplicationContext(),
                     "无法调起安装程序，请手动安装更新包", Toast.LENGTH_LONG).show();
         }

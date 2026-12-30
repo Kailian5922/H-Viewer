@@ -6,6 +6,7 @@ import java.io.IOException;
 
 import ml.puredark.hviewer.ui.compose.ComposeHost;
 import ml.puredark.hviewer.utils.SimpleFileUtil;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class LicenseActivity extends BaseActivity {
 
@@ -17,7 +18,7 @@ public class LicenseActivity extends BaseActivity {
         try {
             license = SimpleFileUtil.getFromAssets(this, "License.txt");
         } catch (IOException e) {
-            e.printStackTrace();
+            AppLog.error("LicenseActivity", "onCreate", e);
             license = "获取失败";
         }
 

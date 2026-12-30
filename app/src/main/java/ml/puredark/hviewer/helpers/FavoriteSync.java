@@ -56,7 +56,12 @@ public final class FavoriteSync {
         HViewerHttpClient.get(url, site.getHeaders(), new HViewerHttpClient.OnResponseListener() {
             @Override
             public void onSuccess(String contentType, Object result) {
-                AppLog.append("favsync", action + " ok site=" + siteTitle + " id=" + idCode);
+                String body = result instanceof String ? (String) result : "";
+                boolean suspect = body.contains("\"favorite\":false") && "add".equals(action)
+                        || body.contains("\"favorite\":true") && "remove".equals(action)
+                        || body.toLowerCase().contains("\"error\"");
+                AppLog.append("favsync", action + (suspect ? " suspect" : " ok")
+                        + " site=" + siteTitle + " id=" + idCode + " bodyLen=" + body.length());
             }
 
             @Override
@@ -81,7 +86,12 @@ public final class FavoriteSync {
     public static int pullCloudFavourites(Context context, FavouriteHolder holder) {
         if (context == null || holder == null) return 0;
         List<Site> sites = cloudSites(context);
-        if (sites.isEmpty()) return 0;
+        if (sites.isEmpty()) {
+            AppLog.append("favsync", "pull skipped: no installed site declares favoriteAction.listUrl"
+                    + " (site rule may be outdated, update it from its market source)");
+            return 0;
+        }
+        AppLog.append("favsync", "pull start sites=" + sites.size());
 
         // Existing local keys (site title + idCode) and next index per group.
         Set<String> existing = new HashSet<>();
@@ -152,7 +162,12 @@ public final class FavoriteSync {
             }
             List<Collection> items = RuleParser.getCollections(
                     new ArrayList<>(), (String) result, site.indexRule, url);
-            if (items == null || items.isEmpty()) break;
+            if (items == null || items.isEmpty()) {
+                AppLog.append("favsync", "pull parsed 0 items site=" + site.title
+                        + " page=" + page + " bodyLen=" + ((String) result).length()
+                        + (page == 1 ? " (empty list or indexRule mismatch)" : " (end of list)"));
+                break;
+            }
 
             int freshOnPage = 0;
             for (Collection item : items) {

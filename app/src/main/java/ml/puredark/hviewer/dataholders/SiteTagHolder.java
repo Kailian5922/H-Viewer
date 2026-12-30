@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import ml.puredark.hviewer.beans.Tag;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/10/12.
@@ -100,7 +101,7 @@ public class SiteTagHolder extends AbstractTagHolder {
                     String.valueOf(sid), item.title);
             return cursor != null && cursor.moveToNext();
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("SiteTagHolder", "tagExist", e);
             return true;
         } finally {
             if (cursor != null)

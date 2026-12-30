@@ -26,6 +26,7 @@ import ml.puredark.hviewer.core.CrashHandler;
 import ml.puredark.hviewer.dataholders.SearchHistoryHolder;
 import ml.puredark.hviewer.libraries.swipeback.common.SwipeBackApplication;
 import ml.puredark.hviewer.warp.WarpManager;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class HViewerApplication extends SwipeBackApplication {
     /**
@@ -60,7 +61,7 @@ public class HViewerApplication extends SwipeBackApplication {
         try {
             packInfo = packageManager.getPackageInfo(mContext.getPackageName(), 0);
         } catch (PackageManager.NameNotFoundException e) {
-            e.printStackTrace();
+            AppLog.error("HViewerApplication", "getVersionName", e);
             return "0.0.0";
         }
         String version = packInfo.versionName;

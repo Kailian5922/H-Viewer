@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.beans;
 
 import java.lang.reflect.Field;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/10/11.
@@ -19,7 +20,7 @@ public class PictureRule extends SubRule {
                 notEmpty |= (value != null);
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("PictureRule", "isEmpty", e);
         }
         return !notEmpty;
     }

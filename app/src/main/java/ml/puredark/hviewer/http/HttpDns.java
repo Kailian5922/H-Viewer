@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import okhttp3.Dns;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/9/22.
@@ -29,7 +30,7 @@ public class HttpDns implements Dns {
                     inetAddresses = Arrays.asList(InetAddress.getAllByName(ip));
                     return inetAddresses;
                 } catch (UnknownHostException e) {
-                    e.printStackTrace();
+                    AppLog.error("HttpDns", "lookup", e);
                 }
             }
         }

@@ -40,6 +40,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.text.DecimalFormat;
 import java.util.Comparator;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * @author Peli
@@ -228,9 +229,9 @@ public class FileUtils {
 
         } catch (java.io.FileNotFoundException e) {
             // TODO Auto-generated catch block
-            e.printStackTrace();
+            AppLog.error("FileUtils", "convertCodeAndGetText", e);
         } catch (IOException e) {
-            e.printStackTrace();
+            AppLog.error("FileUtils", "convertCodeAndGetText", e);
         }
         return text;
     }

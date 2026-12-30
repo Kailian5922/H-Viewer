@@ -40,7 +40,7 @@ import ml.puredark.hviewer.beans.Rule;
 import ml.puredark.hviewer.beans.Selector;
 import ml.puredark.hviewer.beans.Tag;
 import ml.puredark.hviewer.beans.Video;
-import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.utils.MathUtil;
 import ml.puredark.hviewer.utils.RegexValidateUtil;
 import ml.puredark.hviewer.utils.StringEscapeUtils;
@@ -54,6 +54,52 @@ import static java.util.regex.Pattern.DOTALL;
 public class RuleParser {
 
     private static final int MAX_RECURSION_DEPTH = 4;
+
+    /** Clues about a response body when a rule parses nothing out of it. */
+    private static String responseClues(String text) {
+        if (text == null) return "len=0 null";
+        int len = text.length();
+        String head = text.substring(0, Math.min(len, 65536));
+        String lower = head.toLowerCase(Locale.ROOT);
+        String trimmed = head.trim();
+        boolean looksHtml = trimmed.startsWith("<")
+                || lower.contains("<html") || lower.contains("<!doctype");
+        boolean cfClue = lower.contains("cloudflare")
+                || lower.contains("cf-challenge")
+                || lower.contains("challenges.cloudflare.com")
+                || lower.contains("just a moment")
+                || lower.contains("attention required")
+                || lower.contains("turnstile")
+                || lower.contains("captcha");
+        String title = "";
+        int t0 = lower.indexOf("<title");
+        if (t0 >= 0) {
+            int gt = lower.indexOf('>', t0);
+            int t1 = gt >= 0 ? lower.indexOf("</title>", gt) : -1;
+            if (gt >= 0 && t1 > gt) {
+                title = head.substring(gt + 1, t1).replaceAll("\\s+", " ").trim();
+                if (title.length() > 80) title = title.substring(0, 80);
+            }
+        }
+        String snippet = trimmed.replaceAll("\\s+", " ");
+        if (snippet.length() > 120) snippet = snippet.substring(0, 120);
+        return "len=" + len + " json=" + isJson(text) + " html=" + looksHtml
+                + " cfClue=" + cfClue
+                + (title.isEmpty() ? "" : " title=\"" + title + "\"")
+                + " head=\"" + snippet + "\"";
+    }
+
+    private static void logEmptyResult(String kind, String text, String sourceUrl, String extra) {
+        AppLog.append("rule", kind + " parsed empty"
+                + (extra != null && !extra.isEmpty() ? " " + extra : "")
+                + " url=" + AppLog.safeUrl(sourceUrl) + " " + responseClues(text));
+    }
+
+    private static void logParseFailure(String where, String sourceUrl, Throwable e) {
+        AppLog.append("rule", where + " failed url=" + AppLog.safeUrl(sourceUrl)
+                + " " + (e != null
+                        ? e.getClass().getSimpleName() + ": " + e.getMessage() : "unknown"));
+    }
 
     private static final Pattern URL_PARAM_SIMPLE = Pattern.compile("\\{([^{}]*?):([^{}]*?)\\}", DOTALL);
     private static final Pattern URL_PARAM_NESTED = Pattern.compile("\\{([^{}]*?):([^{}]*?\\{[^{}]*?\\}[^{}]*?)\\}", DOTALL);
@@ -302,16 +348,20 @@ public class RuleParser {
             try {
                 element = ctx.read(compileJsonPath(paths[i]), JsonElement.class);
             } catch (Exception e) {
-                Logger.d("RuleParser", "path[" + i + "]:" + paths[i]);
-                //e.printStackTrace();
                 try {
                     if (paths.length > i + 1) {
                         element = ctx.read(compileJsonPath(paths[i] + paths[i + 1]), JsonElement.class);
                         i++;
-                    } else
+                    } else {
+                        AppLog.append("rule", "getJsonArray path[" + i + "]=" + paths[i]
+                                + " failed " + e.getClass().getSimpleName()
+                                + ": " + e.getMessage());
                         continue;
+                    }
                 } catch (Exception e1) {
-                    //e.printStackTrace();
+                    AppLog.append("rule", "getJsonArray path[" + i + "]=" + paths[i]
+                            + " failed " + e1.getClass().getSimpleName()
+                            + ": " + e1.getMessage());
                     continue;
                 }
             }
@@ -335,14 +385,25 @@ public class RuleParser {
     }
 
     private static List<Collection> getCollections(List<Collection> collections, String text, Rule rule, String sourceUrl, boolean noRegex, int depth) {
-        if (collections == null || TextUtils.isEmpty(text) || rule == null || rule.item == null || depth > MAX_RECURSION_DEPTH)
+        if (collections == null || TextUtils.isEmpty(text) || rule == null || rule.item == null || depth > MAX_RECURSION_DEPTH) {
+            if (depth == 0) {
+                logEmptyResult("collections", text, sourceUrl,
+                        "reason=guard collectionsNull=" + (collections == null)
+                                + " ruleNull=" + (rule == null)
+                                + " itemNull=" + (rule == null || rule.item == null));
+            }
             return collections;
+        }
+        final int initialSize = collections.size();
         try {
             Iterable items;
             Pattern itemPattern = (!noRegex && rule.item.regex != null) ? compilePattern(rule.item.regex, 0) : null;
             if (!isJson(text)) {
-                if (TextUtils.isEmpty(rule.item.selector))
+                if (TextUtils.isEmpty(rule.item.selector)) {
+                    if (depth == 0)
+                        logEmptyResult("collections", text, sourceUrl, "reason=emptyItemSelector");
                     return collections;
+                }
                 Document doc = Jsoup.parse(text);
                 items = doc.select(rule.item.selector);
                 for (Object item : items) {
@@ -353,11 +414,9 @@ public class RuleParser {
                         continue;
                     if (itemPattern != null) {
                         Matcher matcher = itemPattern.matcher(itemStr);
-                        Logger.d("RuleParser", "beforeMatch");
                         if (!matcher.find()) {
                             continue;
                         } else if (matcher.groupCount() >= 1) {
-                            Logger.d("RuleParser", "matcher.groupCount() >= 1");
                             if (rule.item.replacement != null) {
                                 itemStr = applyReplacement(rule.item.replacement, matcher);
                             } else {
@@ -366,7 +425,6 @@ public class RuleParser {
                         }
                     }
                     if (rule.item.path != null && isJson(itemStr)) {
-                        Logger.d("RuleParser", "isJson : true");
                         collections = getCollections(collections, itemStr, rule, sourceUrl, true, depth + 1);
                     } else {
                         Collection collection = new Collection(collections.size() + 1);
@@ -375,11 +433,13 @@ public class RuleParser {
                     }
                 }
             } else {
-                if (TextUtils.isEmpty(rule.item.path))
+                if (TextUtils.isEmpty(rule.item.path)) {
+                    if (depth == 0)
+                        logEmptyResult("collections", text, sourceUrl, "reason=emptyItemPath");
                     return collections;
+                }
                 ReadContext ctx = JsonPath.parse(text);
                 items = getJsonArray(ctx, rule.item.path);
-                Logger.d("RuleParser", items.toString());
                 for (Object item : items) {
                     String itemStr;
                     if (item instanceof JsonElement)
@@ -399,7 +459,6 @@ public class RuleParser {
                         }
                     }
                     if (rule.item.selector != null && !isJson(itemStr)) {
-                        Logger.d("RuleParser", "isJson : false");
                         collections = getCollections(collections, itemStr, rule, sourceUrl, true, depth + 1);
                     } else {
                         Collection collection = new Collection(collections.size() + 1);
@@ -409,7 +468,18 @@ public class RuleParser {
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            logParseFailure("getCollections", sourceUrl, e);
+        }
+        if (depth == 0) {
+            int added = collections.size() - initialSize;
+            if (added <= 0) {
+                logEmptyResult("collections", text, sourceUrl,
+                        "selector=" + rule.item.selector + " path=" + rule.item.path);
+            } else {
+                AppLog.append("rule", "collections ok count=" + added
+                        + " url=" + AppLog.safeUrl(sourceUrl)
+                        + " len=" + (text != null ? text.length() : 0));
+            }
         }
         return collections;
     }
@@ -431,9 +501,14 @@ public class RuleParser {
                     JsonElement elemet = JsonParser.parseString(text);
                     collection = getCollectionDetail(collection, elemet, rule, sourceUrl);
                 }
+                if (collection != null && TextUtils.isEmpty(collection.title)
+                        && (collection.pictures == null || collection.pictures.isEmpty())
+                        && (collection.videos == null || collection.videos.isEmpty())) {
+                    logEmptyResult("collectionDetail", text, sourceUrl, "noTitleNoPicturesNoVideos");
+                }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            logParseFailure("getCollectionDetail", sourceUrl, e);
         }
         return collection;
     }
@@ -463,7 +538,7 @@ public class RuleParser {
                 element.select("script").remove();
                 description = element.select("body").html();
             } catch (Exception e) {
-                e.printStackTrace();
+                logParseFailure("getCollectionDetail.description", sourceUrl, e);
             }
         }
 
@@ -736,7 +811,7 @@ public class RuleParser {
                                     Elements elements = ("this".equals(selector.selector)) ? new Elements(Jsoup.parse(prop)) : Jsoup.parse(prop).select(selector.selector);
                                     items.addAll(elements);
                                 } catch (Exception e) {
-                                    e.printStackTrace();
+                                    logParseFailure("parseItemMatchAll", sourceUrl, e);
                                 }
                             } else {
                                 if (regexPattern != null) {
@@ -860,7 +935,8 @@ public class RuleParser {
                     }
                 }
             } catch (Exception e) {
-                Logger.d("RuleParser", "transform '" + op + "' failed: " + e.getMessage());
+                AppLog.append("rule", "transform '" + op + "' failed: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
         return current;
@@ -939,7 +1015,7 @@ public class RuleParser {
                                 }
                             }
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            logParseFailure("parseSinglePropertyMatchAll.jsonPath", sourceUrl, e);
                         }
                     }
                 }
@@ -961,7 +1037,7 @@ public class RuleParser {
                                     if (!TextUtils.isEmpty(prop))
                                         props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
                                 } catch (Exception e) {
-                                    e.printStackTrace();
+                                    logParseFailure("parseSinglePropertyMatchAll.document", sourceUrl, e);
                                 }
                             } else if (!TextUtils.isEmpty(prop) && !"null".equals(prop.trim())) {
                                 props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
@@ -1022,15 +1098,21 @@ public class RuleParser {
         if (TextUtils.isEmpty(text) || selector == null)
             return "";
         try {
+            String result;
             if (!isJson(text)) {
                 Document doc = Jsoup.parse(text);
-                return parseSingleProperty(doc, selector, sourceUrl, true);
+                result = parseSingleProperty(doc, selector, sourceUrl, true);
             } else {
                 JsonElement element = JsonParser.parseString(text);
-                return parseSingleProperty(element, selector, sourceUrl, true);
+                result = parseSingleProperty(element, selector, sourceUrl, true);
             }
+            if (TextUtils.isEmpty(result)) {
+                logEmptyResult("pictureUrl", text, sourceUrl,
+                        "selector=" + selector.selector + " path=" + selector.path);
+            }
+            return result;
         } catch (Exception e) {
-            e.printStackTrace();
+            logParseFailure("getPictureUrl", sourceUrl, e);
             return "";
         }
     }
@@ -1048,7 +1130,7 @@ public class RuleParser {
                 return parseSingleProperty(element, rule.nextPage, sourceUrl, true);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            logParseFailure("getNextPageUrl", sourceUrl, e);
             return "";
         }
     }
@@ -1072,7 +1154,11 @@ public class RuleParser {
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            logParseFailure("getCategories", sourceUrl, e);
+        }
+        if (categories.isEmpty()) {
+            logEmptyResult("categories", text, sourceUrl,
+                    "selector=" + rule.item.selector + " path=" + rule.item.path);
         }
         return categories;
     }
@@ -1104,7 +1190,10 @@ public class RuleParser {
             }
             videoUrls.addAll(dedup);
         } catch (Exception e) {
-            e.printStackTrace();
+            logParseFailure("getVideoUrl", sourceUrl, e);
+        }
+        if (videoUrls.isEmpty()) {
+            logEmptyResult("videoUrl", html, sourceUrl, null);
         }
         return videoUrls;
     }

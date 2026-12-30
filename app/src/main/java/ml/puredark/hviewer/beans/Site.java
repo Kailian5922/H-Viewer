@@ -10,6 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import ml.puredark.hviewer.core.RuleParser;
+import ml.puredark.hviewer.helpers.AppLog;
 
 public class Site {
     public final static String FLAG_NO_COVER = "noCover";
@@ -229,7 +230,7 @@ public class Site {
                 }
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("Site", "replace", e);
         }
     }
 }

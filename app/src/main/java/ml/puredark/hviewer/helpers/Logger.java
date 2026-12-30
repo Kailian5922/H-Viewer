@@ -19,6 +19,7 @@ public class Logger {
     public static void e(String tag, String message, Throwable e) {
         if (HViewerApplication.DEBUG)
             Log.e(tag, message, e);
-        AppLog.append(tag, message + (e != null ? " | " + e : ""));
+        // app.log gets the stack summary too, not just the exception line
+        AppLog.error(tag, message, e);
     }
 }

@@ -30,6 +30,7 @@ import ml.puredark.hviewer.utils.DensityUtil;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 import ml.puredark.hviewer.vless.VlessManager;
 import ml.puredark.hviewer.warp.WarpManager;
+import ml.puredark.hviewer.helpers.AppLog;
 
 import static android.app.Activity.RESULT_OK;
 import static ml.puredark.hviewer.HViewerApplication.mContext;
@@ -835,7 +836,7 @@ public class SettingFragment extends PreferenceFragment {
                         getActivity().getContentResolver().takePersistableUriPermission(
                                 uriTree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     } catch (SecurityException e) {
-                        e.printStackTrace();
+                        AppLog.error("SettingFragment", "onActivityResult", e);
                     }
                 }
                 String path = uriTree.toString();

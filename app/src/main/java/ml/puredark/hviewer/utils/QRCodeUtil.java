@@ -13,6 +13,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.Map;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * 二维码生成工具类
@@ -68,7 +69,7 @@ public class QRCodeUtil {
             //必须使用compress方法将bitmap保存到文件中再进行读取。直接返回的bitmap是没有任何压缩的，内存消耗巨大！
             return bitmap != null && bitmap.compress(Bitmap.CompressFormat.JPEG, 100, fos);
         } catch (WriterException e) {
-            e.printStackTrace();
+            AppLog.error("QRCodeUtil", "createQRImage", e);
         }
 
         return false;

@@ -23,6 +23,7 @@ import ml.puredark.hviewer.configs.Names
 import ml.puredark.hviewer.dataholders.FavouriteHolder
 import ml.puredark.hviewer.download.DownloadManager
 import ml.puredark.hviewer.http.CoilSetup
+import ml.puredark.hviewer.helpers.AppLog
 import ml.puredark.hviewer.helpers.DataBackup
 import ml.puredark.hviewer.helpers.DataRestore
 import ml.puredark.hviewer.helpers.FileHelper
@@ -311,11 +312,17 @@ object SettingsMainHost {
                                                 } finally {
                                                     holder.onDestroy()
                                                 }
-                                                if (ok) "导出收藏夹成功" else "写入收藏夹备份失败"
+                                                if (ok) "导出收藏夹成功" else {
+                                                    AppLog.append("favourite", "export failed: write returned false")
+                                                    "写入收藏夹备份失败"
+                                                }
                                             } else {
+                                                AppLog.append("favourite", "export failed: cannot create backup file")
                                                 "创建文件失败，请检查下载目录"
                                             }
                                         } catch (e: Exception) {
+                                            AppLog.append("favourite", "export failed " +
+                                                e.javaClass.simpleName + ": " + e.message)
                                             "导出收藏夹失败"
                                         }
                                         postUi { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
@@ -329,11 +336,13 @@ object SettingsMainHost {
                                                 Names.favouritesname, DownloadManager.getDownloadPath(), Names.backupdirname
                                             )
                                             if (json.isNullOrEmpty()) {
+                                                AppLog.append("favourite", "import failed: backup file missing/empty")
                                                 "未在下载目录中找到收藏夹备份"
                                             } else {
                                                 val type = object : TypeToken<ArrayList<Pair<CollectionGroup?, ArrayList<LocalCollection?>?>>>() {}.type
                                                 val favGroups: List<Pair<CollectionGroup?, List<LocalCollection?>?>?>? = Gson().fromJson(json, type)
                                                 if (favGroups == null) {
+                                                    AppLog.append("favourite", "import failed: parsed null len=" + json.length)
                                                     "收藏夹备份内容为空"
                                                 } else {
                                                     val holder = FavouriteHolder(activity)
@@ -359,6 +368,8 @@ object SettingsMainHost {
                                                 }
                                             }
                                         } catch (e: Exception) {
+                                            AppLog.append("favourite", "import failed " +
+                                                e.javaClass.simpleName + ": " + e.message)
                                             "导入收藏夹失败"
                                         }
                                         postUi { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }

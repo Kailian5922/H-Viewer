@@ -35,6 +35,7 @@ import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.WebViewHelper;
 import ml.puredark.hviewer.warp.WarpAwaitInterceptor;
 import ml.puredark.hviewer.warp.WarpProxySelector;
+import ml.puredark.hviewer.helpers.AppLog;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.ConnectionPool;
@@ -419,7 +420,7 @@ public class HViewerHttpClient {
             response = mClient.newCall(request).execute();
             return response;
         } catch (IOException | IllegalArgumentException e) {
-            e.printStackTrace();
+            AppLog.error("HViewerHttpClient", "getResponseHeader", e);
             return null;
         } finally {
             if (response != null) {
@@ -430,7 +431,7 @@ public class HViewerHttpClient {
 
     public static Object get(String url, List<Pair<String, String>> headers) {
         if (url == null || !url.startsWith("http")) {
-            Logger.d("HViewerHttpClient", "url = " + url);
+            Logger.d("HViewerHttpClient", "bad url = " + AppLog.safeUrl(url));
             return null;
         }
         if (HViewerApplication.isNetworkAvailable()) {
@@ -454,7 +455,7 @@ public class HViewerHttpClient {
                     return decodeString(b, charset);
                 }
             } catch (IOException | IllegalArgumentException e) {
-                e.printStackTrace();
+                AppLog.error("HViewerHttpClient", "get", e);
             }
         }
         return null;
@@ -490,7 +491,7 @@ public class HViewerHttpClient {
 
     public static Call get(String url, List<Pair<String, String>> headers, boolean post, RequestBody body, final OnResponseListener callback) {
         if (url == null || !url.startsWith("http")) {
-            Logger.d("HViewerHttpClient", "url = " + url);
+            Logger.d("HViewerHttpClient", "bad url = " + AppLog.safeUrl(url));
             if (callback != null) callback.onFailure(new HttpError(HttpError.ERROR_WRONG_URL));
             return null;
         }
@@ -665,7 +666,7 @@ public class HViewerHttpClient {
 
         @Override
         public void onFailure(Call call, final IOException e) {
-            e.printStackTrace();
+            AppLog.error("HViewerHttpClient", "onFailure", e);
             mHandler.post(() -> onFailure(e));
         }
 
@@ -697,10 +698,10 @@ public class HViewerHttpClient {
                 }
                 mHandler.post(() -> onResponse(contentType, body));
             } catch (IOException e) {
-                e.printStackTrace();
+                AppLog.error("HViewerHttpClient", "onResponse", e);
                 mHandler.post(() -> onFailure(e));
             } catch (Throwable t) {
-                t.printStackTrace();
+                AppLog.error("HViewerHttpClient", "onResponse", t);
                 mHandler.post(() -> onFailure(new IOException(t)));
             }
         }

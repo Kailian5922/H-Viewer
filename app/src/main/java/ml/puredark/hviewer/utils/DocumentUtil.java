@@ -9,6 +9,7 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.regex.Pattern;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/9/24.
@@ -89,7 +90,7 @@ public class DocumentUtil {
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("DocumentUtil", "createDirIfNotExist", e);
             return null;
         }
         return parent;
@@ -208,7 +209,7 @@ public class DocumentUtil {
             out.flush();
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("DocumentUtil", "writeBytes", e);
         }
         return false;
     }
@@ -231,7 +232,7 @@ public class DocumentUtil {
             out.flush();
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("DocumentUtil", "writeFromInputStream", e);
         }
         return false;
     }
@@ -292,7 +293,7 @@ public class DocumentUtil {
             }
             return bos.toByteArray();
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("DocumentUtil", "readBytes", e);
         }
         return null;
     }
@@ -406,7 +407,7 @@ public class DocumentUtil {
         try {
             return context.getContentResolver().openOutputStream(fileUri);
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("DocumentUtil", "getFileOutputSteam", e);
         }
         return null;
     }
@@ -455,7 +456,7 @@ public class DocumentUtil {
         try {
             return context.getContentResolver().openInputStream(fileUri);
         } catch (Exception e) {
-            e.printStackTrace();
+            AppLog.error("DocumentUtil", "getFileInputSteam", e);
         }
         return null;
     }

@@ -1,6 +1,7 @@
 package ml.puredark.hviewer.beans;
 
 import java.lang.reflect.Field;
+import ml.puredark.hviewer.helpers.AppLog;
 
 /**
  * Created by PureDark on 2016/10/31.
@@ -21,7 +22,7 @@ public class SubRule {
                 }
             }
         } catch (IllegalAccessException e) {
-            e.printStackTrace();
+            AppLog.error("SubRule", "replace", e);
         }
     }
 }

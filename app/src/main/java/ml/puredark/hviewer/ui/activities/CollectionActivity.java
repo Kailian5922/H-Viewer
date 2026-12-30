@@ -10,9 +10,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -47,6 +50,7 @@ import ml.puredark.hviewer.dataholders.HistoryHolder;
 import ml.puredark.hviewer.dataholders.SiteTagHolder;
 import ml.puredark.hviewer.download.DownloadManager;
 import ml.puredark.hviewer.helpers.FavoriteSync;
+import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.CollectionComposeHost;
@@ -461,6 +465,8 @@ public class CollectionActivity extends BaseActivity {
             webTimeoutRunnable = () -> {
                 if (activityDestroyed || isFinishing() || isDestroyed()) return;
                 if (generation != fetchGeneration || delivered[0]) return;
+                AppLog.append("webview", "collection gallery JS timeout 30s page=" + page
+                        + " url=" + AppLog.safeUrl(url));
                 delivered[0] = true;
                 if (mWebView != null) mWebView.stopLoading();
                 refreshing = false;
@@ -507,6 +513,8 @@ public class CollectionActivity extends BaseActivity {
 
                 @Override
                 public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                    AppLog.append("webview", "collection gallery onReceivedError code=" + errorCode
+                            + " desc=" + description + " url=" + AppLog.safeUrl(failingUrl));
                     if (activityDestroyed || generation != fetchGeneration || delivered[0]) return;
                     delivered[0] = true;
                     cancelJsPending();
@@ -517,11 +525,44 @@ public class CollectionActivity extends BaseActivity {
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                     if (request != null && !request.isForMainFrame()) return;
+                    AppLog.append("webview", "collection gallery onReceivedError code="
+                            + (error != null ? error.getErrorCode() : -1)
+                            + " desc=" + (error != null ? error.getDescription() : null)
+                            + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                    ? request.getUrl().toString() : url));
                     if (activityDestroyed || generation != fetchGeneration || delivered[0]) return;
                     delivered[0] = true;
                     cancelJsPending();
                     refreshing = false;
                     composeController.getLoading().setValue(false);
+                }
+
+                @Override
+                public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                WebResourceResponse errorResponse) {
+                    int status = errorResponse != null ? errorResponse.getStatusCode() : -1;
+                    boolean mainFrame = request == null || request.isForMainFrame();
+                    if (!mainFrame && status != 403 && status != 429 && status < 500) return;
+                    AppLog.append("webview", "collection gallery onReceivedHttpError status=" + status
+                            + " mainFrame=" + mainFrame
+                            + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
+                                    ? request.getUrl().toString() : url));
+                }
+            });
+            mWebView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                    if (consoleMessage != null
+                            && (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                                    || consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING)) {
+                        String msg = consoleMessage.message();
+                        if (msg != null && msg.length() > 300) msg = msg.substring(0, 300);
+                        AppLog.append("webview", "collection gallery console "
+                                + consoleMessage.messageLevel() + " " + msg
+                                + " src=" + AppLog.safeUrl(consoleMessage.sourceId())
+                                + ":" + consoleMessage.lineNumber());
+                    }
+                    return super.onConsoleMessage(consoleMessage);
                 }
             });
             mWebView.loadUrl(url);

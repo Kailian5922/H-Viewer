@@ -51,18 +51,35 @@ import okhttp3.Response;
  *
  * Endpoint is hardcoded to the owner's Cloudflare Worker; the upload token
  * comes from BuildConfig (CI secret), never from source. Everything written
- * here is sanitized: no Cookie/Authorization headers, no query strings,
- * no subscription links / node URIs / keys.
+ * or uploaded here is sanitized (see sanitize/safeUrl): no Cookie or
+ * Authorization values, no token/key/password in JSON, header, query or
+ * path-segment form, no subscription links / node URIs / keys.
  */
 public final class AppLog {
     public static final String UPLOAD_URL = "https://logs.cilin.dpdns.org/upload";
-    private static final int MAX_FILE = 512 * 1024;
+    private static final int MAX_FILE = 1024 * 1024;
     private static final int MAX_FAILURE_HOSTS = 64;
     private static final int MAX_LOG_QUEUE = 512;
     private static final long FLUSH_TIMEOUT_MS = 800L;
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService LOG_WRITER = new ThreadPoolExecutor(
+
+    /** Queued log write; error lines survive queue overflow, flush always runs. */
+    private static final class LogTask implements Runnable {
+        final boolean error;
+        final boolean flush;
+        private final Runnable body;
+
+        LogTask(boolean error, boolean flush, Runnable body) {
+            this.error = error;
+            this.flush = flush;
+            this.body = body;
+        }
+
+        @Override public void run() { body.run(); }
+    }
+
+    private static final ThreadPoolExecutor LOG_WRITER = new ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS,
             new LinkedBlockingQueue<>(MAX_LOG_QUEUE),
             r -> {
@@ -70,7 +87,40 @@ public final class AppLog {
                 t.setDaemon(true);
                 return t;
             },
-            new ThreadPoolExecutor.DiscardOldestPolicy());
+            // Queue full: evict the oldest non-error line first so failures
+            // (the lines worth uploading) are the last to be dropped. A
+            // non-error line arriving at an all-error queue is itself dropped;
+            // flush markers evict anything, they must run for crash/upload.
+            (r, executor) -> {
+                if (executor.isShutdown()) return;
+                java.util.Queue<Runnable> queue = executor.getQueue();
+                boolean incomingError = r instanceof LogTask && ((LogTask) r).error;
+                boolean incomingFlush = r instanceof LogTask && ((LogTask) r).flush;
+                Runnable evict = null;
+                synchronized (queue) {
+                    for (Runnable q : queue) {
+                        if (q instanceof LogTask && !((LogTask) q).error && !((LogTask) q).flush) {
+                            evict = q;
+                            break;
+                        }
+                    }
+                    if (evict == null && (incomingError || incomingFlush)) {
+                        for (Runnable q : queue) {
+                            if (q instanceof LogTask && !((LogTask) q).flush) {
+                                evict = q;
+                                break;
+                            }
+                        }
+                    }
+                    if (evict != null) queue.remove(evict);
+                }
+                if (evict != null) {
+                    try {
+                        executor.execute(r);
+                    } catch (Throwable ignored) {}
+                }
+                // else: drop the incoming non-error line, keep queued errors
+            });
     private static Context appContext;
     private static WeakReference<Activity> currentActivityRef;
     private static long lastPromptAt = 0;
@@ -90,12 +140,48 @@ public final class AppLog {
         }
     };
 
+    // Sensitive key names, incl. prefixed forms (access_token, x-api-key,
+    // X-Amz-Signature). Alternation is longest-first where it matters.
+    private static final String SENSITIVE_KEY =
+            "(?:[A-Za-z0-9]{1,24}[_-]){0,4}(?:set-cookie|cookie|proxy-authorization|authorization"
+            + "|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|csrf[_-]?token"
+            + "|token|password|passwd|pwd|secret|api[_-]?key|apikey|accesskey"
+            + "|private[_-]?key|preshared[_-]?key|public[_-]?key|privatekey|publickey|presharedkey"
+            + "|jsessionid|sessionid|session|credential|credentials|signature|sig|auth|key)";
     private static final Pattern[] REDACT = {
-            Pattern.compile("(?i)(cookie|set-cookie|authorization|token|password|passwd|secret|api[_-]?key)\\s*[:=]\\s*[^\\s;,]+"),
-            Pattern.compile("(?i)(vless|trojan|vmess|ss)://\\S+"),
-            Pattern.compile("(?i)https?://\\S*(sub|subscribe|token)\\S*"),
-            Pattern.compile("(?i)(privatekey|publickey|presharedkey)\\s*=\\s*\\S+"),
+            // node URIs carry uuid/password in the authority
+            Pattern.compile("(?i)\\b(vless|vmess|trojan|ssr|ss|hysteria2|hysteria|tuic)://\\S+"),
+            // Authorization: Bearer/Basic <value> (value is the 2nd word)
+            Pattern.compile("(?i)\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{8,}"),
+            // JSON ("cookie": "...", 'token':'...', \"key\": \"...\") and
+            // plain key=value / key: value forms; quoted values consumed whole
+            Pattern.compile("(?i)(?<![A-Za-z0-9_-])(\\\\?[\"']?" + SENSITIVE_KEY
+                    + "\\\\?[\"']?\\s*[:=]\\s*)"
+                    + "(?:\\\\?\"(?:\\\\.|[^\"\\\\])*\\\\?\"|\\\\?'(?:\\\\.|[^'\\\\])*\\\\?'"
+                    + "|[^\\s,;}&\\]]+)"),
+            // unquoted Cookie/Set-Cookie header: pairs continue past ';'
+            // (guarded so an already-redacted JSON value keeps the rest of line)
+            Pattern.compile("(?i)(?<![A-Za-z0-9_-])((?:set-)?cookie\\s*[:=]\\s*)(?!\\*\\*\\*)[^\\r\\n]+"),
+            // JWT
+            Pattern.compile("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"),
+            // UUID (VLESS uuid, device/request ids)
+            Pattern.compile("(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b"),
+            // hidden form fields carrying long csrf/session values
+            Pattern.compile("(?i)(value\\s*=\\s*\")[A-Za-z0-9._~%+/=-]{24,}(\")"),
+            Pattern.compile("(?i)(value\\s*=\\s*')[A-Za-z0-9._~%+/=-]{24,}(')"),
+            // userinfo in non-http(s) URLs (http(s) handled by redactUrl)
+            Pattern.compile("(?i)(://)[^/@\\s:]+:[^/@\\s]+@"),
     };
+    private static final String[] REDACT_REPLACEMENT = {
+            "$1://***", "$1 ***", "$1***", "$1***", "***", "***",
+            "$1***$2", "$1***$2", "$1***@",
+    };
+    private static final Pattern URL_IN_TEXT =
+            Pattern.compile("(?i)https?://[^\\s\"'<>\\\\\\])}]+");
+    private static final java.util.Set<String> SENSITIVE_SEGMENTS = new java.util.HashSet<>(
+            Arrays.asList("token", "auth", "key", "session", "sig", "sign", "signature",
+                    "sub", "subscribe", "secret", "password", "credential", "credentials",
+                    "private", "reset", "verify", "invite", "download-token"));
 
     private AppLog() {}
 
@@ -139,18 +225,158 @@ public final class AppLog {
 
     public static String sanitize(String s) {
         if (s == null) return "";
-        if (s.indexOf(':') < 0 && s.indexOf('=') < 0) return s;
         String out = s;
-        for (Pattern p : REDACT) out = p.matcher(out).replaceAll("$1=***");
+        // URLs first: userinfo/fragment stripped, sensitive query params and
+        // token-like path segments redacted, ordinary params kept for diagnosis
+        java.util.regex.Matcher m = URL_IN_TEXT.matcher(out);
+        StringBuffer buf = null;
+        while (m.find()) {
+            if (buf == null) buf = new StringBuffer(out.length());
+            String token = m.group();
+            int end = token.length();
+            while (end > 0 && ".,;:".indexOf(token.charAt(end - 1)) >= 0) end--;
+            String replacement = redactUrl(token.substring(0, end), false)
+                    + token.substring(end);
+            m.appendReplacement(buf, java.util.regex.Matcher.quoteReplacement(replacement));
+        }
+        if (buf != null) {
+            m.appendTail(buf);
+            out = buf.toString();
+        }
+        for (int i = 0; i < REDACT.length; i++) {
+            out = REDACT[i].matcher(out).replaceAll(REDACT_REPLACEMENT[i]);
+        }
         return out;
     }
 
-    /** URL reduced to scheme://host/path (query dropped: may carry tokens). */
+    /**
+     * URL reduced to scheme://host/path: query and fragment dropped (may
+     * carry tokens), userinfo stripped, token-like path segments redacted.
+     */
     public static String safeUrl(String url) {
         if (url == null) return "";
+        return sanitize(redactUrl(url.trim(), true));
+    }
+
+    private static String redactUrl(String url, boolean dropQuery) {
+        int hash = url.indexOf('#');
+        if (hash >= 0) url = url.substring(0, hash);
+        String query = null;
         int q = url.indexOf('?');
-        if (q >= 0) url = url.substring(0, q);
-        return sanitize(url);
+        if (q >= 0) {
+            query = url.substring(q + 1);
+            url = url.substring(0, q);
+        }
+        int schemeEnd = url.indexOf("://");
+        String prefix = "";
+        String rest = url;
+        if (schemeEnd >= 0) {
+            prefix = url.substring(0, schemeEnd + 3);
+            rest = url.substring(schemeEnd + 3);
+            int slash = rest.indexOf('/');
+            String authority = slash >= 0 ? rest.substring(0, slash) : rest;
+            int at = authority.lastIndexOf('@');
+            if (at >= 0) {
+                authority = "***@" + authority.substring(at + 1);
+                rest = authority + (slash >= 0 ? rest.substring(slash) : "");
+            }
+        }
+        int pathStart = rest.indexOf('/');
+        String authority = pathStart >= 0 ? rest.substring(0, pathStart) : rest;
+        String path = pathStart >= 0 ? rest.substring(pathStart) : "";
+        StringBuilder sb = new StringBuilder(url.length());
+        sb.append(prefix).append(authority);
+        String prev = "";
+        String[] segments = path.split("/", -1);
+        for (int i = 0; i < segments.length; i++) {
+            String segment = segments[i];
+            if (i == 0 && segment.isEmpty()) continue; // leading slash re-added below
+            sb.append('/');
+            if (segment.isEmpty()) continue;
+            if (SENSITIVE_SEGMENTS.contains(prev.toLowerCase(Locale.US))
+                    || isTokenLikeSegment(segment)) {
+                sb.append(redactSegmentKeepExtension(segment));
+            } else {
+                sb.append(segment);
+            }
+            prev = segment;
+        }
+        if (query != null && !dropQuery && !query.isEmpty()) {
+            sb.append('?');
+            String[] params = query.split("&", -1);
+            for (int i = 0; i < params.length; i++) {
+                if (i > 0) sb.append('&');
+                String param = params[i];
+                int eq = param.indexOf('=');
+                if (eq < 0) {
+                    sb.append(param);
+                    continue;
+                }
+                String name = param.substring(0, eq);
+                String value = param.substring(eq + 1);
+                if (isSensitiveParam(name) || isTokenLikeValue(value)) {
+                    sb.append(name).append("=***");
+                } else {
+                    sb.append(param);
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isSensitiveParam(String name) {
+        String n = name.toLowerCase(Locale.US);
+        return n.equals("sub") || n.equals("sign") || n.equals("expires")
+                || n.contains("token") || n.contains("key") || n.contains("secret")
+                || n.contains("sig") || n.contains("auth") || n.contains("session")
+                || n.contains("password") || n.contains("credential")
+                || n.contains("cookie");
+    }
+
+    /** Long mixed-case/digit path segment: a token or hash, not a slug. */
+    private static boolean isTokenLikeSegment(String segment) {
+        String stem = segment;
+        int dot = stem.lastIndexOf('.');
+        if (dot > 0 && stem.length() - dot <= 6) stem = stem.substring(0, dot);
+        if (stem.length() < 28) return false;
+        boolean digit = false, upper = false, lower = false, hex = true;
+        int hyphens = 0;
+        for (int i = 0; i < stem.length(); i++) {
+            char c = stem.charAt(i);
+            if (c >= '0' && c <= '9') digit = true;
+            else if (c >= 'A' && c <= 'F') { upper = true; }
+            else if (c >= 'G' && c <= 'Z') { upper = true; hex = false; }
+            else if (c >= 'a' && c <= 'f') { lower = true; }
+            else if (c >= 'g' && c <= 'z') { lower = true; hex = false; }
+            else if (c == '-') { hyphens++; hex = false; }
+            else if (c == '_' || c == '.' || c == '%' || c == '+' || c == '~') hex = false;
+            else return false;
+        }
+        if (hex && digit && (upper || lower)) return true; // >=28 hex chars
+        // base64url-ish token; lowercase hyphenated slugs stay readable
+        return digit && upper && lower && hyphens <= 2;
+    }
+
+    private static String redactSegmentKeepExtension(String segment) {
+        int dot = segment.lastIndexOf('.');
+        if (dot > 0 && segment.length() - dot <= 6) {
+            return "***" + segment.substring(dot);
+        }
+        return "***";
+    }
+
+    private static boolean isTokenLikeValue(String value) {
+        if (value.length() < 48) return false;
+        boolean digit = false, upper = false, lower = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= '0' && c <= '9') digit = true;
+            else if (c >= 'A' && c <= 'Z') upper = true;
+            else if (c >= 'a' && c <= 'z') lower = true;
+            else if (c != '-' && c != '_' && c != '.' && c != '%' && c != '+' && c != '~'
+                    && c != '=') return false;
+        }
+        return digit && upper && lower;
     }
 
     private static void writeLineSync(Context ctx, long timestampMs, String tag, String message) {
@@ -176,18 +402,65 @@ public final class AppLog {
     }
 
     public static void append(String tag, String message) {
+        append(tag, message, isErrorLine(tag, message));
+    }
+
+    private static void append(String tag, String message, boolean error) {
         final Context ctx = appContext;
         if (ctx == null) return;
         final long now = System.currentTimeMillis();
         try {
-            LOG_WRITER.execute(() -> writeLineSync(ctx, now, tag, message));
+            LOG_WRITER.execute(new LogTask(error, false,
+                    () -> writeLineSync(ctx, now, tag, message)));
         } catch (Throwable ignored) {}
+    }
+
+    /** Error lines win queue overflow; see LOG_WRITER rejection handler. */
+    private static boolean isErrorLine(String tag, String message) {
+        if (tag != null && (tag.equals("crash") || tag.equals("error"))) return true;
+        if (message == null) return false;
+        return message.contains("FAIL") || message.contains("-> 4")
+                || message.contains("-> 5") || message.contains("Exception")
+                || message.contains("Error") || message.contains("failed")
+                || message.contains("失败");
+    }
+
+    /**
+     * Replacement for printStackTrace(): message + exception + top frames
+     * (and causes) into app.log, sanitized on write like every line.
+     */
+    public static void error(String tag, String message, Throwable e) {
+        StringBuilder sb = new StringBuilder();
+        if (message != null && !message.isEmpty()) sb.append(message).append(" | ");
+        if (e == null) {
+            sb.append("(no exception)");
+        } else {
+            Throwable cur = e;
+            for (int depth = 0; cur != null && depth < 3; depth++) {
+                if (depth > 0) sb.append("\n  caused by: ");
+                sb.append(cur);
+                StackTraceElement[] frames = cur.getStackTrace();
+                int limit = depth == 0 ? 8 : 4;
+                for (int i = 0; i < Math.min(limit, frames.length); i++) {
+                    sb.append("\n  at ").append(frames[i]);
+                }
+                if (frames.length > limit) {
+                    sb.append("\n  ... ").append(frames.length - limit).append(" more");
+                }
+                cur = cur.getCause() == cur ? null : cur.getCause();
+            }
+        }
+        append(tag, sb.toString(), true);
     }
 
     /** Drains queued async log writes up to FLUSH_TIMEOUT_MS (for crash / log upload). */
     public static void flushSync() {
         try {
-            LOG_WRITER.submit(() -> {}).get(FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            // execute() not submit(): submit wraps in FutureTask, hiding the
+            // LogTask flush flag from the rejection handler
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            LOG_WRITER.execute(new LogTask(true, true, done::countDown));
+            done.await(FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Throwable ignored) {
@@ -207,7 +480,7 @@ public final class AppLog {
                 String snippet = "";
                 if (resp.code() >= 400 && type != null && !type.contains("image")) {
                     try {
-                        String peek = resp.peekBody(512).string()
+                        String peek = sanitize(resp.peekBody(512).string())
                                 .replaceAll("\\s+", " ").trim();
                         if (!peek.isEmpty()) {
                             snippet = " body=" + peek.substring(0, Math.min(200, peek.length()));
@@ -215,11 +488,16 @@ public final class AppLog {
                     } catch (Throwable ignored) {
                     }
                 }
-                append(kind, req.method() + " " + safeUrl(req.url().toString())
-                        + " -> " + resp.code() + " " + ms + "ms"
-                        + (len != null ? " len=" + len : "")
-                        + (type != null ? " type=" + type.split(";")[0] : "")
-                        + snippet);
+                // One line per request; fast successful images are the one
+                // flood source, so only failures/slow ones are kept for img
+                boolean keep = !("img".equals(kind) && resp.code() < 400 && ms < 3000);
+                if (keep) {
+                    append(kind, req.method() + " " + safeUrl(req.url().toString())
+                            + " -> " + resp.code() + " " + ms + "ms"
+                            + (len != null ? " len=" + len : "")
+                            + (type != null ? " type=" + type.split(";")[0] : "")
+                            + snippet);
+                }
                 if (resp.code() >= 400) {
                     noteFailure(kind, req.url().host(), "HTTP " + resp.code());
                 }
@@ -403,10 +681,16 @@ public final class AppLog {
                 .append(" android=").append(Build.VERSION.RELEASE)
                 .append(" sdk=").append(Build.VERSION.SDK_INT).append("\n");
         sb.append(assess()).append("\n");
-        appendSection(sb, "app.log", new File(ctx.getFilesDir(), "app.log.1"), 100 * 1024);
-        appendSection(sb, "app.log", new File(ctx.getFilesDir(), "app.log"), 350 * 1024);
-        appendSection(sb, "warp.log", new File(ctx.getFilesDir(), "warp.log.1"), 50 * 1024);
-        appendSection(sb, "warp.log", new File(ctx.getFilesDir(), "warp.log"), 100 * 1024);
+        // Rotated .1 tail + current file, so the pre-rotation stretch is
+        // not lost. Sizes keep the whole bundle under the upload Worker's
+        // 2M-char cap (app 960K + warp 192K + crash 144K + logcat 160K).
+        // Every section is sanitized in appendSection: warp.log (Go core
+        // output) and crash files are written outside AppLog, so upload-time
+        // sanitization is their guarantee.
+        appendSection(sb, "app.log.1", new File(ctx.getFilesDir(), "app.log.1"), 320 * 1024);
+        appendSection(sb, "app.log", new File(ctx.getFilesDir(), "app.log"), 640 * 1024);
+        appendSection(sb, "warp.log.1", new File(ctx.getFilesDir(), "warp.log.1"), 64 * 1024);
+        appendSection(sb, "warp.log", new File(ctx.getFilesDir(), "warp.log"), 128 * 1024);
         // crash logs, newest 3
         File crashDir = ctx.getExternalFilesDir("crash");
         if (crashDir != null && crashDir.isDirectory()) {
@@ -414,7 +698,7 @@ public final class AppLog {
             if (files != null) {
                 Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
                 for (int i = 0; i < Math.min(3, files.length); i++) {
-                    appendSection(sb, "crash/" + files[i].getName(), files[i], 60 * 1024);
+                    appendSection(sb, "crash/" + files[i].getName(), files[i], 48 * 1024);
                 }
             }
         }
@@ -456,7 +740,7 @@ public final class AppLog {
             java.io.InputStream in = p.getInputStream();
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);
-                if (out.size() > 200 * 1024) break;
+                if (out.size() > 160 * 1024) break;
             }
             return out.toString("UTF-8");
         } catch (Throwable e) {

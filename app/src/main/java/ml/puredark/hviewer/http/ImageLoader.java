@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 
 import ml.puredark.hviewer.HViewerApplication;
+import ml.puredark.hviewer.helpers.AppLog;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.OkHttpClient;
@@ -39,6 +40,7 @@ public class ImageLoader {
     public static void fetchImageBytes(Context context, String url, String cookie, String referer, ImageBytesCallback callback) {
         if (callback == null) return;
         if (TextUtils.isEmpty(url)) {
+            AppLog.append("img", "fetchImageBytes failed: empty url");
             callback.onFailure(new IllegalArgumentException("Empty image URL"));
             return;
         }
@@ -60,6 +62,8 @@ public class ImageLoader {
                 }
                 request = builder.build();
             } catch (IllegalArgumentException e) {
+                AppLog.append("img", "fetchImageBytes failed: invalid url "
+                        + AppLog.safeUrl(url) + " " + e.getMessage());
                 callback.onFailure(e);
                 return;
             }
@@ -104,6 +108,8 @@ public class ImageLoader {
                     in = new FileInputStream(new File(uri.getPath()));
                 }
                 if (in == null) {
+                    AppLog.append("img", "local image failed: cannot open scheme="
+                            + uri.getScheme() + " name=" + uri.getLastPathSegment());
                     callback.onFailure(new IOException("Cannot open URI: " + url));
                     return;
                 }
@@ -115,12 +121,16 @@ public class ImageLoader {
                     }
                     byte[] bytes = bos.toByteArray();
                     if (bytes.length == 0) {
+                        AppLog.append("img", "local image failed: empty scheme="
+                                + uri.getScheme() + " name=" + uri.getLastPathSegment());
                         callback.onFailure(new IOException("Empty local image: " + url));
                     } else {
                         callback.onSuccess(bytes);
                     }
                 }
             } catch (Throwable t) {
+                AppLog.append("img", "local image failed url=" + AppLog.safeUrl(url)
+                        + " " + t.getClass().getSimpleName() + ": " + t.getMessage());
                 callback.onFailure(t);
             }
         });
