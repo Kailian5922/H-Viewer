@@ -1537,12 +1537,12 @@ public class MainActivity extends BaseActivity {
     @Override
     public void onResume() {
         super.onResume();
-        WarpManager.markBootOk(this);
+        if (ml.puredark.hviewer.BuildConfig.HAS_PROXY) WarpManager.markBootOk(this);
     }
 
     @Override
     public void onPause() {
-        WarpManager.markBootOkNow(this);
+        if (ml.puredark.hviewer.BuildConfig.HAS_PROXY) WarpManager.markBootOkNow(this);
         super.onPause();
     }
 

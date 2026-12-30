@@ -134,8 +134,10 @@ public class HViewerApplication extends SwipeBackApplication {
 
         // WARP 自动恢复绝不能拖垮启动: 任何异常只降级为未开启
         try {
+            if (BuildConfig.HAS_PROXY) {
             WarpManager.init(this);
             ml.puredark.hviewer.vless.VlessManager.init(this);
+            }
         } catch (Throwable t) {
             android.util.Log.e("Warp", "init failed, continuing without WARP", t);
         }

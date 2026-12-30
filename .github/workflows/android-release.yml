@@ -60,34 +60,52 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           LOG_UPLOAD_TOKEN: ${{ secrets.LOG_UPLOAD_TOKEN }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleGithubRelease --no-daemon
+        run: ./gradlew assembleGithubFullRelease assembleGithubLiteRelease --no-daemon
 
-      - name: Verify APK signature and checksum
+      - name: Verify APK signatures and checksums
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/github/release -name "*.apk" | head -n 1)
-          echo "APK: $APK"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          "$APKSIGNER" verify --print-certs --verbose "$APK" | head -n 20
-          OUT_APK="app/build/outputs/apk/github/release/H-Viewer-github-release.apk"
-          if [ "$APK" != "$OUT_APK" ]; then
-            cp "$APK" "$OUT_APK"
+          for variant in full lite; do
+            DIR="app/build/outputs/apk/github${variant^}/release"
+            APK=$(find "$DIR" -name "*.apk" | head -n 1)
+            echo "APK ($variant): $APK"
+            "$APKSIGNER" verify --print-certs --verbose "$APK" | head -n 20
+            OUT_APK="$DIR/H-Viewer-${variant}.apk"
+            if [ "$APK" != "$OUT_APK" ]; then
+              cp "$APK" "$OUT_APK"
+            fi
+            ls -lh "$OUT_APK"
+            sha256sum "$OUT_APK"
+          done
+          echo "--- lite native libs (must not contain warp/vless/xray) ---"
+          unzip -l app/build/outputs/apk/githubLite/release/H-Viewer-lite.apk | grep -E '\.so$' || true
+          if unzip -l app/build/outputs/apk/githubLite/release/H-Viewer-lite.apk | grep -qE 'lib(warp|vless|xray)\.so'; then
+            echo "::error::lite APK still contains proxy native libs"
+            exit 1
           fi
-          ls -lh "$OUT_APK"
-          sha256sum "$OUT_APK"
 
-      - name: Upload signed APK artifact
+      - name: Upload full APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: H-Viewer-github-release
-          path: app/build/outputs/apk/github/release/H-Viewer-github-release.apk
+          name: H-Viewer-full
+          path: app/build/outputs/apk/githubFull/release/H-Viewer-full.apk
+          retention-days: 30
+
+      - name: Upload lite APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Viewer-lite
+          path: app/build/outputs/apk/githubLite/release/H-Viewer-lite.apk
           retention-days: 30
 
       - name: Create GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/github/release/H-Viewer-github-release.apk
+          files: |
+            app/build/outputs/apk/githubFull/release/H-Viewer-full.apk
+            app/build/outputs/apk/githubLite/release/H-Viewer-lite.apk
           generate_release_notes: true
 
       - name: Cleanup keystore

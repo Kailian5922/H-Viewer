@@ -88,7 +88,19 @@ public class UpdateManager {
                         if (TextUtils.isEmpty(tagName)) return;
                         String newVersion = (tagName.startsWith("v") || tagName.startsWith("V"))
                                 ? tagName.substring(1) : tagName;
+                        // full/lite share one release: pick the asset for
+                        // this flavor so lite never updates into full.
+                        String want = ml.puredark.hviewer.BuildConfig.HAS_PROXY ? "full" : "lite";
                         JsonObject firstAsset = assets.get(0).getAsJsonObject();
+                        for (int i = 0; i < assets.size(); i++) {
+                            JsonObject a = assets.get(i).getAsJsonObject();
+                            String name = (a.has("name") && !a.get("name").isJsonNull())
+                                    ? a.get("name").getAsString().toLowerCase() : "";
+                            if (name.contains(want) && name.endsWith(".apk")) {
+                                firstAsset = a;
+                                break;
+                            }
+                        }
                         if (!firstAsset.has("browser_download_url") || firstAsset.get("browser_download_url").isJsonNull())
                             return;
                         String dlUrl = firstAsset.get("browser_download_url").getAsString();

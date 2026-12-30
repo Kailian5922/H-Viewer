@@ -144,8 +144,7 @@ public class MarketActivity extends BaseActivity {
             final List<MarketSource> loaded = new ArrayList<>();
             List<MarketSource> custom = marketSourceHolder.getMarketSources();
             if (custom != null) loaded.addAll(custom);
-            loaded.add(0, new MarketSource(0, "官方市场", UrlConfig.siteSourceUrl));
-            loaded.add(0, new MarketSource(0, "凯琳市场", UrlConfig.ourMarketUrl));
+            loaded.add(0, new MarketSource(0, "官方市场", UrlConfig.ourMarketUrl));
             loaded.add(new MarketSource(-1, "添加来源", ""));
 
             runOnUiThread(() -> {

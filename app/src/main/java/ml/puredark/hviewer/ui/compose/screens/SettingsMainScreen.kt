@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import ml.puredark.hviewer.BuildConfig
 import ml.puredark.hviewer.ui.compose.components.FloatingSheetDialog
 import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
 import androidx.compose.runtime.Composable
@@ -119,7 +120,14 @@ fun SettingsMainScreen(
             .padding(bottom = 36.dp)
             .navigationBarsPadding(),
     ) {
-        SettingsHeroSection(
+        if (!BuildConfig.HAS_PROXY) {
+            SectionLabel("代理")
+            SettingsRow(
+                title = "Lite 版无内置代理",
+                summary = "此版本不含 WARP / VLESS，需要代理时请配合外部代理工具使用",
+                showChevron = false,
+            )
+        } else SettingsHeroSection(
             activePage = state.heroPage,
             warpTitle = "WARP 加速",
             warpStatus = state.warpStatus,

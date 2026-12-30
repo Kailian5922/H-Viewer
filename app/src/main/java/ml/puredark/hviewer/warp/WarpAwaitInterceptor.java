@@ -2,6 +2,7 @@ package ml.puredark.hviewer.warp;
 
 import java.io.IOException;
 
+import ml.puredark.hviewer.BuildConfig;
 import ml.puredark.hviewer.HViewerApplication;
 import okhttp3.Interceptor;
 import okhttp3.Response;
@@ -20,6 +21,7 @@ public final class WarpAwaitInterceptor implements Interceptor {
 
     @Override
     public Response intercept(Chain chain) throws IOException {
+        if (!BuildConfig.HAS_PROXY) return chain.proceed(chain.request());
         try {
             ml.puredark.hviewer.vless.VlessManager.get(HViewerApplication.mContext)
                     .awaitReady(WAIT_MS);

@@ -9,6 +9,7 @@ import java.net.URI;
 import java.util.Collections;
 import java.util.List;
 
+import ml.puredark.hviewer.BuildConfig;
 import ml.puredark.hviewer.HViewerApplication;
 
 /**
@@ -47,6 +48,7 @@ public final class WarpProxySelector extends ProxySelector {
 
     @Override
     public List<Proxy> select(URI uri) {
+        if (!BuildConfig.HAS_PROXY) return NO_PROXY_LIST;
         try {
             ml.puredark.hviewer.vless.VlessManager v =
                     ml.puredark.hviewer.vless.VlessManager.get(HViewerApplication.mContext);

@@ -9,7 +9,7 @@
   1. `device/reserved.go` + noise-protocol/send/receive：WARP reserved 3 字节（client_id 前缀），
      上游不支持；收包 type 掩码 `& 0xff`。
   2. `conn/bind_std.go`：sendmmsg/recvmmsg 失败时逐包回退。
-- 二进制以 `app/src/main/jniLibs/<abi>/libwarp.so` 打包（deflate 压缩，安装时解包到
+- 二进制以 `app/src/full/jniLibs/<abi>/libwarp.so` 打包（deflate 压缩，安装时解包到
   nativeLibraryDir 后 exec；Android 10+ W^X 下唯一可执行位置）。arm64 为 GOOS=android；
   armeabi-v7a 为 GOOS=linux 静态（android/arm 需 cgo/NDK，未验证）。
 - Java：`ml.puredark.hviewer.warp`（WarpManager 注册/进程/出口 IP、WarpProxySelector、
@@ -23,8 +23,8 @@
 ```
 export PATH=$PWD/go/bin:$PATH GOPATH=$PWD/gopath GOCACHE=$PWD/gocache CGO_ENABLED=0
 cd app
-GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../../src/app/src/main/jniLibs/arm64-v8a/libwarp.so .
-GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o ../../src/app/src/main/jniLibs/armeabi-v7a/libwarp.so .
+GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../../src/app/src/full/jniLibs/arm64-v8a/libwarp.so .
+GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o ../../src/app/src/full/jniLibs/armeabi-v7a/libwarp.so .
 go test -run TestSocksThroughTunnel .   # channel-bind 回环：隧道+SOCKS+远程DNS+reserved
 ```
 

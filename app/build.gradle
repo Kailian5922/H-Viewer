@@ -53,8 +53,8 @@ android {
         resValue "string", "app_name", "H-Viewer"
         minSdk 24
         targetSdk 36
-        versionCode 107
-        versionName "0.12.19"
+        versionCode 108
+        versionName "0.12.20"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "String", "LOG_UPLOAD_TOKEN", "\"" + (System.getenv("LOG_UPLOAD_TOKEN") ?: "") + "\""
         vectorDrawables.useSupportLibrary = true
@@ -102,7 +102,7 @@ android {
         abortOnError false
     }
 
-    flavorDimensions += "channel"
+    flavorDimensions += ["channel", "proxy"]
     productFlavors {
         coolapk {
             dimension "channel"
@@ -111,6 +111,18 @@ android {
         github {
             dimension "channel"
             manifestPlaceholders = [UMENG_CHANNEL_VALUE: "github"]
+        }
+        // full: built-in WARP/VLESS proxy (native libs in src/full/jniLibs)
+        full {
+            dimension "proxy"
+            buildConfigField "boolean", "HAS_PROXY", "true"
+        }
+        // lite: no built-in proxy, no native proxy libs; same
+        // applicationId + signing as full so the two APKs can be
+        // installed over each other keeping app data.
+        lite {
+            dimension "proxy"
+            buildConfigField "boolean", "HAS_PROXY", "false"
         }
     }
 
