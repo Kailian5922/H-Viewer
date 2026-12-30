@@ -19,8 +19,31 @@ import ml.puredark.hviewer.HViewerApplication;
  */
 public final class WarpProxySelector extends ProxySelector {
     public static final WarpProxySelector INSTANCE = new WarpProxySelector();
+    private static final List<Proxy> NO_PROXY_LIST = Collections.singletonList(Proxy.NO_PROXY);
+
+    private static final class CachedProxy {
+        final int port;
+        final List<Proxy> list;
+        CachedProxy(int port, List<Proxy> list) {
+            this.port = port;
+            this.list = list;
+        }
+    }
+
+    private volatile CachedProxy cachedSocks;
 
     private WarpProxySelector() {}
+
+    private List<Proxy> socksForPort(int port) {
+        CachedProxy current = cachedSocks;
+        if (current != null && current.port == port) {
+            return current.list;
+        }
+        List<Proxy> list = Collections.singletonList(
+                new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", port)));
+        cachedSocks = new CachedProxy(port, list);
+        return list;
+    }
 
     @Override
     public List<Proxy> select(URI uri) {
@@ -28,16 +51,14 @@ public final class WarpProxySelector extends ProxySelector {
             ml.puredark.hviewer.vless.VlessManager v =
                     ml.puredark.hviewer.vless.VlessManager.get(HViewerApplication.mContext);
             if (v.isRunning()) {
-                return Collections.singletonList(new Proxy(Proxy.Type.SOCKS,
-                        new InetSocketAddress("127.0.0.1", v.getSocksPort())));
+                return socksForPort(v.getSocksPort());
             }
             WarpManager m = WarpManager.get(HViewerApplication.mContext);
             if (m.isRunning()) {
-                return Collections.singletonList(new Proxy(Proxy.Type.SOCKS,
-                        new InetSocketAddress("127.0.0.1", m.getSocksPort())));
+                return socksForPort(m.getSocksPort());
             }
         } catch (Exception ignored) {}
-        return Collections.singletonList(Proxy.NO_PROXY);
+        return NO_PROXY_LIST;
     }
 
     @Override

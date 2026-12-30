@@ -120,6 +120,21 @@ public class HViewerHttpClient {
                 .addInterceptor(WarpAwaitInterceptor.INSTANCE);
     }
 
+    /**
+     * Evict idle connections in the shared pool off the calling thread when the
+     * active WARP/VLESS route changes, so subsequent requests immediately use
+     * the new SOCKS5 port (or direct route) instead of stale pooled sockets.
+     */
+    public static void evictConnections() {
+        try {
+            SHARED_DISPATCHER.executorService().execute(() -> {
+                try {
+                    SHARED_CONNECTION_POOL.evictAll();
+                } catch (Throwable ignored) {}
+            });
+        } catch (Throwable ignored) {}
+    }
+
     private static OkHttpClient buildHttpClient() {
         OkHttpClient.Builder builder = newSharedClientBuilder()
                 .addInterceptor(ml.puredark.hviewer.helpers.AppLog.httpInterceptor("http"))
