@@ -7,6 +7,7 @@ package ml.puredark.hviewer.ui.compose.components.liquid
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatorMutex
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
@@ -96,7 +97,7 @@ class DampedDragAnimation(
 
     fun release() {
         animationScope.launch {
-            awaitFrame()
+            withFrameNanos {}
             if (value != targetValue) {
                 val threshold = (valueRange.endInclusive - valueRange.start) * 0.025f
                 snapshotFlow { valueAnimation.value }
@@ -141,6 +142,6 @@ class DampedDragAnimation(
 }
 
 /** Catalog util from AndroidLiquidGlass examples: wait one frame. */
-private suspend fun awaitFrame() {
+private suspend fun withFrameNanos {} {
     withFrameMillis { }
 }
