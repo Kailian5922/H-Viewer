@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed as lazyListItemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -497,9 +498,17 @@ private fun CapsuleTabBar(
                 if (dragAmount.x != 0f) didDrag = true
                 val tabWidthPx = size.width.toFloat() / tabCount
                 if (tabWidthPx > 0f) {
+                    val previous = dragValue
                     dragValue = (dragValue + dragAmount.x / tabWidthPx)
                         .fastCoerceIn(0f, (tabCount - 1).toFloat())
                     snapToValue(dragValue)
+                    // Drive the pager content live with the capsule drag,
+                    // not just the indicator; release then settles both.
+                    val pageSize = pagerState.layoutInfo.pageSize
+                    val deltaPx = (dragValue - previous) * pageSize
+                    if (pageSize > 0 && deltaPx != 0f) {
+                        animationScope.launch { pagerState.scrollBy(deltaPx) }
+                    }
                 }
             },
         )
