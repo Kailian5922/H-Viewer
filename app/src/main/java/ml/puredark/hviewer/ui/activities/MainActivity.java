@@ -27,6 +27,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
@@ -40,6 +41,7 @@ import ml.puredark.hviewer.beans.Tag;
 import ml.puredark.hviewer.core.RuleParser;
 import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.dataholders.SiteTagHolder;
+import ml.puredark.hviewer.download.DownloadManager;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.helpers.UpdateManager;
 import ml.puredark.hviewer.http.HViewerHttpClient;
@@ -59,8 +61,11 @@ public class MainActivity extends BaseActivity {
     private static final int RESULT_SITE_MARKET = 4;
     private static final int RESULT_SETTING = 5;
 
+    private static final AtomicBoolean startupDownloadRecovered = new AtomicBoolean(false);
+
     private SiteHolder siteHolder;
     private SiteTagHolder siteTagHolder;
+    private DownloadManager downloadManager;
     private MainComposeHost.Controller composeController;
 
     private Site currSite;
@@ -76,6 +81,7 @@ public class MainActivity extends BaseActivity {
 
     private final List<Collection> collectionList = new ArrayList<>();
     private final java.util.Set<String> coverRequests = new java.util.HashSet<>();
+    private final java.util.Set<Integer> loginPromptedSiteIds = new java.util.HashSet<>();
     private WebView mWebView;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -84,6 +90,7 @@ public class MainActivity extends BaseActivity {
     private volatile boolean activityDestroyed = false;
     private Runnable jsTimeoutRunnable;
     private boolean jsResultDelivered = false;
+    private boolean jsFetchIsLoadMore = false;
     private Intent pendingTagIntent = null;
 
     // Back stack of list pages (site / category / tag / search), so the
@@ -216,6 +223,7 @@ public class MainActivity extends BaseActivity {
         isEndReached = st.endReached;
         setLoadingMore(false);
         composeController.getLoadMoreFailed().setValue(false);
+        composeController.getCurrentPage().setValue(currPage);
         updateHasMore();
         composeController.getCurrentSiteId().setValue(currSite.sid);
         composeController.getCurrentTitle().setValue(
@@ -602,8 +610,13 @@ public class MainActivity extends BaseActivity {
                 if (!onePage && !isLoadingMore && !isEndReached && currSite != null) {
                     composeController.getLoadMoreFailed().setValue(false);
                     setLoadingMore(true);
-                    fetchCollections(currPage + 1);
+                    fetchCollections(currPage + 1, true);
                 }
+            }
+
+            @Override
+            public void onJumpToPage(int page) {
+                jumpToPage(page);
             }
 
             @Override
@@ -695,6 +708,23 @@ public class MainActivity extends BaseActivity {
         }
 
         loadSitesAndSelectInitial();
+
+        // Recover any downloads left in STATUS_GETTING/STATUS_DOWNLOADING from a
+        // prior process kill, strictly off the UI thread.
+        dbExecutor.execute(() -> {
+            if (activityDestroyed) return;
+            try {
+                downloadManager = new DownloadManager(getApplicationContext());
+                if (startupDownloadRecovered.compareAndSet(false, true)) {
+                    downloadManager.getDownloadingTasks();
+                    if (!downloadManager.isDownloading()) {
+                        downloadManager.setAllPaused();
+                        downloadManager.saveDownloadingTasks();
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
 
         // Silent update check
         mainHandler.postDelayed(() -> {
@@ -893,6 +923,15 @@ public class MainActivity extends BaseActivity {
         }
 
         resetAndFetch();
+
+        if (site.hasFlag(Site.FLAG_LOGIN_REQUIRED)
+                && TextUtils.isEmpty(site.cookie)
+                && !TextUtils.isEmpty(site.loginUrl)
+                && loginPromptedSiteIds.add(site.sid)) {
+            showSnackBar("该站点需要登录才能访问");
+            HViewerApplication.temp = site;
+            startActivityForResult(new Intent(MainActivity.this, LoginActivity.class), RESULT_LOGIN);
+        }
     }
 
     private void parseUrl(String url) {
@@ -998,12 +1037,38 @@ public class MainActivity extends BaseActivity {
         collectionList.clear();
         composeController.setCollections(collectionList);
         parseUrl(currUrl);
+        composeController.getCurrentPage().setValue(currPage);
         updateHasMore();
         composeController.getLoading().setValue(true);
-        fetchCollections(startPage);
+        fetchCollections(startPage, false);
     }
 
-    private void fetchCollections(final int page) {
+    private void jumpToPage(int page) {
+        if (currSite == null || TextUtils.isEmpty(currUrl)) return;
+        if (page < 1) {
+            showSnackBar("请输入大于等于 1 的页码");
+            return;
+        }
+        if (onePage) {
+            showSnackBar("当前页面不支持翻页");
+            return;
+        }
+        fetchGeneration++;
+        cancelJsPending();
+        isEndReached = false;
+        setLoadingMore(false);
+        composeController.getLoadMoreFailed().setValue(false);
+        coverRequests.clear();
+        collectionList.clear();
+        composeController.setCollections(collectionList);
+        currPage = page;
+        composeController.getCurrentPage().setValue(currPage);
+        updateHasMore();
+        composeController.getLoading().setValue(true);
+        fetchCollections(page, false);
+    }
+
+    private void fetchCollections(final int page, final boolean isLoadMore) {
         if (activityDestroyed || currSite == null || TextUtils.isEmpty(currUrl)) {
             if (composeController != null) composeController.getLoading().setValue(false);
             setLoadingMore(false);
@@ -1019,7 +1084,6 @@ public class MainActivity extends BaseActivity {
         final int generation = fetchGeneration;
         final Site site = currSite;
         final boolean searchMode = isSearchMode;
-        final int firstPage = startPage;
         final String targetUrl = site.getListUrl(currUrl, page, encodedKeyword, collectionList);
         Logger.d("MainActivity", "fetchCollections: " + targetUrl);
 
@@ -1027,12 +1091,13 @@ public class MainActivity extends BaseActivity {
             if (mWebView == null) {
                 composeController.getLoading().setValue(false);
                 setLoadingMore(false);
-                if (page > firstPage)
+                if (isLoadMore)
                     composeController.getLoadMoreFailed().setValue(true);
                 return;
             }
             cancelJsPending();
             jsResultDelivered = false;
+            jsFetchIsLoadMore = isLoadMore;
             final boolean isScroll = site.hasFlag(Site.FLAG_JS_SCROLL);
             jsTimeoutRunnable = () -> {
                 if (activityDestroyed || isFinishing() || isDestroyed()) return;
@@ -1041,7 +1106,7 @@ public class MainActivity extends BaseActivity {
                 if (mWebView != null) mWebView.stopLoading();
                 composeController.getLoading().setValue(false);
                 setLoadingMore(false);
-                if (page > firstPage) {
+                if (isLoadMore) {
                     composeController.getLoadMoreFailed().setValue(true);
                 }
             };
@@ -1071,7 +1136,7 @@ public class MainActivity extends BaseActivity {
                     cancelJsPending();
                     composeController.getLoading().setValue(false);
                     setLoadingMore(false);
-                    if (page > firstPage) {
+                    if (isLoadMore) {
                         composeController.getLoadMoreFailed().setValue(true);
                     }
                 }
@@ -1084,7 +1149,7 @@ public class MainActivity extends BaseActivity {
                     cancelJsPending();
                     composeController.getLoading().setValue(false);
                     setLoadingMore(false);
-                    if (page > firstPage) {
+                    if (isLoadMore) {
                         composeController.getLoadMoreFailed().setValue(true);
                     }
                 }
@@ -1099,7 +1164,7 @@ public class MainActivity extends BaseActivity {
                             if (activityDestroyed || isFinishing() || isDestroyed()) return;
                             if (generation != fetchGeneration) return;
                             if (result instanceof String) {
-                                processResultOnUi((String) result, targetUrl, page, generation, site, searchMode, firstPage);
+                                processResultOnUi((String) result, targetUrl, page, generation, site, searchMode, isLoadMore);
                             } else {
                                 onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
                             }
@@ -1114,7 +1179,7 @@ public class MainActivity extends BaseActivity {
                                 if (generation != fetchGeneration) return;
                                 composeController.getLoading().setValue(false);
                                 setLoadingMore(false);
-                                if (page > firstPage)
+                                if (isLoadMore)
                                     composeController.getLoadMoreFailed().setValue(true);
                                 if (error != null) showSnackBar(error.getErrorString());
                             });
@@ -1135,7 +1200,7 @@ public class MainActivity extends BaseActivity {
             if (generation != fetchGeneration || currSite == null) return;
             jsResultDelivered = true;
             cancelJsPending();
-            processResultOnUi(html, url, page, generation, currSite, isSearchMode, startPage);
+            processResultOnUi(html, url, page, generation, currSite, isSearchMode, jsFetchIsLoadMore);
         });
     }
 
@@ -1146,12 +1211,12 @@ public class MainActivity extends BaseActivity {
             final int generation,
             final Site site,
             final boolean searchMode,
-            final int firstPage) {
+            final boolean isLoadMore) {
         if (activityDestroyed || isFinishing() || isDestroyed()) return;
         if (generation != fetchGeneration || site == null) return;
-        final List<Collection> existingSnapshot = (page == firstPage)
-                ? new ArrayList<>()
-                : new ArrayList<>(collectionList);
+        final List<Collection> existingSnapshot = isLoadMore
+                ? new ArrayList<>(collectionList)
+                : new ArrayList<>();
         bgExecutor.execute(() -> {
             if (activityDestroyed || generation != fetchGeneration) return;
             Rule rule = (searchMode && site.searchRule != null && site.searchRule.item != null)
@@ -1176,7 +1241,7 @@ public class MainActivity extends BaseActivity {
                 composeController.getLoading().setValue(false);
                 setLoadingMore(false);
                 composeController.getLoadMoreFailed().setValue(false);
-                if (page == firstPage) {
+                if (!isLoadMore) {
                     collectionList.clear();
                 }
                 if (parsed == null || parsed.isEmpty()) {
@@ -1187,10 +1252,11 @@ public class MainActivity extends BaseActivity {
                         c.cid = collectionList.size() + 1;
                         collectionList.add(c);
                     }
-                    if (collectionList.size() == startSize && page > firstPage) {
+                    if (collectionList.size() == startSize && isLoadMore) {
                         isEndReached = true;
                     } else {
                         currPage = page;
+                        composeController.getCurrentPage().setValue(currPage);
                     }
                 }
                 updateHasMore();
@@ -1210,6 +1276,7 @@ public class MainActivity extends BaseActivity {
                 if (pendingSite != null) HViewerApplication.temp = null;
                 dbExecutor.execute(() -> {
                     if (activityDestroyed) return;
+                    ensureHoldersOnDbThread();
                     final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
                     mainHandler.post(() -> {
                         if (activityDestroyed || isFinishing() || isDestroyed()) return;
@@ -1226,9 +1293,14 @@ public class MainActivity extends BaseActivity {
                     final Site updated = (Site) HViewerApplication.temp;
                     HViewerApplication.temp = null;
                     dbExecutor.execute(() -> {
-                        if (!activityDestroyed && siteHolder != null) {
-                            siteHolder.updateSite(updated);
-                        }
+                        if (activityDestroyed) return;
+                        ensureHoldersOnDbThread();
+                        siteHolder.updateSite(updated);
+                        final List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+                        mainHandler.post(() -> {
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                            composeController.setSites(groups);
+                        });
                     });
                     if (currSite != null && currSite.sid == updated.sid) {
                         currSite = updated;
@@ -1253,12 +1325,27 @@ public class MainActivity extends BaseActivity {
 
     @Override
     public void onDestroy() {
+        final boolean finishing = isFinishing();
+        final boolean changingConfig = isChangingConfigurations();
         activityDestroyed = true;
         fetchGeneration++;
         mainHandler.removeCallbacksAndMessages(null);
         destroyWebView();
         bgExecutor.shutdownNow();
         dbExecutor.execute(() -> {
+            if (downloadManager != null) {
+                try {
+                    if (!changingConfig) {
+                        if (finishing) {
+                            downloadManager.setAllPaused();
+                        }
+                        downloadManager.saveDownloadingTasks();
+                    }
+                    downloadManager.unbindService(getApplicationContext());
+                } catch (Throwable ignored) {
+                }
+                downloadManager = null;
+            }
             if (siteHolder != null) siteHolder.onDestroy();
             if (siteTagHolder != null) siteTagHolder.onDestroy();
         });

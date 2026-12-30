@@ -113,6 +113,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -162,6 +163,7 @@ object MainComposeHost {
         fun onRequestCover(collection: Collection)
         fun onRefresh()
         fun onLoadMore()
+        fun onJumpToPage(page: Int)
         fun onSearch(keyword: String)
         fun onOpenMultiSearch()
         fun onToggleGrid()
@@ -177,6 +179,7 @@ object MainComposeHost {
     class Controller(private val activity: BaseActivity) {
         val currentTitle = mutableStateOf("H-Viewer")
         val currentSiteId = mutableStateOf(-1)
+        val currentPage = mutableStateOf(1)
         val isGrid = mutableStateOf(false)
         val gridColumns = mutableStateOf(1)
         val initialLoading = mutableStateOf(false)
@@ -394,6 +397,7 @@ private fun MainScreen(
     // back to already-loaded cards must not replay the entrance.
     val seenCardKeys = remember(controller.currentSiteId.value) { mutableSetOf<String>() }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showJumpToPageSheet by remember { mutableStateOf(false) }
     // Long-press site actions, rendered as an in-window sheet (not a
     // Dialog): a separate dialog window steals window focus, which
     // trips PrivacyGuard's blur cover and blacks out the page behind.
@@ -455,6 +459,7 @@ private fun MainScreen(
                 state = drawerState,
                 enabled = {
                     !categoryDrawerState.isOpen &&
+                        !showJumpToPageSheet &&
                         siteActionsTarget == null && siteDeleteTarget == null &&
                         groupActionsTarget == null
                 },
@@ -618,23 +623,29 @@ private fun MainScreen(
                                     showOverflowMenu = false
                                     callbacks.onToggleGrid()
                                 }
-                                OverflowItem(HViewerIcons.Search, "多源搜索", index = 1) {
+                                if (controller.currentSiteId.value >= 0) {
+                                    OverflowItem(HViewerIcons.ChevronRight, "跳转到页数", index = 1) {
+                                        showOverflowMenu = false
+                                        showJumpToPageSheet = true
+                                    }
+                                }
+                                OverflowItem(HViewerIcons.Search, "多源搜索", index = 2) {
                                     showOverflowMenu = false
                                     scope.launch { delay(140); callbacks.onOpenMultiSearch() }
                                 }
-                                OverflowItem(HViewerIcons.Favorite, "我的收藏", index = 2) {
+                                OverflowItem(HViewerIcons.Favorite, "我的收藏", index = 3) {
                                     showOverflowMenu = false
                                     scope.launch { delay(140); callbacks.onOpenFavourite() }
                                 }
-                                OverflowItem(HViewerIcons.History, "浏览历史", index = 3) {
+                                OverflowItem(HViewerIcons.History, "浏览历史", index = 4) {
                                     showOverflowMenu = false
                                     scope.launch { delay(140); callbacks.onOpenHistory() }
                                 }
-                                OverflowItem(HViewerIcons.Download, "下载管理", index = 4) {
+                                OverflowItem(HViewerIcons.Download, "下载管理", index = 5) {
                                     showOverflowMenu = false
                                     scope.launch { delay(140); callbacks.onOpenDownload() }
                                 }
-                                OverflowItem(HViewerIcons.Settings, "设置", index = 5) {
+                                OverflowItem(HViewerIcons.Settings, "设置", index = 6) {
                                     showOverflowMenu = false
                                     scope.launch { delay(140); callbacks.onOpenSetting() }
                                 }
@@ -643,7 +654,7 @@ private fun MainScreen(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 )
                                 OverflowItem(
-                                    HViewerIcons.Logout, "退出", index = 6,
+                                    HViewerIcons.Logout, "退出", index = 7,
                                     tint = MaterialTheme.colorScheme.error,
                                 ) {
                                     showOverflowMenu = false
@@ -1017,6 +1028,16 @@ private fun MainScreen(
             onDelete = {
                 groupActionsTarget = null
                 callbacks.onSiteGroupDelete(resolvedGroup)
+            },
+        )
+    }
+    if (showJumpToPageSheet) {
+        JumpToPageSheet(
+            currentPage = controller.currentPage.value,
+            onDismiss = { showJumpToPageSheet = false },
+            onConfirm = { page ->
+                showJumpToPageSheet = false
+                callbacks.onJumpToPage(page)
             },
         )
     }
@@ -1715,6 +1736,82 @@ private fun GroupActionsSheet(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JumpToPageSheet(
+    currentPage: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    val ext = HViewerTheme.extendedColors
+    var pageText by remember { mutableStateOf("") }
+    var inputError by remember { mutableStateOf<String?>(null) }
+
+    val submit: () -> Unit = {
+        val parsed = pageText.trim().toIntOrNull()
+        if (parsed == null || parsed < 1) {
+            inputError = "请输入大于等于 1 的页码"
+        } else {
+            onConfirm(parsed)
+        }
+    }
+
+    SiteSheetScrim(onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = ext.oiSurface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.sheetEnter().fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+            ) {
+                SheetHeaderRow(
+                    title = "跳转到页数",
+                    onDismiss = onDismiss,
+                )
+                Text(
+                    text = "当前第 $currentPage 页，输入目标页码后立即跳转",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+                OutlinedTextField(
+                    value = pageText,
+                    onValueChange = { raw ->
+                        pageText = raw.filter { it.isDigit() }.take(7)
+                        if (inputError != null) inputError = null
+                    },
+                    placeholder = { Text("例如 ${(currentPage + 1).coerceAtLeast(1)}（>= 1）") },
+                    singleLine = true,
+                    isError = inputError != null,
+                    supportingText = inputError?.let { err -> { Text(err) } },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = ext.oiFill,
+                        unfocusedContainerColor = ext.oiFill,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SheetFooterButtons(
+                    cancelText = "取消",
+                    confirmText = "跳转",
+                    onCancel = onDismiss,
+                    onConfirm = submit,
+                )
             }
         }
     }
