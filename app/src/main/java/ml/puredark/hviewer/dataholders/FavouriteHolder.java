@@ -8,12 +8,16 @@ import androidx.core.util.Pair;
 import com.google.gson.Gson;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.Collection;
 import ml.puredark.hviewer.beans.CollectionGroup;
 import ml.puredark.hviewer.beans.LocalCollection;
+import ml.puredark.hviewer.beans.Site;
+import ml.puredark.hviewer.beans.SiteGroup;
 
 /**
  * Created by PureDark on 2016/8/12.
@@ -236,6 +240,89 @@ public class FavouriteHolder {
             return null;
         } finally {
             cursor.close();
+        }
+    }
+
+    /** Favourite group named after a site category, created on first use. */
+    public synchronized CollectionGroup getOrCreateGroupByTitle(String title) {
+        if (title == null || title.trim().isEmpty()) return null;
+        String trimmed = title.trim();
+        CollectionGroup group = getGroupByTitle(trimmed);
+        if (group != null) return group;
+        int gid = addFavGroup(new CollectionGroup(0, trimmed));
+        if (gid <= 0) return null;
+        group = new CollectionGroup(gid, trimmed);
+        group.index = getGroups().size();
+        updateFavGroupIndex(group);
+        return group;
+    }
+
+    /**
+     * Category title (site group) a site belongs to, e.g. the market
+     * category it was installed under. Falls back to "其他".
+     */
+    public static String siteCategoryTitle(Context context, Site site) {
+        if (context == null || site == null) return "其他";
+        SiteHolder siteHolder = new SiteHolder(context);
+        try {
+            for (SiteGroup group : siteHolder.getGroups()) {
+                if (group != null && group.gid == site.gid
+                        && group.title != null && !group.title.trim().isEmpty()
+                        && !"未分类".equals(group.title.trim())) {
+                    return group.title.trim();
+                }
+            }
+            // Site snapshot may carry a stale gid; match by title instead.
+            for (Pair<SiteGroup, List<Site>> pair : siteHolder.getSites()) {
+                if (pair == null || pair.first == null || pair.second == null) continue;
+                for (Site s : pair.second) {
+                    if (s != null && s.title != null && s.title.equals(site.title)
+                            && pair.first.title != null && !pair.first.title.trim().isEmpty()
+                            && !"未分类".equals(pair.first.title.trim())) {
+                        return pair.first.title.trim();
+                    }
+                }
+            }
+        } finally {
+            siteHolder.onDestroy();
+        }
+        return "其他";
+    }
+
+    /**
+     * Backfill: favourites still sitting in "未分类" move into a group named
+     * after their site's category ("其他" when the site is gone). Manually
+     * created groups are left untouched.
+     */
+    public synchronized void autoClassifyUncategorized(Context context) {
+        if (context == null) return;
+        CollectionGroup uncategorized = getGroupByTitle("未分类");
+        if (uncategorized == null) return;
+        List<LocalCollection> pending = null;
+        Map<Integer, Integer> nextIndexByGid = new HashMap<>();
+        for (Pair<CollectionGroup, List<LocalCollection>> pair : getFavourites()) {
+            if (pair == null || pair.first == null || pair.second == null) continue;
+            nextIndexByGid.put(pair.first.gid, pair.second.size() + 1);
+            if (pair.first.gid == uncategorized.gid) pending = pair.second;
+        }
+        if (pending == null || pending.isEmpty()) return;
+        beginTransaction();
+        try {
+            for (LocalCollection item : pending) {
+                if (item == null) continue;
+                String category = siteCategoryTitle(context, item.site);
+                CollectionGroup target = getOrCreateGroupByTitle(category);
+                if (target == null || target.gid == uncategorized.gid) continue;
+                int next = nextIndexByGid.containsKey(target.gid)
+                        ? nextIndexByGid.get(target.gid) : 1;
+                item.gid = target.gid;
+                item.index = next;
+                nextIndexByGid.put(target.gid, next + 1);
+                updateFavouriteIndex(item);
+            }
+            setTransactionSuccessful();
+        } finally {
+            endTransaction();
         }
     }
 

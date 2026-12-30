@@ -739,13 +739,21 @@ public class DownloadTaskActivity extends BaseActivity {
                     });
                     posted = true;
                 } else {
-                    mainHandler.post(() -> {
-                        favorInFlight = false;
-                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
-                        if (composeController != null) composeController.getFavored().setValue(false);
-                        requestFavorGroups();
-                    });
-                    posted = true;
+                    // Auto-classify into a group named after the site category.
+                    String category = FavouriteHolder.siteCategoryTitle(getApplicationContext(), target.site);
+                    CollectionGroup group = favouriteHolder.getOrCreateGroupByTitle(category);
+                    if (group != null) {
+                        posted = persistFavouriteToGroupOnDb(target,
+                                new LocalCollection(target, target.site), checkTarget, group.gid, group.title);
+                    } else {
+                        mainHandler.post(() -> {
+                            favorInFlight = false;
+                            if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                            if (composeController != null) composeController.getFavored().setValue(false);
+                            requestFavorGroups();
+                        });
+                        posted = true;
+                    }
                 }
             } finally {
                 if (!posted && !activityDestroyed) {

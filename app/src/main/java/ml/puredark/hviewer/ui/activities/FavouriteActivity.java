@@ -293,6 +293,8 @@ public class FavouriteActivity extends BaseActivity {
             if (mutation != null) {
                 expandGid = mutation.run();
             }
+            // Old favourites in "未分类" join their site-category group.
+            favouriteHolder.autoClassifyUncategorized(getApplicationContext());
             final List<Pair<CollectionGroup, List<LocalCollection>>> groups = favouriteHolder.getFavourites();
             final int gidToExpand = expandGid;
             runOnUiThread(() -> {
