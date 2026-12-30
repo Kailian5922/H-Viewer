@@ -216,6 +216,30 @@ public class HViewerHttpClient {
         return set;
     }
 
+    // Anti-loop: if verification "passes" in WebView but replay still gets
+    // challenged, relaunching forever traps the user (Hanime loop). Cap
+    // challenge launches per host: 2 within 5 minutes, then cool down.
+    private static final java.util.Map<String, java.util.List<Long>> challengeLaunches =
+            new java.util.HashMap<>();
+    public static synchronized boolean tryAcquireChallengeLaunch(String url) {
+        String host = null;
+        try { host = android.net.Uri.parse(url).getHost(); } catch (Throwable ignored) {}
+        if (host == null) host = String.valueOf(url);
+        long now = System.currentTimeMillis();
+        java.util.List<Long> list = challengeLaunches.get(host);
+        if (list == null) { list = new java.util.ArrayList<>(); challengeLaunches.put(host, list); }
+        list.removeIf(t -> now - t > 5 * 60 * 1000L);
+        if (list.size() >= 2) return false;
+        list.add(now);
+        return true;
+    }
+    public static synchronized void clearChallengeLaunches(String url) {
+        try {
+            String host = android.net.Uri.parse(url).getHost();
+            if (host != null) challengeLaunches.remove(host);
+        } catch (Throwable ignored) {}
+    }
+
     /** Record that this URL's origin challenged us / was verified in WebView. */
     public static void markChallengedOrigin(String url) {
         try {

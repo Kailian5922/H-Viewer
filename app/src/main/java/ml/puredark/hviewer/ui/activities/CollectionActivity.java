@@ -435,6 +435,10 @@ public class CollectionActivity extends BaseActivity {
             showSnackBar("站点需要完成安全验证，请下拉刷新重试");
             return;
         }
+        if (!HViewerHttpClient.tryAcquireChallengeLaunch(url)) {
+            showSnackBar("安全验证反复未通过，已暂停自动重试，请稍后再试");
+            return;
+        }
         cfChallengeInFlight = true;
         pendingCfPage = page;
         Intent intent = new Intent(this, CloudflareChallengeActivity.class);

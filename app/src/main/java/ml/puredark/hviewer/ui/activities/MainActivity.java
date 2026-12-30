@@ -1164,6 +1164,10 @@ public class MainActivity extends BaseActivity {
             showSnackBar("站点需要完成安全验证，请下拉刷新重试");
             return;
         }
+        if (!HViewerHttpClient.tryAcquireChallengeLaunch(url)) {
+            showSnackBar("安全验证反复未通过，已暂停自动重试，请稍后再下拉刷新");
+            return;
+        }
         cfChallengeInFlight = true;
         pendingCfPage = page;
         pendingCfIsLoadMore = isLoadMore;
@@ -1362,6 +1366,7 @@ public class MainActivity extends BaseActivity {
                             if (activityDestroyed || isFinishing() || isDestroyed()) return;
                             if (generation != fetchGeneration) return;
                             if (result instanceof String) {
+                                HViewerHttpClient.clearChallengeLaunches(targetUrl);
                                 processResultOnUi((String) result, targetUrl, page, generation, site, searchMode, isLoadMore);
                             } else {
                                 onFailure(new HViewerHttpClient.HttpError(HViewerHttpClient.HttpError.ERROR_NETWORK));
