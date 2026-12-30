@@ -112,6 +112,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.drawBehind
@@ -456,6 +457,30 @@ private fun CapsuleTabBar(
     // back to the old tab before following the pager over (flash-back).
     var pendingTarget by remember { mutableStateOf<Int?>(null) }
     val currentOnTabClick by rememberUpdatedState(onTabClick)
+    // Capsule drags drive the pager through one draining job so queued
+    // scrollBy deltas cannot land after release and cancel the settle
+    // animation (which left indicator and pager stuck mid-page).
+    var queuedPagerDelta by remember { mutableFloatStateOf(0f) }
+    var pagerScrollJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelQueuedPagerScroll() {
+        queuedPagerDelta = 0f
+        pagerScrollJob?.cancel()
+        pagerScrollJob = null
+    }
+
+    // Ask the pager to settle on [target] unless it is already exactly
+    // there. This must also run when target == currentPage: a capsule
+    // drag that does not cross to the next tab has already scrolled the
+    // pager part-way via scrollBy, and programmatic scrollBy does not
+    // snap, so without this both pager and indicator stick mid-page.
+    fun requestPagerSettle(target: Int) {
+        val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+        if (kotlin.math.abs(pos - target) > 0.001f || pagerState.isScrollInProgress) {
+            pendingTarget = target
+            currentOnTabClick(target)
+        }
+    }
     val dampedDragAnimation = remember(animationScope, tabCount) {
         DampedDragAnimation(
             animationScope = animationScope,
@@ -473,28 +498,35 @@ private fun CapsuleTabBar(
             },
             onDragStopped = {
                 dragging = false
+                cancelQueuedPagerScroll()
                 if (didDrag) {
                     val targetIndex = dragValue.fastRoundToInt()
                         .fastCoerceIn(0, tabCount - 1)
                     settleToValue(targetIndex.toFloat())
-                    if (targetIndex != pagerState.currentPage) {
-                        pendingTarget = targetIndex
-                        currentOnTabClick(targetIndex)
-                    }
+                    requestPagerSettle(targetIndex)
                 } else if (containerWidthPx > 0f) {
                     // Plain tap anywhere on the capsule: select by position.
                     val tabWidthPx = containerWidthPx / tabCount
                     val targetIndex = (downX / tabWidthPx).toInt()
                         .fastCoerceIn(0, tabCount - 1)
                     settleToValue(targetIndex.toFloat())
-                    if (targetIndex != pagerState.currentPage) {
-                        pendingTarget = targetIndex
-                        currentOnTabClick(targetIndex)
-                    }
+                    requestPagerSettle(targetIndex)
                 }
                 didDrag = false
             },
-            onDragAborted = { dragging = false },
+            onDragAborted = {
+                // Parent stole the gesture mid-drag: settle indicator and
+                // pager on the nearest tab instead of freezing mid-page.
+                dragging = false
+                cancelQueuedPagerScroll()
+                if (didDrag) {
+                    val targetIndex = dragValue.fastRoundToInt()
+                        .fastCoerceIn(0, tabCount - 1)
+                    settleToValue(targetIndex.toFloat())
+                    requestPagerSettle(targetIndex)
+                }
+                didDrag = false
+            },
             onDrag = { size, dragAmount ->
                 if (dragAmount.x != 0f) didDrag = true
                 val tabWidthPx = size.width.toFloat() / tabCount
@@ -508,7 +540,17 @@ private fun CapsuleTabBar(
                     val pageSize = pagerState.layoutInfo.pageSize
                     val deltaPx = (dragValue - previous) * pageSize
                     if (pageSize > 0 && deltaPx != 0f) {
-                        animationScope.launch { pagerState.scrollBy(deltaPx) }
+                        queuedPagerDelta += deltaPx
+                        if (pagerScrollJob?.isActive != true) {
+                            pagerScrollJob = animationScope.launch {
+                                while (queuedPagerDelta != 0f) {
+                                    val delta = queuedPagerDelta
+                                    queuedPagerDelta = 0f
+                                    pagerState.scrollBy(delta)
+                                }
+                                pagerScrollJob = null
+                            }
+                        }
                     }
                 }
             },
@@ -526,7 +568,9 @@ private fun CapsuleTabBar(
         }.collectLatest { (pos, scrolling, page) ->
             val pending = pendingTarget
             if (pending != null) {
-                if (!scrolling && page == pending) {
+                if (!scrolling && page == pending &&
+                    kotlin.math.abs(pos - pending) <= 0.001f
+                ) {
                     pendingTarget = null
                     dampedDragAnimation.snapToValue(pending.toFloat())
                 }
@@ -539,17 +583,31 @@ private fun CapsuleTabBar(
             }
         }
     }
-    // Safety: if the pager animation is cancelled (user grabs the page),
-    // drop the guard and resync to wherever the pager actually is.
+    // Safety: keep checking while a target is pending (the old one-shot
+    // check gave up if the pager was still scrolling at 800ms, leaving
+    // the guard up forever). Once the pager stops: arrived -> clear;
+    // stopped mid-page on the target page -> re-issue the settle;
+    // stopped on another page (user grabbed it) -> drop the guard and
+    // resync to wherever the pager actually is.
     LaunchedEffect(pendingTarget) {
         val pending = pendingTarget ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(800)
-        if (pendingTarget == pending && !pagerState.isScrollInProgress) {
-            pendingTarget = null
-            dampedDragAnimation.snapToValue(
-                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                    .fastCoerceIn(0f, (tabCount - 1).toFloat()),
-            )
+        while (pendingTarget == pending) {
+            kotlinx.coroutines.delay(800)
+            if (pendingTarget != pending || pagerState.isScrollInProgress) continue
+            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+            when {
+                kotlin.math.abs(pos - pending) <= 0.001f -> {
+                    pendingTarget = null
+                    dampedDragAnimation.snapToValue(pending.toFloat())
+                }
+                pagerState.currentPage == pending -> currentOnTabClick(pending)
+                else -> {
+                    pendingTarget = null
+                    dampedDragAnimation.snapToValue(
+                        pos.fastCoerceIn(0f, (tabCount - 1).toFloat()),
+                    )
+                }
+            }
         }
     }
 
