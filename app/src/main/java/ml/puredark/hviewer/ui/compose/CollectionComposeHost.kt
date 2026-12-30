@@ -1,5 +1,13 @@
 package ml.puredark.hviewer.ui.compose
 
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.text.style.ForegroundColorSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.text.style.URLSpan
+import android.text.style.UnderlineSpan
 import android.webkit.WebView
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,6 +55,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,18 +78,35 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.text.HtmlCompat
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.transformations
+import coil3.size.Size as CoilSize
+import coil3.transform.Transformation
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import kotlinx.coroutines.launch
 import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.beans.CollectionGroup
@@ -96,7 +123,10 @@ import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 import ml.puredark.hviewer.ui.compose.components.EnterAnim
 import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.components.rememberAdaptiveGridImageRequest
+import ml.puredark.hviewer.ui.compose.components.rememberBoundedImageRequest
 import ml.puredark.hviewer.ui.compose.components.staggerEnter
+import ml.puredark.hviewer.utils.RegexValidateUtil
+import org.jsoup.Jsoup
 
 /**
  * Shared pure native Jetpack Compose UI for CollectionActivity and DownloadTaskActivity.
@@ -131,6 +161,8 @@ object CollectionComposeHost {
         val datetime = mutableStateOf("")
         val rating = mutableStateOf(0f)
         val description = mutableStateOf("")
+        val collectionReferer = mutableStateOf<String?>(null)
+        val repeatedThumbnail = mutableStateOf(false)
         val loading = mutableStateOf(false)
         val favored = mutableStateOf(false)
         val showVideoTab = mutableStateOf(false)
@@ -167,6 +199,9 @@ object CollectionComposeHost {
             datetime.value = collection.datetime ?: ""
             rating.value = collection.rating
             description.value = collection.description ?: ""
+            if (!collection.referer.isNullOrBlank()) {
+                collectionReferer.value = collection.referer
+            }
             tags.clear()
             collection.tags?.let { tags.addAll(it) }
             comments.clear()
@@ -515,6 +550,35 @@ private fun CollectionDetailScreen(
                     "目录" -> {
                         val picCount = controller.pictures.size
                         val vidCount = controller.videos.size
+                        val spriteSlices by remember {
+                            derivedStateOf {
+                                if (!controller.repeatedThumbnail.value) {
+                                    emptyList()
+                                } else {
+                                    val pics = controller.pictures
+                                    val counts = HashMap<String, Int>(pics.size)
+                                    for (p in pics) {
+                                        val t = p.thumbnail
+                                        if (!t.isNullOrEmpty()) {
+                                            counts[t] = (counts[t] ?: 0) + 1
+                                        }
+                                    }
+                                    val seen = HashMap<String, Int>(counts.size)
+                                    List(pics.size) { i ->
+                                        val t = pics[i].thumbnail
+                                        if (t.isNullOrEmpty()) {
+                                            0 to 1
+                                        } else {
+                                            val total = counts[t] ?: 1
+                                            val sIdx = seen[t] ?: 0
+                                            seen[t] = sIdx + 1
+                                            sIdx to total
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val fallbackReferer = controller.collectionReferer.value
                         if (picCount == 0 && vidCount == 0 && !controller.loading.value) {
                             LazyColumn(Modifier.fillMaxSize()) {
                                 item(contentType = "empty") {
@@ -545,6 +609,8 @@ private fun CollectionDetailScreen(
                                     key = { idx, pic -> "pic_${idx}_${pic.thumbnail ?: pic.url}" },
                                     contentType = { _, _ -> "pic_thumb" },
                                 ) { idx, pic ->
+                                    val slice = spriteSlices.getOrNull(idx)
+                                    val thumbReferer = pic.referer?.takeIf { it.isNotBlank() } ?: fallbackReferer
                                     EnterAnim(
                                         index = idx,
                                         replayKey = "pic_${idx}_${pic.thumbnail ?: pic.url}",
@@ -555,6 +621,9 @@ private fun CollectionDetailScreen(
                                             imageUrl = pic.thumbnail ?: pic.url,
                                             badge = "${idx + 1}",
                                             isVideo = false,
+                                            referer = thumbReferer,
+                                            spriteIndex = slice?.first ?: 0,
+                                            spriteCount = slice?.second ?: 1,
                                             onClick = remember(idx, callbacks) { { callbacks.onPictureClick(idx) } },
                                         )
                                     }
@@ -574,6 +643,7 @@ private fun CollectionDetailScreen(
                                             imageUrl = vid.thumbnail,
                                             badge = "视频 ${idx + 1}",
                                             isVideo = true,
+                                            referer = fallbackReferer,
                                             onClick = remember(idx, callbacks) { { callbacks.onVideoClick(idx) } },
                                         )
                                     }
@@ -583,6 +653,7 @@ private fun CollectionDetailScreen(
                     }
 
                     "视频" -> {
+                        val fallbackReferer = controller.collectionReferer.value
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 148.dp),
                             contentPadding = PaddingValues(10.dp),
@@ -609,6 +680,7 @@ private fun CollectionDetailScreen(
                                         isVideo = true,
                                         aspectRatio = 16f / 10f,
                                         minCellWidth = 148.dp,
+                                        referer = fallbackReferer,
                                         onClick = remember(idx, callbacks) { { callbacks.onVideoClick(idx) } },
                                     )
                                 }
@@ -617,6 +689,8 @@ private fun CollectionDetailScreen(
                     }
 
                     "详情" -> {
+                        val uriHandler = LocalUriHandler.current
+                        val linkColor = MaterialTheme.colorScheme.primary
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -693,20 +767,37 @@ private fun CollectionDetailScreen(
                                 }
                             }
                             if (controller.description.value.isNotEmpty()) {
+                                val parsedDesc = remember(
+                                    controller.description.value,
+                                    controller.collectionReferer.value,
+                                    linkColor,
+                                    uriHandler,
+                                ) {
+                                    parseHtmlContent(
+                                        rawHtml = controller.description.value,
+                                        baseUrl = controller.collectionReferer.value,
+                                        linkColor = linkColor,
+                                        uriHandler = uriHandler,
+                                        extractImages = false,
+                                    )
+                                }
                                 HViewerCard {
-                                    Text(
-                                        text = controller.description.value,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(22.dp))
                                             .combinedClickable(
                                                 onClick = {},
-                                                onLongClick = { callbacks.onCopyText(controller.description.value) },
+                                                onLongClick = { callbacks.onCopyText(parsedDesc.text.text) },
                                             )
                                             .padding(16.dp),
-                                    )
+                                    ) {
+                                        Text(
+                                            text = parsedDesc.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(72.dp))
@@ -730,6 +821,9 @@ private fun CollectionDetailScreen(
                                 }
                             }
                         } else {
+                            val uriHandler = LocalUriHandler.current
+                            val linkColor = MaterialTheme.colorScheme.primary
+                            val fallbackReferer = controller.collectionReferer.value
                             LazyColumn(
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -742,36 +836,90 @@ private fun CollectionDetailScreen(
                                     key = { idx, c -> "cmt_${idx}_${c.author}_${c.datetime}" },
                                     contentType = { _, _ -> "comment" },
                                 ) { _, comment ->
+                                    val commentBaseUrl = comment.referer?.takeIf { it.isNotBlank() }
+                                        ?: fallbackReferer
+                                    val parsedComment = remember(
+                                        comment.content,
+                                        commentBaseUrl,
+                                        linkColor,
+                                        uriHandler,
+                                    ) {
+                                        parseHtmlContent(
+                                            rawHtml = comment.content ?: "",
+                                            baseUrl = commentBaseUrl,
+                                            linkColor = linkColor,
+                                            uriHandler = uriHandler,
+                                            extractImages = true,
+                                        )
+                                    }
                                     HViewerCard {
-                                        Column(
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.Top,
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
+                                            CommentAvatar(
+                                                avatarUrl = comment.avatar,
+                                                author = comment.author,
+                                                referer = commentBaseUrl,
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
-                                                Text(
-                                                    text = comment.author ?: "匿名",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                if (!comment.datetime.isNullOrEmpty()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
                                                     Text(
-                                                        text = comment.datetime,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        text = comment.author ?: "匿名",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (!comment.datetime.isNullOrEmpty()) {
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = comment.datetime,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                                if (parsedComment.text.isNotEmpty()) {
+                                                    Text(
+                                                        text = parsedComment.text,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
                                                     )
                                                 }
+                                                if (parsedComment.imageUrls.isNotEmpty()) {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        parsedComment.imageUrls.forEach { imgUrl ->
+                                                            val imgModel = rememberBoundedImageRequest(
+                                                                url = imgUrl,
+                                                                width = 240.dp,
+                                                                height = 180.dp,
+                                                                referer = commentBaseUrl,
+                                                            )
+                                                            AsyncImage(
+                                                                model = imgModel,
+                                                                contentDescription = null,
+                                                                contentScale = ContentScale.Fit,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .heightIn(max = 200.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .background(MaterialTheme.colorScheme.surfaceContainer),
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            Text(
-                                                text = comment.content ?: "",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
                                         }
                                     }
                                 }
@@ -959,15 +1107,34 @@ private fun ThumbnailCell(
     isVideo: Boolean,
     aspectRatio: Float = 0.75f,
     minCellWidth: Dp = 108.dp,
+    referer: String? = null,
+    spriteIndex: Int = 0,
+    spriteCount: Int = 1,
     onClick: () -> Unit,
 ) {
-    val thumbModel = rememberAdaptiveGridImageRequest(
-        url = imageUrl,
-        minCellWidth = minCellWidth,
-        aspectRatio = aspectRatio,
-        horizontalPadding = 20.dp,
-        columnSpacing = 8.dp,
-    )
+    val thumbModel = if (spriteCount > 1 && !imageUrl.isNullOrEmpty()) {
+        val context = LocalContext.current
+        remember(imageUrl, referer, spriteIndex, spriteCount, context) {
+            val builder = ImageRequest.Builder(context)
+                .data(imageUrl)
+                .size(CoilSize.ORIGINAL)
+                .allowHardware(false)
+                .transformations(RepeatedThumbnailTransformation(spriteIndex, spriteCount))
+            if (!referer.isNullOrEmpty()) {
+                builder.httpHeaders(NetworkHeaders.Builder().set("Referer", referer).build())
+            }
+            builder.build()
+        }
+    } else {
+        rememberAdaptiveGridImageRequest(
+            url = imageUrl,
+            minCellWidth = minCellWidth,
+            aspectRatio = aspectRatio,
+            horizontalPadding = 20.dp,
+            columnSpacing = 8.dp,
+            referer = referer,
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1014,6 +1181,223 @@ private fun ThumbnailCell(
             )
         }
     }
+}
+
+@Composable
+private fun CommentAvatar(
+    avatarUrl: String?,
+    author: String?,
+    referer: String?,
+) {
+    val initial = remember(author) {
+        author?.trim()?.firstOrNull()?.uppercaseChar()?.toString() ?: "匿"
+    }
+    val avatarModel = rememberBoundedImageRequest(
+        url = avatarUrl?.takeIf { it.isNotBlank() },
+        width = 36.dp,
+        height = 36.dp,
+        referer = referer,
+    )
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = initial,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        if (avatarModel != null) {
+            AsyncImage(
+                model = avatarModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+private class RepeatedThumbnailTransformation(
+    private val sliceIndex: Int,
+    private val sliceCount: Int,
+) : Transformation() {
+    override val cacheKey: String = "RepeatedThumbnailTransformation($sliceIndex/$sliceCount)"
+
+    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap {
+        if (sliceCount <= 1 || sliceIndex < 0 || sliceIndex >= sliceCount) return input
+        val srcW = input.width
+        val srcH = input.height
+        if (srcW <= 0 || srcH <= 0) return input
+
+        val cropX: Int
+        val cropY: Int
+        val cropW: Int
+        val cropH: Int
+        if (srcW >= srcH) {
+            val tileW = srcW / sliceCount
+            if (tileW <= 0 || tileW * 2 <= srcH) return input
+            val startX = tileW * sliceIndex
+            if (startX >= srcW) return input
+            cropX = startX
+            cropY = 0
+            cropW = minOf(tileW, srcW - startX)
+            cropH = srcH
+        } else {
+            val tileH = srcH / sliceCount
+            if (tileH <= 0 || tileH * 2 <= srcW) return input
+            val startY = tileH * sliceIndex
+            if (startY >= srcH) return input
+            cropX = 0
+            cropY = startY
+            cropW = srcW
+            cropH = minOf(tileH, srcH - startY)
+        }
+        if (cropW <= 0 || cropH <= 0) return input
+        return Bitmap.createBitmap(input, cropX, cropY, cropW, cropH)
+    }
+}
+
+private val BARE_URL_REGEX = Regex("https?://[^\\s<>\"'()\\[\\]]+")
+
+private data class ParsedHtmlContent(
+    val text: AnnotatedString,
+    val imageUrls: List<String>,
+)
+
+private fun parseHtmlContent(
+    rawHtml: String,
+    baseUrl: String?,
+    linkColor: Color,
+    uriHandler: UriHandler,
+    extractImages: Boolean = false,
+): ParsedHtmlContent {
+    if (rawHtml.isEmpty()) return ParsedHtmlContent(AnnotatedString(""), emptyList())
+    val extractedImages = mutableListOf<String>()
+    val cleanedHtml = if (rawHtml.contains("<img", ignoreCase = true)) {
+        try {
+            val doc = Jsoup.parseBodyFragment(rawHtml)
+            for (img in doc.select("img")) {
+                if (extractImages) {
+                    val src = img.attr("data-src").ifBlank { img.attr("src") }.trim()
+                    if (src.isNotEmpty()) {
+                        val abs = RegexValidateUtil.getAbsoluteUrlFromRelative(src, baseUrl)
+                        if (!abs.isNullOrBlank()) extractedImages.add(abs)
+                    }
+                }
+                img.remove()
+            }
+            doc.body().html()
+        } catch (_: Throwable) {
+            rawHtml
+        }
+    } else {
+        rawHtml
+    }
+
+    val spanned = HtmlCompat.fromHtml(cleanedHtml, HtmlCompat.FROM_HTML_MODE_COMPACT)
+    val full = spanned.toString()
+    var startTrim = 0
+    var endTrim = full.length
+    while (startTrim < endTrim && (full[startTrim] == '\n' || full[startTrim] == '\r' || full[startTrim] == '\uFFFC')) {
+        startTrim++
+    }
+    while (endTrim > startTrim && (full[endTrim - 1] == '\n' || full[endTrim - 1] == '\r' || full[endTrim - 1] == ' ' || full[endTrim - 1] == '\uFFFC')) {
+        endTrim--
+    }
+    val trimmed = full.substring(startTrim, endTrim).replace('\uFFFC', ' ')
+    val linkRanges = mutableListOf<IntRange>()
+
+    val annotated = buildAnnotatedString {
+        append(trimmed)
+        for (span in spanned.getSpans(0, spanned.length, Any::class.java)) {
+            val s = (spanned.getSpanStart(span) - startTrim).coerceIn(0, trimmed.length)
+            val e = (spanned.getSpanEnd(span) - startTrim).coerceIn(0, trimmed.length)
+            if (s >= e) continue
+            when (span) {
+                is URLSpan -> {
+                    val resolved = RegexValidateUtil.getAbsoluteUrlFromRelative(span.url, baseUrl)
+                        ?.trim().orEmpty()
+                    if (resolved.isNotEmpty()) {
+                        linkRanges.add(s until e)
+                        addLink(
+                            url = LinkAnnotation.Url(
+                                url = resolved,
+                                styles = TextLinkStyles(
+                                    style = SpanStyle(
+                                        color = linkColor,
+                                        textDecoration = TextDecoration.Underline,
+                                    ),
+                                ),
+                                linkInteractionListener = {
+                                    try {
+                                        uriHandler.openUri(resolved)
+                                    } catch (_: Throwable) {
+                                    }
+                                },
+                            ),
+                            start = s,
+                            end = e,
+                        )
+                    }
+                }
+                is StyleSpan -> {
+                    when (span.style) {
+                        Typeface.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), s, e)
+                        Typeface.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), s, e)
+                        Typeface.BOLD_ITALIC -> addStyle(
+                            SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic),
+                            s,
+                            e,
+                        )
+                    }
+                }
+                is UnderlineSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.Underline), s, e)
+                is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
+                is ForegroundColorSpan -> {
+                    val rawColor = span.foregroundColor
+                    val argb = if ((rawColor ushr 24) == 0) (rawColor or 0xFF000000.toInt()) else rawColor
+                    addStyle(SpanStyle(color = Color(argb)), s, e)
+                }
+                is TypefaceSpan -> {
+                    if (span.family == "monospace") {
+                        addStyle(SpanStyle(fontFamily = FontFamily.Monospace), s, e)
+                    }
+                }
+            }
+        }
+        for (match in BARE_URL_REGEX.findAll(trimmed)) {
+            val s = match.range.first
+            val e = match.range.last + 1
+            val overlaps = linkRanges.any { s < it.last + 1 && e > it.first }
+            if (!overlaps) {
+                val url = match.value
+                addLink(
+                    url = LinkAnnotation.Url(
+                        url = url,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkColor,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                        ),
+                        linkInteractionListener = {
+                            try {
+                                uriHandler.openUri(url)
+                            } catch (_: Throwable) {
+                            }
+                        },
+                    ),
+                    start = s,
+                    end = e,
+                )
+            }
+        }
+    }
+    return ParsedHtmlContent(annotated, extractedImages)
 }
 
 @Composable

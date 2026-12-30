@@ -10,10 +10,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 
+import androidx.core.content.FileProvider;
 import androidx.core.util.Pair;
+import androidx.documentfile.provider.DocumentFile;
 
 import com.umeng.analytics.MobclickAgent;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -32,6 +35,8 @@ import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.dataholders.FavouriteHolder;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.CollectionComposeHost;
+import ml.puredark.hviewer.ui.fragments.SettingFragment;
+import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 
 /**
  * 已下载画册详情页（纯原生 Jetpack Compose）。
@@ -69,8 +74,13 @@ public class DownloadTaskActivity extends BaseActivity {
         if (task.collection.videos == null) task.collection.videos = new ArrayList<>();
 
         composeController = new CollectionComposeHost.Controller(this, false, false);
+        composeController.getRepeatedThumbnail().setValue(
+                task.collection.site != null && task.collection.site.hasFlag(Site.FLAG_REPEATED_THUMBNAIL));
         composeController.updateCollection(task.collection,
                 task.collection.site != null ? task.collection.site.title : "");
+        if (TextUtils.isEmpty(composeController.getCollectionReferer().getValue())) {
+            composeController.getCollectionReferer().setValue(galleryUrl());
+        }
         composeController.updatePictures(task.collection.pictures);
         composeController.updateVideos(task.collection.videos);
         composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !task.collection.videos.isEmpty());
@@ -190,11 +200,47 @@ public class DownloadTaskActivity extends BaseActivity {
                 && task.collection.site.hasFlag(Site.FLAG_EMBED_VIDEO);
     }
 
+    private String resolveLocalVideoSource(Video video) {
+        if (video == null || TextUtils.isEmpty(video.vlink)) return null;
+        String vlink = video.vlink.trim();
+        if (vlink.isEmpty()) return null;
+        if (vlink.startsWith("content://")) {
+            try {
+                Uri uri = Uri.parse(vlink);
+                DocumentFile doc = DocumentFile.fromSingleUri(this, uri);
+                if (doc == null || doc.exists()) {
+                    return vlink;
+                }
+            } catch (Exception ignored) {
+                return vlink;
+            }
+            return null;
+        }
+        if (vlink.startsWith("file://")) {
+            try {
+                String path = Uri.parse(vlink).getPath();
+                if (!TextUtils.isEmpty(path) && new File(path).exists()) {
+                    return vlink;
+                }
+            } catch (Exception ignored) {
+            }
+            return null;
+        }
+        File file = new File(vlink);
+        if (file.exists() && file.isFile()) {
+            return Uri.fromFile(file).toString();
+        }
+        return null;
+    }
+
     private boolean needsVideoReparse() {
         if (task.collection.videos == null || task.collection.videos.isEmpty()) return true;
         for (Video video : task.collection.videos) {
-            if (video == null || TextUtils.isEmpty(video.content) || !video.content.startsWith("http"))
+            if (video == null) return true;
+            if (resolveLocalVideoSource(video) != null) continue;
+            if (TextUtils.isEmpty(video.content) || !video.content.startsWith("http")) {
                 return true;
+            }
         }
         return false;
     }
@@ -247,6 +293,18 @@ public class DownloadTaskActivity extends BaseActivity {
                                     onReparseFailed();
                                     return;
                                 }
+                                List<Video> oldVideos = new ArrayList<>(task.collection.videos);
+                                for (int i = 0; i < parsedVideos.size() && i < oldVideos.size(); i++) {
+                                    Video oldV = oldVideos.get(i);
+                                    Video newV = parsedVideos.get(i);
+                                    if (oldV != null && newV != null
+                                            && !TextUtils.isEmpty(oldV.vlink)
+                                            && TextUtils.isEmpty(newV.vlink)) {
+                                        newV.vlink = oldV.vlink;
+                                        newV.status = oldV.status;
+                                        newV.percent = oldV.percent;
+                                    }
+                                }
                                 task.collection.videos.clear();
                                 task.collection.videos.addAll(parsedVideos);
                                 composeController.updateVideos(task.collection.videos);
@@ -297,27 +355,106 @@ public class DownloadTaskActivity extends BaseActivity {
         });
     }
 
-    private void openVideoViewerByIndex(int videoIndex) {
-        if (videoIndex < 0 || videoIndex >= task.collection.videos.size()) return;
-        Video video = task.collection.videos.get(videoIndex);
-        if (video == null || TextUtils.isEmpty(video.content) || !video.content.startsWith("http")) {
-            if (isEmbedVideoSite()) {
-                pendingVideoIndex = videoIndex;
-                showSnackBar("正在重新解析视频地址...");
-                reparseVideos();
-                return;
-            }
+    private void launchLocalVideoInViewer(Video video, String localSource) {
+        Video playbackVideo = video;
+        if (TextUtils.isEmpty(video.content)) {
+            playbackVideo = new Video(video.vid, video.thumbnail, localSource);
+            playbackVideo.vlink = localSource;
+            playbackVideo.status = video.status;
+            playbackVideo.percent = video.percent;
         }
-        HViewerApplication.temp = video;
+        HViewerApplication.temp = playbackVideo;
         Intent intent = new Intent(this, VideoViewerActivity.class);
+        intent.putExtra("localVideo", localSource);
         intent.putExtra("embedVideo", isEmbedVideoSite());
         intent.putExtra("siteFlags", task.collection.site != null && task.collection.site.flag != null
                 ? task.collection.site.flag : "");
-        if (video != null && !TextUtils.isEmpty(video.vlink) && video.vlink.startsWith("file:")) {
-            intent.putExtra("localVideo", video.vlink);
-        }
         intent.putExtra("embedReferer", galleryUrl());
         startActivity(intent);
+    }
+
+    private boolean openLocalVideoExternally(String localSource) {
+        if (TextUtils.isEmpty(localSource)) return false;
+        try {
+            Uri uri;
+            if (localSource.startsWith("content://")) {
+                Uri parsed = Uri.parse(localSource);
+                DocumentFile doc = DocumentFile.fromSingleUri(this, parsed);
+                uri = (doc != null && doc.getUri() != null) ? doc.getUri() : parsed;
+            } else if (localSource.startsWith("file://")) {
+                String path = Uri.parse(localSource).getPath();
+                if (TextUtils.isEmpty(path)) return false;
+                uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", new File(path));
+            } else {
+                uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", new File(localSource));
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "video/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "选择播放器"));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void openVideoViewerByIndex(int videoIndex) {
+        if (videoIndex < 0 || videoIndex >= task.collection.videos.size()) return;
+        Video video = task.collection.videos.get(videoIndex);
+        if (video == null) return;
+
+        // Check local downloaded video (content://, file://, or filesystem path)
+        // BEFORE online video.content / reparseVideos().
+        String localSource = resolveLocalVideoSource(video);
+        if (localSource != null) {
+            Object prefObj = SharedPreferencesUtil.getData(
+                    this, SettingFragment.KEY_PREF_VIEW_VIDEO_PLAYER, SettingFragment.VIDEO_IJKPLAYER);
+            String playerType = prefObj instanceof String ? (String) prefObj : "";
+            if (SettingFragment.VIDEO_OTHERPLAYER.equals(playerType)) {
+                if (openLocalVideoExternally(localSource)) {
+                    return;
+                }
+            }
+            launchLocalVideoInViewer(video, localSource);
+            return;
+        }
+
+        if (isEmbedVideoSite()) {
+            if (!TextUtils.isEmpty(video.content) && video.content.startsWith("http")) {
+                HViewerApplication.temp = video;
+                Intent intent = new Intent(this, VideoViewerActivity.class);
+                intent.putExtra("embedVideo", true);
+                intent.putExtra("siteFlags", task.collection.site != null && task.collection.site.flag != null
+                        ? task.collection.site.flag : "");
+                intent.putExtra("embedReferer", galleryUrl());
+                startActivity(intent);
+            } else {
+                pendingVideoIndex = videoIndex;
+                showSnackBar("正在重新解析视频地址...");
+                reparseVideos();
+            }
+            return;
+        }
+
+        if (!TextUtils.isEmpty(video.content) && video.content.startsWith("http")) {
+            HViewerApplication.temp = video;
+            Intent intent = new Intent(this, VideoViewerActivity.class);
+            intent.putExtra("embedVideo", false);
+            intent.putExtra("siteFlags", task.collection.site != null && task.collection.site.flag != null
+                    ? task.collection.site.flag : "");
+            intent.putExtra("embedReferer", galleryUrl());
+            startActivity(intent);
+            return;
+        }
+
+        if (!TextUtils.isEmpty(video.vlink)) {
+            if (!openLocalVideoExternally(video.vlink.trim())) {
+                showSnackBar("无法打开本地视频");
+            }
+            return;
+        }
+
+        showSnackBar("视频为空，可能下载失败");
     }
 
     private void openInBrowser() {

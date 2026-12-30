@@ -122,7 +122,12 @@ public class CollectionActivity extends BaseActivity {
         if (collection.comments != null) commentList.addAll(collection.comments);
 
         composeController = new CollectionComposeHost.Controller(this, true, commentEnabled());
+        composeController.getRepeatedThumbnail().setValue(site.hasFlag(Site.FLAG_REPEATED_THUMBNAIL));
         composeController.updateCollection(myCollection, site.title);
+        if (TextUtils.isEmpty(composeController.getCollectionReferer().getValue())) {
+            composeController.getCollectionReferer().setValue(
+                    site.getGalleryUrl(currGalleryUrl, myCollection.idCode, startPage, myCollection.pictures));
+        }
         composeController.updatePictures(pictureList);
         composeController.updateVideos(videoList);
         composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
@@ -359,6 +364,10 @@ public class CollectionActivity extends BaseActivity {
         collection.description = myCollection.description;
         myCollection.comments = new ArrayList<>(commentList);
         composeController.updateCollection(myCollection, site.title);
+        if (TextUtils.isEmpty(myCollection.referer)) {
+            composeController.getCollectionReferer().setValue(
+                    site.getGalleryUrl(currGalleryUrl, myCollection.idCode, startPage, myCollection.pictures));
+        }
     }
 
     private void getCollectionDetail(final int page) {
