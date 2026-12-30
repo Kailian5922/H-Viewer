@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
@@ -447,6 +448,12 @@ private fun CapsuleTabBar(
     var downX by remember { mutableStateOf(0f) }
     var dragValue by remember { mutableStateOf(pagerState.currentPage.toFloat()) }
     var containerWidthPx by remember { mutableStateOf(0f) }
+    // Tab chosen on the capsule whose pager animation has not caught up
+    // yet. While set, pager progress must not drive the indicator: the
+    // pager still reports the old page, which snapped the indicator
+    // back to the old tab before following the pager over (flash-back).
+    var pendingTarget by remember { mutableStateOf<Int?>(null) }
+    val currentOnTabClick by rememberUpdatedState(onTabClick)
     val dampedDragAnimation = remember(animationScope, tabCount) {
         DampedDragAnimation(
             animationScope = animationScope,
@@ -457,6 +464,7 @@ private fun CapsuleTabBar(
             pressedScale = 1.12f,
             onDragStarted = { position ->
                 dragging = true
+                pendingTarget = null
                 didDrag = false
                 downX = position.x
                 dragValue = value
@@ -468,7 +476,8 @@ private fun CapsuleTabBar(
                         .fastCoerceIn(0, tabCount - 1)
                     settleToValue(targetIndex.toFloat())
                     if (targetIndex != pagerState.currentPage) {
-                        onTabClick(targetIndex)
+                        pendingTarget = targetIndex
+                        currentOnTabClick(targetIndex)
                     }
                 } else if (containerWidthPx > 0f) {
                     // Plain tap anywhere on the capsule: select by position.
@@ -477,7 +486,8 @@ private fun CapsuleTabBar(
                         .fastCoerceIn(0, tabCount - 1)
                     settleToValue(targetIndex.toFloat())
                     if (targetIndex != pagerState.currentPage) {
-                        onTabClick(targetIndex)
+                        pendingTarget = targetIndex
+                        currentOnTabClick(targetIndex)
                     }
                 }
                 didDrag = false
@@ -493,17 +503,42 @@ private fun CapsuleTabBar(
             },
         )
     }
-    // Pager (finger swipe or label tap animation) drives the indicator
-    // when it is not being dragged directly.
+    // Pager finger swipes drive the indicator when it is not being
+    // dragged directly and no capsule-chosen tab is still animating in.
     LaunchedEffect(dampedDragAnimation, pagerState) {
         snapshotFlow {
-            pagerState.currentPage + pagerState.currentPageOffsetFraction
-        }.collectLatest { pos ->
-            if (!dragging) {
+            Triple(
+                pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                pagerState.isScrollInProgress,
+                pagerState.currentPage,
+            )
+        }.collectLatest { (pos, scrolling, page) ->
+            val pending = pendingTarget
+            if (pending != null) {
+                if (!scrolling && page == pending) {
+                    pendingTarget = null
+                    dampedDragAnimation.snapToValue(pending.toFloat())
+                }
+                // Otherwise the pager is still catching up; leave the
+                // indicator settled on the chosen tab.
+            } else if (!dragging) {
                 dampedDragAnimation.snapToValue(
                     pos.fastCoerceIn(0f, (tabCount - 1).toFloat()),
                 )
             }
+        }
+    }
+    // Safety: if the pager animation is cancelled (user grabs the page),
+    // drop the guard and resync to wherever the pager actually is.
+    LaunchedEffect(pendingTarget) {
+        val pending = pendingTarget ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        if (pendingTarget == pending && !pagerState.isScrollInProgress) {
+            pendingTarget = null
+            dampedDragAnimation.snapToValue(
+                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .fastCoerceIn(0f, (tabCount - 1).toFloat()),
+            )
         }
     }
 
