@@ -2,7 +2,6 @@ package ml.puredark.hviewer.ui.compose.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -161,12 +163,32 @@ private fun LiquidPageIndicator(
     inactiveColor: Color,
 ) {
     val valueAnimation = remember { Animatable(progress(), 0.001f) }
+    var velocity by remember { mutableFloatStateOf(0f) }
 
+    // Snap straight to the pager progress (already finger-animated);
+    // a second spring here lagged and flashed back on settle. Velocity
+    // is tracked manually only to drive the stretch deformation.
     LaunchedEffect(Unit) {
-        snapshotFlow { progress() }.collectLatest { target ->
-            // DampedDragAnimation value spec from the library example.
-            valueAnimation.animateTo(target, spring(1f, 1000f, 0.001f))
+        var last = progress()
+        var lastTime = System.nanoTime()
+        snapshotFlow { progress() }.collect { target ->
+            val now = System.nanoTime()
+            val dt = (now - lastTime) / 1_000_000_000f
+            if (dt > 0f) {
+                val instant = (target - last) / dt
+                velocity = velocity * 0.5f + instant * 0.5f
+            }
+            last = target
+            lastTime = now
+            valueAnimation.snapTo(target)
         }
+    }
+    LaunchedEffect(kotlin.math.abs(velocity) > 0.01f) {
+        while (kotlin.math.abs(velocity) > 0.01f) {
+            withFrameMillis { }
+            velocity *= 0.82f
+        }
+        velocity = 0f
     }
 
     Box(modifier = Modifier.size(width = 36.dp, height = 10.dp)) {
@@ -193,7 +215,7 @@ private fun LiquidPageIndicator(
                     translationX = valueAnimation.value * 18.dp.toPx()
                     // LiquidBottomTabs velocity deformation formula
                     // (velocity in pages/sec, scaled like the example).
-                    val velocity = abs(valueAnimation.velocity) / 10f
+                    val velocity = abs(velocity) / 10f
                     scaleX = 1f / (1f - (velocity * 0.75f).coerceIn(0f, 0.2f))
                     scaleY = 1f - (velocity * 0.25f).coerceIn(0f, 0.2f)
                 }

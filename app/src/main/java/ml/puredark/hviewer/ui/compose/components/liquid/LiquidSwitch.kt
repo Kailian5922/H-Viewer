@@ -19,8 +19,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.lerp
-import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Liquid-motion switch: drag the thumb follow-finger (it stretches with
@@ -63,6 +62,12 @@ fun LiquidSwitch(
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val dragWidth = with(density) { 20f.dp.toPx() }
     val animationScope = rememberCoroutineScope()
+    // The drag callbacks below are remembered once; read the latest
+    // checked/callback through updated state so a tap never toggles
+    // against a stale value (which flashed the thumb back).
+    val currentChecked by rememberUpdatedState(checked)
+    val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
+    val currentIsLtr by rememberUpdatedState(isLtr)
     var didDrag by remember { mutableStateOf(false) }
     var fraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
     val interactive = enabled && onCheckedChange != null
@@ -78,38 +83,37 @@ fun LiquidSwitch(
             onDragStarted = {},
             onDragStopped = {
                 if (didDrag) {
-                    fraction = if (targetValue >= 0.5f) 1f else 0f
+                    fraction = if (fraction >= 0.5f) 1f else 0f
                     didDrag = false
                 } else {
-                    fraction = if (checked) 0f else 1f
+                    fraction = if (currentChecked) 0f else 1f
                 }
+                settleToValue(fraction)
                 val target = fraction == 1f
-                if (target != checked) onCheckedChange?.invoke(target)
+                if (target != currentChecked) currentOnCheckedChange?.invoke(target)
             },
             onDrag = { _, dragAmount ->
                 if (!didDrag) {
                     didDrag = dragAmount.x != 0f
                 }
                 val delta = dragAmount.x / dragWidth
-                fraction = if (isLtr) {
+                fraction = if (currentIsLtr) {
                     (fraction + delta).fastCoerceIn(0f, 1f)
                 } else {
                     (fraction - delta).fastCoerceIn(0f, 1f)
                 }
+                snapToValue(fraction)
             },
         )
     }
 
-    LaunchedEffect(dampedDragAnimation) {
-        snapshotFlow { fraction }.collectLatest { dampedDragAnimation.updateValue(it) }
-    }
+    // External state changes only; our own drag/tap already settled the
+    // thumb, so this no-ops then instead of replaying a swell/flash.
     LaunchedEffect(checked) {
-        snapshotFlow { checked }.collectLatest { isChecked ->
-            val target = if (isChecked) 1f else 0f
-            if (target != fraction) {
-                fraction = target
-                dampedDragAnimation.animateToValue(target)
-            }
+        val target = if (checked) 1f else 0f
+        if (target != fraction) {
+            fraction = target
+            dampedDragAnimation.settleToValue(target)
         }
     }
 

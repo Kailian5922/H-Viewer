@@ -445,6 +445,7 @@ private fun CapsuleTabBar(
     var dragging by remember { mutableStateOf(false) }
     var didDrag by remember { mutableStateOf(false) }
     var downX by remember { mutableStateOf(0f) }
+    var dragValue by remember { mutableStateOf(pagerState.currentPage.toFloat()) }
     var containerWidthPx by remember { mutableStateOf(0f) }
     val dampedDragAnimation = remember(animationScope, tabCount) {
         DampedDragAnimation(
@@ -458,13 +459,14 @@ private fun CapsuleTabBar(
                 dragging = true
                 didDrag = false
                 downX = position.x
+                dragValue = value
             },
             onDragStopped = {
                 dragging = false
                 if (didDrag) {
-                    val targetIndex = targetValue.fastRoundToInt()
+                    val targetIndex = dragValue.fastRoundToInt()
                         .fastCoerceIn(0, tabCount - 1)
-                    animateToValue(targetIndex.toFloat())
+                    settleToValue(targetIndex.toFloat())
                     if (targetIndex != pagerState.currentPage) {
                         onTabClick(targetIndex)
                     }
@@ -473,7 +475,7 @@ private fun CapsuleTabBar(
                     val tabWidthPx = containerWidthPx / tabCount
                     val targetIndex = (downX / tabWidthPx).toInt()
                         .fastCoerceIn(0, tabCount - 1)
-                    animateToValue(targetIndex.toFloat())
+                    settleToValue(targetIndex.toFloat())
                     if (targetIndex != pagerState.currentPage) {
                         onTabClick(targetIndex)
                     }
@@ -484,10 +486,9 @@ private fun CapsuleTabBar(
                 if (dragAmount.x != 0f) didDrag = true
                 val tabWidthPx = size.width.toFloat() / tabCount
                 if (tabWidthPx > 0f) {
-                    updateValue(
-                        (targetValue + dragAmount.x / tabWidthPx)
-                            .fastCoerceIn(0f, (tabCount - 1).toFloat()),
-                    )
+                    dragValue = (dragValue + dragAmount.x / tabWidthPx)
+                        .fastCoerceIn(0f, (tabCount - 1).toFloat())
+                    snapToValue(dragValue)
                 }
             },
         )
@@ -499,7 +500,7 @@ private fun CapsuleTabBar(
             pagerState.currentPage + pagerState.currentPageOffsetFraction
         }.collectLatest { pos ->
             if (!dragging) {
-                dampedDragAnimation.updateValue(
+                dampedDragAnimation.snapToValue(
                     pos.fastCoerceIn(0f, (tabCount - 1).toFloat()),
                 )
             }

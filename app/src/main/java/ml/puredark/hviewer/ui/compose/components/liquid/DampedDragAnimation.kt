@@ -117,6 +117,28 @@ class DampedDragAnimation(
         }
     }
 
+    /** Follow the finger exactly: no spring lag, no flash-back on release. */
+    fun snapToValue(value: Float) {
+        val targetValue = value.coerceIn(valueRange)
+        animationScope.launch {
+            valueAnimation.snapTo(targetValue)
+            updateVelocity()
+        }
+    }
+
+    /** Settle to [value] with the spring, without the press swell. */
+    fun settleToValue(value: Float) {
+        animationScope.launch {
+            mutatorMutex.mutate {
+                val targetValue = value.coerceIn(valueRange)
+                launch { valueAnimation.animateTo(targetValue, valueAnimationSpec) }
+                if (velocity != 0f) {
+                    launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
+                }
+            }
+        }
+    }
+
     fun animateToValue(value: Float) {
         animationScope.launch {
             mutatorMutex.mutate {
