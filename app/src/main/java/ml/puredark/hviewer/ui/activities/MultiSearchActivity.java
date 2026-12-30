@@ -57,7 +57,6 @@ public class MultiSearchActivity extends BaseActivity {
     private final ExecutorService parseExecutor = Executors.newFixedThreadPool(4);
 
     private final List<Site> allSites = new ArrayList<>();
-    private final List<SiteGroup> siteGroups = new ArrayList<>();
     private final Set<Integer> selectedSids = new HashSet<>();
     private int selectedSort = 0;
     private boolean sitesLoaded = false;
@@ -95,45 +94,6 @@ public class MultiSearchActivity extends BaseActivity {
             public void onToggleSite(int sid) {
                 if (selectedSids.contains(sid)) selectedSids.remove(sid);
                 else selectedSids.add(sid);
-                saveSelection();
-                composeController.setSelectedSids(selectedSids);
-                syncSortUi();
-            }
-
-            @Override
-            public void onToggleGroup(int gid) {
-                List<Site> groupSites = sitesInGroup(gid);
-                boolean allSelected = !groupSites.isEmpty();
-                for (Site site : groupSites) {
-                    if (!selectedSids.contains(site.sid)) {
-                        allSelected = false;
-                        break;
-                    }
-                }
-                for (Site site : groupSites) {
-                    if (allSelected) selectedSids.remove(site.sid);
-                    else selectedSids.add(site.sid);
-                }
-                saveSelection();
-                composeController.setSelectedSids(selectedSids);
-                syncSortUi();
-            }
-
-            @Override
-            public void onSelectOnlyGroup(int gid) {
-                selectedSids.clear();
-                for (Site site : sitesInGroup(gid)) selectedSids.add(site.sid);
-                saveSelection();
-                composeController.setSelectedSids(selectedSids);
-                syncSortUi();
-            }
-
-            @Override
-            public void onSetAllSelected(boolean selected) {
-                selectedSids.clear();
-                if (selected) {
-                    for (Site site : allSites) selectedSids.add(site.sid);
-                }
                 saveSelection();
                 composeController.setSelectedSids(selectedSids);
                 syncSortUi();
@@ -226,7 +186,7 @@ public class MultiSearchActivity extends BaseActivity {
                 selectedSort = initialSort;
                 sitesLoaded = true;
 
-                composeController.setSites(allSites, selectedSids, siteGroups);
+                composeController.setSites(allSites, selectedSids);
                 syncSortUi();
 
                 String kw = pendingKeyword;
@@ -236,14 +196,6 @@ public class MultiSearchActivity extends BaseActivity {
                 }
             });
         });
-    }
-
-    private List<Site> sitesInGroup(int gid) {
-        List<Site> result = new ArrayList<>();
-        for (Site site : allSites) {
-            if (site.gid == gid) result.add(site);
-        }
-        return result;
     }
 
     private void saveSelection() {
@@ -305,7 +257,6 @@ public class MultiSearchActivity extends BaseActivity {
 
     private List<Site> loadSearchableSites(int[] skippedOut) {
         List<Site> sites = new ArrayList<>();
-        List<SiteGroup> groups = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int skipped = 0;
         SiteHolder holder = null;
@@ -313,7 +264,6 @@ public class MultiSearchActivity extends BaseActivity {
             holder = new SiteHolder(getApplicationContext());
             for (Pair<SiteGroup, List<Site>> group : holder.getSites()) {
                 if (group == null || group.second == null) continue;
-                int before = sites.size();
                 for (Site site : group.second) {
                     if (site == null || TextUtils.isEmpty(site.searchUrl)) continue;
                     if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
@@ -325,15 +275,10 @@ public class MultiSearchActivity extends BaseActivity {
                         site.flag = site.flag.replace(Site.FLAG_PRELOAD_GALLERY, "");
                     sites.add(site);
                 }
-                // Keep the real category (site group) for grouped display,
-                // only when it contributes at least one searchable site.
-                if (sites.size() > before && group.first != null) groups.add(group.first);
             }
         } finally {
             if (holder != null) holder.onDestroy();
         }
-        siteGroups.clear();
-        siteGroups.addAll(groups);
         if (skippedOut != null && skippedOut.length > 0) skippedOut[0] = skipped;
         return sites;
     }
