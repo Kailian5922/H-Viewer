@@ -36,12 +36,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +55,7 @@ import coil3.compose.AsyncImage
 import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.beans.LocalCollection
 import ml.puredark.hviewer.beans.Site
+import ml.puredark.hviewer.beans.SiteGroup
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.components.rememberBoundedImageRequest
@@ -67,6 +70,9 @@ object MultiSearchComposeHost {
         fun onBack()
         fun onSearch(keyword: String)
         fun onToggleSite(sid: Int)
+        fun onToggleGroup(gid: Int)
+        fun onSelectOnlyGroup(gid: Int)
+        fun onSetAllSelected(selected: Boolean)
         fun onSelectSort(index: Int)
         fun onClearHistory()
         fun onResultClick(collection: Collection)
@@ -79,6 +85,7 @@ object MultiSearchComposeHost {
         val statusText = mutableStateOf("")
         val emptyText = mutableStateOf("")
         val allSites = mutableStateListOf<Site>()
+        val siteGroups = mutableStateListOf<SiteGroup>()
         val selectedSids = mutableStateListOf<Int>()
         val sortLabels = mutableStateListOf<String>()
         val selectedSort = mutableIntStateOf(0)
@@ -86,9 +93,11 @@ object MultiSearchComposeHost {
         val histories = mutableStateListOf<String>()
         val results = mutableStateListOf<Collection>()
 
-        fun setSites(sites: List<Site>, selected: Set<Int>) {
+        fun setSites(sites: List<Site>, selected: Set<Int>, groups: List<SiteGroup>) {
             allSites.clear()
             allSites.addAll(sites)
+            siteGroups.clear()
+            siteGroups.addAll(groups)
             selectedSids.clear()
             selectedSids.addAll(selected)
         }
@@ -126,6 +135,7 @@ object MultiSearchComposeHost {
                         statusText = statusText.value,
                         emptyText = emptyText.value,
                         sites = allSites,
+                        groups = siteGroups,
                         selectedSids = selectedSids,
                         sortLabels = sortLabels,
                         selectedSort = selectedSort.intValue,
@@ -150,6 +160,7 @@ private fun MultiSearchScreen(
     statusText: String,
     emptyText: String,
     sites: List<Site>,
+    groups: List<SiteGroup>,
     selectedSids: List<Int>,
     sortLabels: List<String>,
     selectedSort: Int,
@@ -280,23 +291,108 @@ private fun MultiSearchScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "搜索目标 (${selectedSids.size}/${sites.size})",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    val selectedSet = selectedSids.toHashSet()
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        sites.forEach { site ->
-                            val selected = selectedSet.contains(site.sid)
-                            SelectableChip(
-                                label = site.title ?: "站点",
-                                selected = selected,
-                                onClick = { callbacks.onToggleSite(site.sid) },
-                            )
+                        Text(
+                            text = "搜索目标 (${selectedSids.size}/${sites.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GroupActionChip(label = "全部全选") { callbacks.onSetAllSelected(true) }
+                        Spacer(Modifier.width(6.dp))
+                        GroupActionChip(label = "全部清空") { callbacks.onSetAllSelected(false) }
+                    }
+                    val selectedSet = selectedSids.toHashSet()
+                    // Real categories: the site groups sites were installed
+                    // into (market categories). Sites whose group is unknown
+                    // fall into 未分类 at the end.
+                    val sitesByGid = sites.groupBy { it.gid }
+                    val orderedGroups = groups.filter { sitesByGid.containsKey(it.gid) }.toMutableList()
+                    val knownGids = orderedGroups.map { it.gid }.toHashSet()
+                    sitesByGid.keys.filter { it !in knownGids }.forEach { gid ->
+                        orderedGroups.add(SiteGroup(gid, "未分类"))
+                    }
+                    // Groups start collapsed so ~100 sites don't flood the
+                    // page; a single group starts expanded.
+                    val expandedGids = remember(orderedGroups.map { it.gid }) {
+                        mutableStateListOf<Int>().apply {
+                            if (orderedGroups.size <= 1) addAll(orderedGroups.map { it.gid })
+                        }
+                    }
+                    orderedGroups.forEach { group ->
+                        val groupSites = sitesByGid[group.gid].orEmpty()
+                        val groupSelected = groupSites.count { selectedSet.contains(it.sid) }
+                        val expanded = expandedGids.contains(group.gid)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        if (expanded) expandedGids.remove(group.gid)
+                                        else expandedGids.add(group.gid)
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = group.title ?: "未分类",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "$groupSelected/${groupSites.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (groupSelected > 0) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    GroupActionChip(label = "只选本组") {
+                                        callbacks.onSelectOnlyGroup(group.gid)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    GroupActionChip(
+                                        label = if (groupSelected == groupSites.size) "取消全选" else "全选",
+                                    ) { callbacks.onToggleGroup(group.gid) }
+                                    Icon(
+                                        imageVector = HViewerIcons.ExpandMore,
+                                        contentDescription = if (expanded) "收起" else "展开",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                                    )
+                                }
+                            }
+                            if (expanded) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    groupSites.forEach { site ->
+                                        SelectableChip(
+                                            label = site.title ?: "站点",
+                                            selected = selectedSet.contains(site.sid),
+                                            onClick = { callbacks.onToggleSite(site.sid) },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -423,6 +519,28 @@ private fun MultiSearchScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GroupActionChip(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
     }
 }
 
