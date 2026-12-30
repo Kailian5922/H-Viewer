@@ -569,7 +569,12 @@ public class HViewerHttpClient {
                 || body.contains("cf-turnstile")
                 || body.contains("challenge-platform")
                 || body.contains("__cf_chl_")
-                || body.contains("Attention Required! | Cloudflare");
+                || body.contains("Attention Required! | Cloudflare")
+                // Generic JS browser-check pages (e.g. Zerochan): a tiny
+                // 503 page that sets a cookie via script then refreshes.
+                || body.contains("Checking browser...")
+                || body.contains("checking your browser")
+                || body.contains("Please enable JavaScript and cookies");
     }
 
     public interface OnResponseListener {

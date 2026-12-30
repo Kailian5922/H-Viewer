@@ -30,6 +30,7 @@ public class CloudflareChallengeActivity extends BaseActivity {
     private WebView webView;
     private String targetUrl;
     private String initialClearance;
+    private String initialCookies;
     private boolean finishedWithResult = false;
     private boolean hintShown = false;
 
@@ -54,7 +55,8 @@ public class CloudflareChallengeActivity extends BaseActivity {
             finish();
             return;
         }
-        initialClearance = extractClearance(HViewerHttpClient.webViewCookies(targetUrl));
+        initialCookies = HViewerHttpClient.webViewCookies(targetUrl);
+        initialClearance = extractClearance(initialCookies);
         String headerTitle = TextUtils.isEmpty(siteTitle)
                 ? "安全验证" : (siteTitle + " · 安全验证");
 
@@ -99,8 +101,21 @@ public class CloudflareChallengeActivity extends BaseActivity {
         } catch (Throwable ignored) {}
         String merged = HViewerHttpClient.webViewCookies(currentUrl, targetUrl);
         String nowClearance = extractClearance(merged);
-        if (TextUtils.isEmpty(nowClearance)) return false;
-        return TextUtils.isEmpty(initialClearance) || !nowClearance.equals(initialClearance);
+        if (!TextUtils.isEmpty(nowClearance)
+                && (TextUtils.isEmpty(initialClearance) || !nowClearance.equals(initialClearance))) {
+            return true;
+        }
+        // Generic JS browser-check (non-Cloudflare, e.g. Zerochan): the check
+        // page sets some cookie then refreshes to the real page. Treat any
+        // cookie change plus a non-challenge title as passed.
+        if (merged == null || merged.equals(initialCookies)) return false;
+        String title = null;
+        try {
+            if (webView != null) title = webView.getTitle();
+        } catch (Throwable ignored) {}
+        return title == null || (!title.contains("Checking browser")
+                && !title.contains("Just a moment")
+                && !title.contains("Attention Required"));
     }
 
     private static String extractClearance(String cookieStr) {
