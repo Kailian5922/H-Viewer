@@ -950,19 +950,15 @@ private fun CollectionDetailScreen(
                     label = if (controller.favored.value) "已收藏" else "收藏",
                     icon = if (controller.favored.value) HViewerIcons.Favorite else HViewerIcons.FavoriteBorder,
                     active = controller.favored.value,
-                    onLongClick = if (controller.favored.value) {
-                        {
-                            fabExpanded = false
-                            callbacks.onRequestFavorGroups()
-                        }
-                    } else null,
+                    onLongClick = {
+                        fabExpanded = false
+                        callbacks.onRequestFavorGroups()
+                    },
                 ) {
                     fabExpanded = false
-                    if (controller.favored.value) {
-                        callbacks.onFavor()
-                    } else {
-                        callbacks.onRequestFavorGroups()
-                    }
+                    // favor() handles both states: auto-classify (or picker
+                    // when the switch is off) to add, plain toggle to remove.
+                    callbacks.onFavor()
                 }
                 if (showDownloadAction) {
                     MiniActionRow(0, "下载", HViewerIcons.Download) {
