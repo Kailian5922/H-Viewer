@@ -41,11 +41,14 @@ public class Site {
     public final static String FLAG_COVER_CENTER = "coverCenter";
     // embedVideo: videoRule.content 是 iframe embed 页面 URL，用 WebView 内嵌播放，不拦截视频流
     public final static String FLAG_EMBED_VIDEO = "embedVideo";
+    // sniffVideo: 通过 WebView 加载视频/embed 页并嗅探真实 .m3u8/.mp4 流连同 Referer/Cookie 交给原生播放器
+    public final static String FLAG_SNIFF_VIDEO = "sniffVideo";
 
     public int sid, gid;
     public String title = "";
     public String indexUrl = "", galleryUrl = "", searchUrl = "", loginUrl = "";
     public List<Category> categories;
+    public CategoryRule categoryRule;
     public Rule indexRule, galleryRule, searchRule, extraRule;
     public int versionCode;
 

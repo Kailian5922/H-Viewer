@@ -7,7 +7,7 @@ import java.lang.reflect.Field;
  */
 
 public class VideoRule extends SubRule {
-    public Selector id, item, thumbnail, content;
+    public Selector id, item, thumbnail, content, title;
 
     public boolean isEmpty() {
         boolean notEmpty = false;

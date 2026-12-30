@@ -264,7 +264,7 @@ public class DownloadTaskActivity extends BaseActivity {
         final String idCode = task.collection.idCode;
         final String title = task.collection.title;
         HViewerHttpClient.get(url, site.getHeaders(),
-                site.hasFlag(Site.FLAG_POST_GALLERY), new HViewerHttpClient.OnResponseListener() {
+                site.hasFlag(Site.FLAG_POST_GALLERY) || site.hasFlag(Site.FLAG_POST_ALL), new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {
                         if (activityDestroyed || isFinishing() || isDestroyed()) {

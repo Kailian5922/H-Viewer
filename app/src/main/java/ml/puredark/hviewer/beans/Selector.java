@@ -3,7 +3,7 @@ package ml.puredark.hviewer.beans;
 import java.lang.reflect.Field;
 
 public class Selector {
-    public String selector, path, fun, param, regex, replacement;
+    public String selector, path, fun, param, regex, replacement, transform;
 
     public Selector() {
     }
@@ -36,7 +36,8 @@ public class Selector {
                 "fun=" + fun + "\n" +
                 "param=" + param + "\n" +
                 "regex=" + regex + "\n" +
-                "replacement=" + replacement + "\n";
+                "replacement=" + replacement + "\n" +
+                "transform=" + transform + "\n";
     }
 
     public void replace(Selector selector) {

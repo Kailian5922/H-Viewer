@@ -4,6 +4,7 @@ import java.lang.reflect.Field;
 
 public class Rule {
     public Selector item, idCode, title, uploader, cover, category, datetime, rating, tags, description;
+    public Selector nextPage;
 
     @Deprecated
     public Selector pictureId, pictureUrl, pictureThumbnail, pictureHighRes;

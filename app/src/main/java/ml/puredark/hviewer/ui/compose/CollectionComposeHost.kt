@@ -641,7 +641,7 @@ private fun CollectionDetailScreen(
                                     ) {
                                         ThumbnailCell(
                                             imageUrl = vid.thumbnail,
-                                            badge = "视频 ${idx + 1}",
+                                            badge = vid.title?.takeIf { it.isNotBlank() } ?: "视频 ${idx + 1}",
                                             isVideo = true,
                                             referer = fallbackReferer,
                                             onClick = remember(idx, callbacks) { { callbacks.onVideoClick(idx) } },
@@ -676,7 +676,7 @@ private fun CollectionDetailScreen(
                                 ) {
                                     ThumbnailCell(
                                         imageUrl = vid.thumbnail,
-                                        badge = "视频 ${idx + 1}",
+                                        badge = vid.title?.takeIf { it.isNotBlank() } ?: "视频 ${idx + 1}",
                                         isVideo = true,
                                         aspectRatio = 16f / 10f,
                                         minCellWidth = 148.dp,
@@ -1178,6 +1178,8 @@ private fun ThumbnailCell(
                 text = badge,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

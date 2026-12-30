@@ -60,6 +60,8 @@ public class MainActivity extends BaseActivity {
     private static final int RESULT_LOGIN = 3;
     private static final int RESULT_SITE_MARKET = 4;
     private static final int RESULT_SETTING = 5;
+    private static final int RESULT_CF_CHALLENGE = 6;
+    private static final long CF_CANCEL_COOLDOWN_MS = 30_000L;
 
     private static final AtomicBoolean startupDownloadRecovered = new AtomicBoolean(false);
 
@@ -72,6 +74,7 @@ public class MainActivity extends BaseActivity {
     private Category currCategory;
     private String currUrl;
     private String currKeyword;
+    private String nextPageUrl;
     private int startPage = 0;
     private int currPage = 0;
     private boolean onePage = false;
@@ -89,9 +92,18 @@ public class MainActivity extends BaseActivity {
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
     private volatile boolean activityDestroyed = false;
     private Runnable jsTimeoutRunnable;
+    private Runnable jsRetryRunnable;
     private boolean jsResultDelivered = false;
     private boolean jsFetchIsLoadMore = false;
+    private int jsScrollRetries = 0;
+    private String jsLoadedUrl = null;
     private Intent pendingTagIntent = null;
+
+    private boolean cfChallengeInFlight = false;
+    private String lastCfCancelHost = null;
+    private long lastCfCancelAt = 0L;
+    private int pendingCfPage = 0;
+    private boolean pendingCfIsLoadMore = false;
 
     // Back stack of list pages (site / category / tag / search), so the
     // back gesture returns to the previous page instead of exiting.
@@ -127,10 +139,48 @@ public class MainActivity extends BaseActivity {
         composeController.getHasMore().setValue(!onePage && !isEndReached);
     }
 
+    private Rule activeListRule(Site site, boolean searchMode) {
+        if (site == null) return null;
+        return (searchMode && site.searchRule != null && site.searchRule.item != null)
+                ? site.searchRule : site.indexRule;
+    }
+
+    private static java.util.Map<String, String> buildWebViewHeaders(Site site, String targetUrl) {
+        java.util.Map<String, String> map = new java.util.HashMap<>();
+        if (site == null) return map;
+        List<Pair<String, String>> headers = site.getHeaders();
+        if (headers != null) {
+            for (Pair<String, String> h : headers) {
+                if (h == null || h.first == null || h.second == null) continue;
+                String name = h.first.trim();
+                String value = h.second.trim();
+                if (name.isEmpty()) continue;
+                if ("cookie".equalsIgnoreCase(name)) {
+                    try {
+                        if (!TextUtils.isEmpty(targetUrl)) {
+                            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                            for (String pair : value.split(";")) {
+                                String p = pair.trim();
+                                if (!p.isEmpty()) cm.setCookie(targetUrl, p);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                } else {
+                    map.put(name, value);
+                }
+            }
+        }
+        return map;
+    }
+
     private void cancelJsPending() {
         if (jsTimeoutRunnable != null) {
             mainHandler.removeCallbacks(jsTimeoutRunnable);
             jsTimeoutRunnable = null;
+        }
+        if (jsRetryRunnable != null) {
+            mainHandler.removeCallbacks(jsRetryRunnable);
+            jsRetryRunnable = null;
         }
         if (mWebView != null) {
             try {
@@ -957,6 +1007,11 @@ public class MainActivity extends BaseActivity {
             startPage = 0;
             currPage = 0;
         }
+        Rule active = activeListRule(currSite, isSearchMode);
+        if ((active != null && active.nextPage != null)
+                || (currSite != null && currSite.hasFlag(Site.FLAG_JS_SCROLL))) {
+            onePage = false;
+        }
     }
 
     /**
@@ -1030,6 +1085,9 @@ public class MainActivity extends BaseActivity {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
         fetchGeneration++;
         cancelJsPending();
+        nextPageUrl = null;
+        jsScrollRetries = 0;
+        jsLoadedUrl = null;
         isEndReached = false;
         setLoadingMore(false);
         composeController.getLoadMoreFailed().setValue(false);
@@ -1055,6 +1113,9 @@ public class MainActivity extends BaseActivity {
         }
         fetchGeneration++;
         cancelJsPending();
+        nextPageUrl = null;
+        jsScrollRetries = 0;
+        jsLoadedUrl = null;
         isEndReached = false;
         setLoadingMore(false);
         composeController.getLoadMoreFailed().setValue(false);
@@ -1066,6 +1127,29 @@ public class MainActivity extends BaseActivity {
         updateHasMore();
         composeController.getLoading().setValue(true);
         fetchCollections(page, false);
+    }
+
+    private void maybeLaunchCloudflareChallenge(String url, Site site, int page, boolean isLoadMore) {
+        if (activityDestroyed || isFinishing() || isDestroyed() || cfChallengeInFlight || TextUtils.isEmpty(url)) {
+            showSnackBar("触发站点安全验证（Cloudflare），请重试");
+            return;
+        }
+        String host = null;
+        try {
+            host = android.net.Uri.parse(url).getHost();
+        } catch (Throwable ignored) {}
+        long now = System.currentTimeMillis();
+        if (host != null && host.equals(lastCfCancelHost) && (now - lastCfCancelAt) < CF_CANCEL_COOLDOWN_MS) {
+            showSnackBar("站点需要完成安全验证，请下拉刷新重试");
+            return;
+        }
+        cfChallengeInFlight = true;
+        pendingCfPage = page;
+        pendingCfIsLoadMore = isLoadMore;
+        Intent intent = new Intent(MainActivity.this, CloudflareChallengeActivity.class);
+        intent.putExtra(CloudflareChallengeActivity.EXTRA_URL, url);
+        intent.putExtra(CloudflareChallengeActivity.EXTRA_TITLE, site != null ? site.title : "");
+        startActivityForResult(intent, RESULT_CF_CHALLENGE);
     }
 
     private void fetchCollections(final int page, final boolean isLoadMore) {
@@ -1084,7 +1168,20 @@ public class MainActivity extends BaseActivity {
         final int generation = fetchGeneration;
         final Site site = currSite;
         final boolean searchMode = isSearchMode;
-        final String targetUrl = site.getListUrl(currUrl, page, encodedKeyword, collectionList);
+        final Rule activeRule = activeListRule(site, searchMode);
+        final String targetUrl;
+        if (isLoadMore && activeRule != null && activeRule.nextPage != null) {
+            if (TextUtils.isEmpty(nextPageUrl)) {
+                isEndReached = true;
+                setLoadingMore(false);
+                composeController.getLoading().setValue(false);
+                updateHasMore();
+                return;
+            }
+            targetUrl = nextPageUrl;
+        } else {
+            targetUrl = site.getListUrl(currUrl, page, encodedKeyword, collectionList);
+        }
         Logger.d("MainActivity", "fetchCollections: " + targetUrl);
 
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
@@ -1099,6 +1196,8 @@ public class MainActivity extends BaseActivity {
             jsResultDelivered = false;
             jsFetchIsLoadMore = isLoadMore;
             final boolean isScroll = site.hasFlag(Site.FLAG_JS_SCROLL);
+            final String customJs = (activeRule != null && !TextUtils.isEmpty(activeRule.js))
+                    ? activeRule.js : null;
             jsTimeoutRunnable = () -> {
                 if (activityDestroyed || isFinishing() || isDestroyed()) return;
                 if (generation != fetchGeneration || jsResultDelivered) return;
@@ -1111,6 +1210,27 @@ public class MainActivity extends BaseActivity {
                 }
             };
             mainHandler.postDelayed(jsTimeoutRunnable, 30000);
+
+            if (isLoadMore && isScroll && targetUrl != null && targetUrl.equals(jsLoadedUrl)) {
+                jsScrollRetries = 0;
+                mWebView.evaluateJavascript(
+                        "window.scrollTo(0, document.body.scrollHeight);"
+                                + "document.documentElement.scrollTop = document.documentElement.scrollHeight;",
+                        null);
+                if (customJs != null) {
+                    mWebView.evaluateJavascript(customJs, null);
+                }
+                final String quotedUrl = JSONObject.quote(targetUrl);
+                jsRetryRunnable = () -> {
+                    if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                    if (generation != fetchGeneration || jsResultDelivered || mWebView == null) return;
+                    mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                            + quotedUrl + ", " + page + ", " + generation + ");");
+                };
+                mainHandler.postDelayed(jsRetryRunnable, 2000);
+                return;
+            }
+
             mWebView.setWebViewClient(new WebViewClient() {
                 private boolean pageFinishedDispatched = false;
 
@@ -1120,13 +1240,26 @@ public class MainActivity extends BaseActivity {
                         return;
                     }
                     pageFinishedDispatched = true;
+                    jsLoadedUrl = loadedUrl;
+                    jsScrollRetries = 0;
+                    if (customJs != null) {
+                        view.evaluateJavascript(customJs, null);
+                    }
+                    if (isScroll) {
+                        view.evaluateJavascript(
+                                "window.scrollTo(0, document.body.scrollHeight);"
+                                        + "document.documentElement.scrollTop = document.documentElement.scrollHeight;",
+                                null);
+                    }
                     final String quotedUrl = JSONObject.quote(loadedUrl != null ? loadedUrl : "");
-                    mainHandler.postDelayed(() -> {
+                    long waitMs = isScroll ? 1800L : (customJs != null ? 1000L : 500L);
+                    jsRetryRunnable = () -> {
                         if (activityDestroyed || isFinishing() || isDestroyed()) return;
                         if (generation != fetchGeneration || jsResultDelivered || mWebView == null) return;
                         mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
                                 + quotedUrl + ", " + page + ", " + generation + ");");
-                    }, isScroll ? 1500 : 500);
+                    };
+                    mainHandler.postDelayed(jsRetryRunnable, waitMs);
                 }
 
                 @Override
@@ -1154,7 +1287,12 @@ public class MainActivity extends BaseActivity {
                     }
                 }
             });
-            mWebView.loadUrl(targetUrl);
+            java.util.Map<String, String> extraHeaders = buildWebViewHeaders(site, targetUrl);
+            if (!extraHeaders.isEmpty()) {
+                mWebView.loadUrl(targetUrl, extraHeaders);
+            } else {
+                mWebView.loadUrl(targetUrl);
+            }
         } else {
             boolean post = site.hasFlag(Site.FLAG_POST_INDEX) || site.hasFlag(Site.FLAG_POST_ALL);
             HViewerHttpClient.get(targetUrl, site.getHeaders(), post,
@@ -1181,7 +1319,13 @@ public class MainActivity extends BaseActivity {
                                 setLoadingMore(false);
                                 if (isLoadMore)
                                     composeController.getLoadMoreFailed().setValue(true);
-                                if (error != null) showSnackBar(error.getErrorString());
+                                if (error != null && error.getErrorCode() == HViewerHttpClient.HttpError.ERROR_CLOUDFLARE) {
+                                    maybeLaunchCloudflareChallenge(
+                                            !TextUtils.isEmpty(error.challengeUrl) ? error.challengeUrl : targetUrl,
+                                            site, page, isLoadMore);
+                                } else if (error != null) {
+                                    showSnackBar(error.getErrorString());
+                                }
                             });
                         }
                     });
@@ -1219,9 +1363,21 @@ public class MainActivity extends BaseActivity {
                 : new ArrayList<>();
         bgExecutor.execute(() -> {
             if (activityDestroyed || generation != fetchGeneration) return;
-            Rule rule = (searchMode && site.searchRule != null && site.searchRule.item != null)
-                    ? site.searchRule : site.indexRule;
+            Rule rule = activeListRule(site, searchMode);
             final List<Collection> parsed = RuleParser.getCollections(new ArrayList<>(), html, rule, url);
+            if (site.hasFlag(Site.FLAG_EXTRA_INDEX_INFO) && site.extraRule != null
+                    && parsed != null && !parsed.isEmpty()) {
+                List<Collection> extraCollections = RuleParser.getCollections(
+                        new ArrayList<>(), html, site.extraRule, url);
+                for (int i = 0; i < extraCollections.size() && i < parsed.size(); i++) {
+                    parsed.get(i).fillEmpty(extraCollections.get(i));
+                }
+            }
+            final String extractedNextPage = (rule != null && rule.nextPage != null)
+                    ? RuleParser.getNextPageUrl(html, rule, url) : null;
+            final List<Category> dynamicCategories = (!searchMode && !isLoadMore
+                    && site.categoryRule != null && site.categoryRule.item != null)
+                    ? RuleParser.getCategories(html, site.categoryRule, url) : null;
             // Random-order list: server reshuffles only the main block, other
             // page blocks stay fixed. Shuffle client-side so refresh visibly changes.
             if (parsed != null && (site.hasFlag(Site.FLAG_SHUFFLE_INDEX) || Site.isRandomOrderUrl(url))) {
@@ -1238,25 +1394,58 @@ public class MainActivity extends BaseActivity {
             mainHandler.post(() -> {
                 if (activityDestroyed || isFinishing() || isDestroyed()) return;
                 if (generation != fetchGeneration || currSite == null || currSite.sid != site.sid) return;
-                composeController.getLoading().setValue(false);
-                setLoadingMore(false);
-                composeController.getLoadMoreFailed().setValue(false);
+                if (dynamicCategories != null && !dynamicCategories.isEmpty()) {
+                    site.categories = dynamicCategories;
+                    composeController.setCategories(dynamicCategories);
+                }
+                if (rule != null && rule.nextPage != null) {
+                    nextPageUrl = (!TextUtils.isEmpty(extractedNextPage) && !extractedNextPage.equals(url))
+                            ? extractedNextPage : null;
+                }
                 if (!isLoadMore) {
                     collectionList.clear();
                 }
-                if (parsed == null || parsed.isEmpty()) {
-                    isEndReached = true;
-                } else {
+                boolean addedAny = false;
+                if (parsed != null && !parsed.isEmpty()) {
                     int startSize = collectionList.size();
                     for (Collection c : deduped) {
                         c.cid = collectionList.size() + 1;
                         collectionList.add(c);
                     }
-                    if (collectionList.size() == startSize && isLoadMore) {
+                    addedAny = collectionList.size() > startSize;
+                }
+
+                // For FLAG_JS_SCROLL infinite-scroll sites, retry scrolling up to 2 times if AJAX hasn't rendered yet.
+                if (!addedAny && site.hasFlag(Site.FLAG_JS_SCROLL)
+                        && (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX))
+                        && mWebView != null && jsScrollRetries < 2) {
+                    jsScrollRetries++;
+                    jsResultDelivered = false;
+                    mWebView.evaluateJavascript(
+                            "window.scrollTo(0, document.body.scrollHeight);"
+                                    + "document.documentElement.scrollTop = document.documentElement.scrollHeight;",
+                            null);
+                    final String quotedUrl = JSONObject.quote(url != null ? url : "");
+                    jsRetryRunnable = () -> {
+                        if (activityDestroyed || isFinishing() || isDestroyed()) return;
+                        if (generation != fetchGeneration || jsResultDelivered || mWebView == null) return;
+                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                                + quotedUrl + ", " + page + ", " + generation + ");");
+                    };
+                    mainHandler.postDelayed(jsRetryRunnable, 2000);
+                    return;
+                }
+
+                composeController.getLoading().setValue(false);
+                setLoadingMore(false);
+                composeController.getLoadMoreFailed().setValue(false);
+                if (parsed == null || parsed.isEmpty() || (!addedAny && isLoadMore)) {
+                    isEndReached = true;
+                } else {
+                    currPage = page;
+                    composeController.getCurrentPage().setValue(currPage);
+                    if (rule != null && rule.nextPage != null && TextUtils.isEmpty(nextPageUrl)) {
                         isEndReached = true;
-                    } else {
-                        currPage = page;
-                        composeController.getCurrentPage().setValue(currPage);
                     }
                 }
                 updateHasMore();
@@ -1270,6 +1459,40 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == RESULT_CF_CHALLENGE) {
+            cfChallengeInFlight = false;
+            if (resultCode == RESULT_OK) {
+                String freshCookies = data != null
+                        ? data.getStringExtra(CloudflareChallengeActivity.RESULT_COOKIES) : null;
+                if (currSite != null && !TextUtils.isEmpty(freshCookies)) {
+                    currSite.cookie = HViewerHttpClient.mergeCookies(currSite.cookie, freshCookies);
+                    final Site updated = currSite;
+                    dbExecutor.execute(() -> {
+                        if (activityDestroyed) return;
+                        ensureHoldersOnDbThread();
+                        siteHolder.updateSite(updated);
+                    });
+                }
+                if (currSite != null) {
+                    if (pendingCfIsLoadMore) {
+                        setLoadingMore(true);
+                    } else {
+                        composeController.getLoading().setValue(true);
+                    }
+                    fetchCollections(pendingCfPage, pendingCfIsLoadMore);
+                }
+            } else {
+                String cancelledUrl = data != null
+                        ? data.getStringExtra(CloudflareChallengeActivity.EXTRA_URL) : currUrl;
+                try {
+                    if (!TextUtils.isEmpty(cancelledUrl)) {
+                        lastCfCancelHost = android.net.Uri.parse(cancelledUrl).getHost();
+                    }
+                } catch (Throwable ignored) {}
+                lastCfCancelAt = System.currentTimeMillis();
+            }
+            return;
+        }
         if (resultCode == RESULT_OK) {
             if (requestCode == RESULT_ADD_SITE || requestCode == RESULT_SITE_MARKET || requestCode == RESULT_MODIFY_SITE) {
                 final Site pendingSite = (HViewerApplication.temp instanceof Site) ? (Site) HViewerApplication.temp : null;

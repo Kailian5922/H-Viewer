@@ -4,16 +4,21 @@ import static ml.puredark.hviewer.beans.DownloadItemStatus.STATUS_WAITING;
 
 public class Video {
     public int vid;
-    public String thumbnail, content;
+    public String thumbnail, content, title;
     public String vlink;
     public int status = STATUS_WAITING;
     public int percent = 0;
     public int retries;
 
     public Video(int vid, String thumbnail, String content) {
+        this(vid, thumbnail, content, null);
+    }
+
+    public Video(int vid, String thumbnail, String content, String title) {
         this.vid = vid;
         this.thumbnail = thumbnail;
         this.content = content;
+        this.title = title;
     }
 
     public int getId() {

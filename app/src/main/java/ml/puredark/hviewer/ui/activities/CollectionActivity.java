@@ -71,15 +71,23 @@ public class CollectionActivity extends BaseActivity {
     private PictureViewerActivity pictureViewerActivity;
     private CollectionComposeHost.Controller composeController;
 
+    private static final int RESULT_CF_CHALLENGE = 101;
+    private static final long CF_CANCEL_COOLDOWN_MS = 30_000L;
+
     private boolean onePic = false;
     private boolean onePage = false;
     private int startPage;
     private int currPage;
+    private String nextPageUrl;
 
     private boolean isIndexComplete = false;
     private boolean refreshing = true;
     private boolean secondLevelEntered = false;
     private int fetchGeneration = 0;
+
+    private boolean cfChallengeInFlight = false;
+    private long lastCfCancelAt = 0L;
+    private int pendingCfPage = 0;
 
     private WebView mWebView;
     private DownloadManager manager;
@@ -130,7 +138,7 @@ public class CollectionActivity extends BaseActivity {
         }
         composeController.updatePictures(pictureList);
         composeController.updateVideos(videoList);
-        composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
+        composeController.getShowVideoTab().setValue(!videoList.isEmpty());
         composeController.getLoading().setValue(true);
 
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_GALLERY)) {
@@ -291,6 +299,12 @@ public class CollectionActivity extends BaseActivity {
         }
     }
 
+    private Rule activeGalleryRule() {
+        if (site == null) return null;
+        return (currGalleryUrl != null && currGalleryUrl.equals(site.galleryUrl))
+                ? site.galleryRule : site.extraRule;
+    }
+
     private void parseUrl(String url) {
         String pageStr = RuleParser.parseUrl(url).get("page");
         try {
@@ -306,6 +320,10 @@ public class CollectionActivity extends BaseActivity {
         } catch (NumberFormatException e) {
             startPage = 0;
             currPage = 0;
+        }
+        Rule active = activeGalleryRule();
+        if (active != null && active.nextPage != null) {
+            onePage = false;
         }
     }
 
@@ -329,6 +347,7 @@ public class CollectionActivity extends BaseActivity {
         Intent intent = new Intent(this, VideoViewerActivity.class);
         intent.putExtra("embedVideo", isEmbedVideoSite());
         intent.putExtra("siteFlags", site != null && site.flag != null ? site.flag : "");
+        intent.putExtra("siteHeader", site != null && site.header != null ? site.header : "");
         if (site != null && collection != null) {
             try {
                 intent.putExtra("embedReferer", site.getGalleryUrl(collection.idCode, startPage, null));
@@ -370,6 +389,43 @@ public class CollectionActivity extends BaseActivity {
         }
     }
 
+    private void maybeLaunchCloudflareChallenge(String url, int page) {
+        if (activityDestroyed || isFinishing() || isDestroyed() || cfChallengeInFlight || TextUtils.isEmpty(url)) {
+            showSnackBar("触发站点安全验证（Cloudflare），请重试");
+            return;
+        }
+        if ((System.currentTimeMillis() - lastCfCancelAt) < CF_CANCEL_COOLDOWN_MS) {
+            showSnackBar("站点需要完成安全验证，请下拉刷新重试");
+            return;
+        }
+        cfChallengeInFlight = true;
+        pendingCfPage = page;
+        Intent intent = new Intent(this, CloudflareChallengeActivity.class);
+        intent.putExtra(CloudflareChallengeActivity.EXTRA_URL, url);
+        intent.putExtra(CloudflareChallengeActivity.EXTRA_TITLE, site != null ? site.title : "");
+        startActivityForResult(intent, RESULT_CF_CHALLENGE);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == RESULT_CF_CHALLENGE) {
+            cfChallengeInFlight = false;
+            if (resultCode == RESULT_OK) {
+                String freshCookies = data != null
+                        ? data.getStringExtra(CloudflareChallengeActivity.RESULT_COOKIES) : null;
+                if (site != null && !TextUtils.isEmpty(freshCookies)) {
+                    site.cookie = HViewerHttpClient.mergeCookies(site.cookie, freshCookies);
+                }
+                refreshing = true;
+                composeController.getLoading().setValue(true);
+                getCollectionDetail(pendingCfPage);
+            } else {
+                lastCfCancelAt = System.currentTimeMillis();
+            }
+        }
+    }
+
     private void getCollectionDetail(final int page) {
         if (activityDestroyed || site.galleryRule == null || (onePage && page > startPage)) {
             isIndexComplete = true;
@@ -378,7 +434,20 @@ public class CollectionActivity extends BaseActivity {
             return;
         }
         final int generation = fetchGeneration;
-        final String url = site.getGalleryUrl(currGalleryUrl, myCollection.idCode, page, myCollection.pictures);
+        final Rule activeRule = activeGalleryRule();
+        final String url;
+        if (page > startPage && activeRule != null && activeRule.nextPage != null) {
+            if (TextUtils.isEmpty(nextPageUrl)) {
+                isIndexComplete = true;
+                refreshing = false;
+                composeController.getLoading().setValue(false);
+                return;
+            }
+            url = nextPageUrl;
+        } else {
+            if (page == startPage) nextPageUrl = null;
+            url = site.getGalleryUrl(currGalleryUrl, myCollection.idCode, page, myCollection.pictures);
+        }
         Logger.d("CollectionActivity", "site.getGalleryUrl:" + url);
         if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_GALLERY)) {
             if (mWebView == null) {
@@ -456,7 +525,8 @@ public class CollectionActivity extends BaseActivity {
             });
             mWebView.loadUrl(url);
         } else {
-            HViewerHttpClient.get(url, site.getHeaders(), site.hasFlag(Site.FLAG_POST_GALLERY),
+            boolean post = site.hasFlag(Site.FLAG_POST_GALLERY) || site.hasFlag(Site.FLAG_POST_ALL);
+            HViewerHttpClient.get(url, site.getHeaders(), post,
                     new HViewerHttpClient.OnResponseListener() {
                         @Override
                         public void onSuccess(String contentType, final Object result) {
@@ -477,7 +547,12 @@ public class CollectionActivity extends BaseActivity {
                             if (generation != fetchGeneration) return;
                             refreshing = false;
                             composeController.getLoading().setValue(false);
-                            if (error != null) showSnackBar(error.getErrorString());
+                            if (error != null && error.getErrorCode() == HViewerHttpClient.HttpError.ERROR_CLOUDFLARE) {
+                                maybeLaunchCloudflareChallenge(
+                                        !TextUtils.isEmpty(error.challengeUrl) ? error.challengeUrl : url, page);
+                            } else if (error != null) {
+                                showSnackBar(error.getErrorString());
+                            }
                             if (flagSetNull)
                                 mainHandler.postDelayed(() -> pictureViewerActivity = null, 500);
                         }
@@ -517,6 +592,8 @@ public class CollectionActivity extends BaseActivity {
             parsed.title = titleSnapshot;
             parsed.cover = coverSnapshot;
             RuleParser.getCollectionDetail(parsed, html, applyRule, url);
+            final String extractedNext = (applyRule != null && applyRule.nextPage != null)
+                    ? RuleParser.getNextPageUrl(html, applyRule, url) : null;
 
             if (parsed.tags != null && !parsed.tags.isEmpty()) {
                 final List<Tag> tagsSnapshot = new ArrayList<>(parsed.tags);
@@ -530,6 +607,10 @@ public class CollectionActivity extends BaseActivity {
             mainHandler.post(() -> {
                 if (activityDestroyed || isFinishing() || isDestroyed()) return;
                 if (generation != fetchGeneration) return;
+                if (applyRule != null && applyRule.nextPage != null) {
+                    nextPageUrl = (!TextUtils.isEmpty(extractedNext) && !extractedNext.equals(url))
+                            ? extractedNext : null;
+                }
                 applyParsedResult(parsed, page);
             });
         });
@@ -553,6 +634,7 @@ public class CollectionActivity extends BaseActivity {
             if (!secondLevelEntered && site.isFirstLoadSecondLevelGallery(parsed.pictures)) {
                 secondLevelEntered = true;
                 currGalleryUrl = firstPic.url;
+                nextPageUrl = null;
                 parseUrl(currGalleryUrl);
                 getCollectionDetail(currPage);
                 return;
@@ -601,7 +683,7 @@ public class CollectionActivity extends BaseActivity {
 
         composeController.updatePictures(pictureList);
         composeController.updateVideos(videoList);
-        composeController.getShowVideoTab().setValue(isEmbedVideoSite() && !videoList.isEmpty());
+        composeController.getShowVideoTab().setValue(!videoList.isEmpty());
 
         if (parsed.comments != null && !parsed.comments.isEmpty()) {
             final Comment firstComment = parsed.comments.get(0);
@@ -624,7 +706,10 @@ public class CollectionActivity extends BaseActivity {
         if (pictureViewerActivity != null) {
             pictureViewerActivity.notifyDataSetChanged(new ArrayList<>(pictureList));
         }
-        if (flagNextPage && !onePage) {
+        Rule activeRule = activeGalleryRule();
+        boolean hasNextBySelector = activeRule != null && activeRule.nextPage != null
+                && !TextUtils.isEmpty(nextPageUrl);
+        if (flagNextPage && !onePage && (activeRule == null || activeRule.nextPage == null || hasNextBySelector)) {
             getCollectionDetail(currPage + 1);
         } else {
             isIndexComplete = true;
