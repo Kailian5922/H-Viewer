@@ -233,8 +233,16 @@ public final class PrivacyGuard {
             return;
         }
         if (!resumedActivities.contains(activity)) {
-            // Already pausing/paused: the app is leaving, cover now.
-            coverNow(activity);
+            // Already pausing/paused, but this may be in-app
+            // navigation (e.g. the cover expand handing over to the
+            // detail page): covering now puts the blur snapshot on
+            // the outgoing window for the frame the entering page
+            // swaps in -- the flash right after the expand animation
+            // lands. Use the confirmed cover, which a resumed target
+            // of this app cancels. A real leave still covers
+            // immediately via onUserLeaveHint / onActivityStopped,
+            // so the recents card stays covered.
+            coverForBackground(activity);
             return;
         }
         overlayActivities.add(activity);
