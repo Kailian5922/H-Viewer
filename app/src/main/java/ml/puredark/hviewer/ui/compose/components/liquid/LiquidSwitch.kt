@@ -95,6 +95,7 @@ fun LiquidSwitch(
                 val target = fraction == 1f
                 if (target != currentChecked) currentOnCheckedChange?.invoke(target)
             },
+            onDragAborted = { didDrag = false },
             onDrag = { _, dragAmount ->
                 if (!didDrag) {
                     didDrag = dragAmount.x != 0f
@@ -123,7 +124,14 @@ fun LiquidSwitch(
     val capsule = RoundedCornerShape(percent = 50)
 
     Box(
-        modifier = modifier.alpha(if (enabled) 1f else 0.38f),
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.38f)
+            .semantics {
+                role = Role.Switch
+                toggleableState =
+                    if (checked) ToggleableState.On else ToggleableState.Off
+            }
+            .then(if (interactive) dampedDragAnimation.modifier else Modifier),
         contentAlignment = Alignment.CenterStart,
     ) {
         // Track color follows the drag progress.
@@ -152,12 +160,6 @@ fun LiquidSwitch(
                     scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
                     scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
                 }
-                .semantics {
-                    role = Role.Switch
-                    toggleableState =
-                        if (checked) ToggleableState.On else ToggleableState.Off
-                }
-                .then(if (interactive) dampedDragAnimation.modifier else Modifier)
                 .shadow(elevation = 2.dp, shape = CircleShape)
                 .clip(CircleShape)
                 .drawBehind {

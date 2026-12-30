@@ -492,6 +492,7 @@ private fun CapsuleTabBar(
                 }
                 didDrag = false
             },
+            onDragAborted = { dragging = false },
             onDrag = { size, dragAmount ->
                 if (dragAmount.x != 0f) didDrag = true
                 val tabWidthPx = size.width.toFloat() / tabCount

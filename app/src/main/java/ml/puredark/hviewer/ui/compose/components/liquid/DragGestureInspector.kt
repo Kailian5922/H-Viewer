@@ -1,88 +1,72 @@
 /*
  * Adapted from Kyant0/AndroidLiquidGlass catalog examples
  * (https://github.com/Kyant0/AndroidLiquidGlass), Apache License 2.0.
+ * Gesture arbitration added: a horizontal drag past touch slop is
+ * claimed and consumed here (child Main pass runs before the parent
+ * pager/scrollable), so dragging a switch inside the WARP/VLESS pager
+ * moves the switch instead of flipping the card; a vertical-dominant
+ * drag aborts without toggling so lists still scroll. If a parent
+ * steals the gesture first, abort instead of settling/toggling.
  */
 package ml.puredark.hviewer.ui.compose.components.liquid
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.util.fastFirstOrNull
+import kotlin.math.abs
 
 suspend fun PointerInputScope.inspectDragGestures(
     onDragStart: (down: PointerInputChange) -> Unit = {},
     onDragEnd: (change: PointerInputChange) -> Unit = {},
     onDragCancel: () -> Unit = {},
+    onDragAbort: () -> Unit = onDragCancel,
     onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
 ) {
     awaitEachGesture {
-        val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
-
         val down = awaitFirstDown(false)
-        val drag = initialDown
-
         onDragStart(down)
-        onDrag(drag, Offset.Zero)
-        val upEvent =
-            drag(
-                pointerId = drag.id,
-                onDrag = { onDrag(it, it.positionChange()) }
-            )
-        if (upEvent == null) {
-            onDragCancel()
-        } else {
-            onDragEnd(upEvent)
-        }
-    }
-}
+        onDrag(down, Offset.Zero)
 
-private suspend inline fun AwaitPointerEventScope.drag(
-    pointerId: PointerId,
-    onDrag: (PointerInputChange) -> Unit
-): PointerInputChange? {
-    val isPointerUp = currentEvent.changes.fastFirstOrNull { it.id == pointerId }?.pressed != true
-    if (isPointerUp) {
-        return null
-    }
-    var pointer = pointerId
-    while (true) {
-        val change = awaitDragOrUp(pointer) ?: return null
-        if (change.isConsumed) {
-            return null
-        }
-        if (change.changedToUpIgnoreConsumed()) {
-            return change
-        }
-        onDrag(change)
-        pointer = change.id
-    }
-}
-
-private suspend inline fun AwaitPointerEventScope.awaitDragOrUp(
-    pointerId: PointerId
-): PointerInputChange? {
-    var pointer = pointerId
-    while (true) {
-        val event = awaitPointerEvent()
-        val dragEvent = event.changes.fastFirstOrNull { it.id == pointer } ?: return null
-        if (dragEvent.changedToUpIgnoreConsumed()) {
-            val otherDown = event.changes.fastFirstOrNull { it.pressed }
-            if (otherDown == null) {
-                return dragEvent
-            } else {
-                pointer = otherDown.id
+        var total = Offset.Zero
+        var claimed = false
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.fastFirstOrNull { it.id == down.id }
+            if (change == null) {
+                onDragAbort()
+                break
             }
-        } else {
-            val hasDragged = dragEvent.previousPosition != dragEvent.position
-            if (hasDragged) {
-                return dragEvent
+            if (change.changedToUpIgnoreConsumed()) {
+                if (claimed) change.consume()
+                onDragEnd(change)
+                break
+            }
+            if (!claimed && change.isConsumed) {
+                // Parent (pager/scrollable) took the gesture first.
+                onDragAbort()
+                break
+            }
+            val delta = change.positionChange()
+            if (delta == Offset.Zero) continue
+            total += delta
+            if (!claimed) {
+                if (total.getDistance() <= viewConfiguration.touchSlop) continue
+                if (abs(total.x) < abs(total.y)) {
+                    // Vertical scroll intent: hand it back, no toggle.
+                    onDragAbort()
+                    break
+                }
+                claimed = true
+                change.consume()
+                onDrag(change, total)
+            } else {
+                change.consume()
+                onDrag(change, delta)
             }
         }
     }

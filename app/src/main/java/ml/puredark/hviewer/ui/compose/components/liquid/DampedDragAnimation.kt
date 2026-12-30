@@ -30,6 +30,7 @@ class DampedDragAnimation(
     val pressedScale: Float,
     val onDragStarted: DampedDragAnimation.(position: Offset) -> Unit,
     val onDragStopped: DampedDragAnimation.() -> Unit,
+    val onDragAborted: DampedDragAnimation.() -> Unit = {},
     val onDrag: DampedDragAnimation.(size: IntSize, dragAmount: Offset) -> Unit,
 ) {
 
@@ -79,6 +80,12 @@ class DampedDragAnimation(
             },
             onDragCancel = {
                 onDragStopped()
+                release()
+            },
+            onDragAbort = {
+                // Parent pager/scrollable won or vertical scroll intent:
+                // release the press without settling or toggling.
+                onDragAborted()
                 release()
             }
         ) { change, dragAmount ->
