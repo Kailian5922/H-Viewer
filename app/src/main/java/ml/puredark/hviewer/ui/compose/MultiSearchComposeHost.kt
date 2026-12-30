@@ -290,21 +290,27 @@ private fun MultiSearchScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "搜索目标 (${selectedSids.size}/${sites.size})",
+                            text = "搜索目标",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "已选 ${selectedSids.size}/${sites.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                         GroupActionChip(label = "全部全选") { callbacks.onSetAllSelected(true) }
-                        Spacer(Modifier.width(6.dp))
                         GroupActionChip(label = "全部清空") { callbacks.onSetAllSelected(false) }
                     }
+                    Spacer(Modifier.height(6.dp))
                     val selectedSet = selectedSids.toHashSet()
                     // Real categories: the site groups sites were installed
                     // into (market categories). Sites whose group is unknown
@@ -322,67 +328,77 @@ private fun MultiSearchScreen(
                             if (orderedGroups.size <= 1) addAll(orderedGroups.map { it.gid })
                         }
                     }
-                    orderedGroups.forEach { group ->
+                    orderedGroups.forEachIndexed { groupIndex, group ->
                         val groupSites = sitesByGid[group.gid].orEmpty()
                         val groupSelected = groupSites.count { selectedSet.contains(it.sid) }
                         val expanded = expandedGids.contains(group.gid)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                        Column {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         if (expanded) expandedGids.remove(group.gid)
                                         else expandedGids.add(group.gid)
-                                    },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = group.title ?: "未分类",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "$groupSelected/${groupSites.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (groupSelected > 0) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    GroupActionChip(label = "只选本组") {
-                                        callbacks.onSelectOnlyGroup(group.gid)
                                     }
-                                    Spacer(Modifier.width(6.dp))
-                                    GroupActionChip(
-                                        label = if (groupSelected == groupSites.size) "取消全选" else "全选",
-                                    ) { callbacks.onToggleGroup(group.gid) }
-                                    Icon(
-                                        imageVector = HViewerIcons.ExpandMore,
-                                        contentDescription = if (expanded) "收起" else "展开",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
-                                    )
+                                    .padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(16.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (groupSelected > 0) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                        ),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = group.title ?: "未分类",
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "$groupSelected/${groupSites.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (groupSelected > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                GroupActionChip(label = "只选本组") {
+                                    callbacks.onSelectOnlyGroup(group.gid)
                                 }
+                                GroupActionChip(
+                                    label = if (groupSelected == groupSites.size) "取消全选" else "全选",
+                                ) { callbacks.onToggleGroup(group.gid) }
+                                Icon(
+                                    imageVector = HViewerIcons.ExpandMore,
+                                    contentDescription = if (expanded) "收起" else "展开",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                                )
                             }
                             if (expanded) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(start = 13.dp, top = 2.dp, bottom = 12.dp),
                                 ) {
                                     groupSites.forEach { site ->
                                         SelectableChip(
@@ -392,6 +408,17 @@ private fun MultiSearchScreen(
                                         )
                                     }
                                 }
+                            }
+                            if (groupIndex < orderedGroups.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 13.dp)
+                                        .height(1.dp)
+                                        .background(
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        ),
+                                )
                             }
                         }
                     }
@@ -527,21 +554,16 @@ private fun GroupActionChip(
     label: String,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 6.dp),
+    )
 }
 
 @Composable
