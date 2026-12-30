@@ -21,17 +21,25 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.http.HViewerHttpClient;
+import ml.puredark.hviewer.warp.ProxyNetworkMonitor;
 import ml.puredark.hviewer.warp.WarpManager;
 import ml.puredark.hviewer.warp.WebViewProxy;
 
@@ -53,6 +61,8 @@ public final class VlessManager {
     private static final String SOURCE_PASTE = "paste";
     /** Last chosen proxy mode: "warp" | "vless" (hero switch target). */
     public static final String KEY_MODE = "proxy_mode";
+    private static final int MAX_AUTO_RECONNECT = 2;
+    private static final long HEALTHY_RESET_MS = 30_000L;
 
     public enum State { OFF, STARTING, ON, ERROR }
 
@@ -65,10 +75,14 @@ public final class VlessManager {
     }
 
     private static VlessManager instance;
+    private static volatile SSLSocketFactory trustAllSslFactory;
 
     private final Context context;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final ProxyNetworkMonitor networkMonitor = new ProxyNetworkMonitor();
+    private final AtomicBoolean networkCheckInFlight = new AtomicBoolean(false);
+    private final AtomicInteger pingBatchSeq = new AtomicInteger(0);
 
     private volatile State state = State.OFF;
     private volatile boolean autoStartPending = false;
@@ -76,8 +90,12 @@ public final class VlessManager {
     private volatile int socksPort = -1;
     private volatile String exitIp = null;
     private volatile long latencyMs = -1;
+    private volatile long connectedAtMs = 0L;
+    private volatile ExecutorService activePingPool = null;
     private Process process;
     private int generation = 0;
+    private int autoReconnectAttempts = 0;
+    private Runnable pendingReconnect = null;
 
     private VlessManager(Context context) {
         this.context = context.getApplicationContext();
@@ -101,9 +119,14 @@ public final class VlessManager {
             }
             if (m.isEnabledPref() && m.selectedNode() != null) {
                 m.autoStartPending = true;
-                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    try { m.start(); } catch (Throwable ignored) {}
-                }, 400);
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    try {
+                        if (m.isEnabledPref()) m.start();
+                        else m.autoStartPending = false;
+                    } catch (Throwable ignored) {
+                        m.autoStartPending = false;
+                    }
+                });
             }
         } catch (Throwable t) {
             Logger.d("Vless", "init failed: " + t);
@@ -677,8 +700,14 @@ public final class VlessManager {
     public void pingAll(final LatencyCallback cb) {
         final JSONArray nodes = nodes();
         final int total = nodes.length();
+        final int batch = pingBatchSeq.incrementAndGet();
+        ExecutorService prev = activePingPool;
+        if (prev != null) {
+            try { prev.shutdownNow(); } catch (Throwable ignored) {}
+        }
         log("ping start nodes=" + total);
         if (total == 0) {
+            activePingPool = null;
             saveLatencies(new java.util.concurrent.atomic.AtomicLongArray(0));
             return;
         }
@@ -696,14 +725,17 @@ public final class VlessManager {
                 new java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE);
         final java.util.concurrent.atomic.AtomicReference<String> pingBestName =
                 new java.util.concurrent.atomic.AtomicReference<>("");
-        ExecutorService pool = Executors.newFixedThreadPool(32);
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(32, Math.max(1, total)));
+        activePingPool = pool;
         for (int i = 0; i < total; i++) {
             final int idx = i;
             final JSONObject node = nodes.optJSONObject(i);
             pool.execute(() -> {
+                if (pingBatchSeq.get() != batch) return;
                 long ms = -1L;
                 try {
                     ms = pingNode(node);
+                    if (pingBatchSeq.get() != batch) return;
                     if (ms >= 0) {
                         pingOk.incrementAndGet();
                         synchronized (pingBest) {
@@ -716,34 +748,72 @@ public final class VlessManager {
                     }
                     batchResults.set(idx, ms);
                 } finally {
-                    final long measured = ms;
-                    if (pingDone.incrementAndGet() == total) {
-                        saveLatencies(batchResults);
-                        log("ping done nodes=" + total
-                                + " responded=" + pingOk.get()
-                                + (pingOk.get() > 0
-                                    ? " fastest=" + pingBestName.get() + " "
-                                        + pingBest.get() + "ms" : "")
-                                + " took=" + (System.currentTimeMillis() - pingStart) + "ms");
+                    if (pingBatchSeq.get() == batch) {
+                        final long measured = ms;
+                        if (pingDone.incrementAndGet() == total) {
+                            saveLatencies(batchResults);
+                            log("ping done nodes=" + total
+                                    + " responded=" + pingOk.get()
+                                    + (pingOk.get() > 0
+                                        ? " fastest=" + pingBestName.get() + " "
+                                            + pingBest.get() + "ms" : "")
+                                    + " took=" + (System.currentTimeMillis() - pingStart) + "ms");
+                        }
+                        if (cb != null) {
+                            mainHandler.post(() -> {
+                                if (pingBatchSeq.get() == batch) {
+                                    cb.onLatency(idx, measured);
+                                }
+                            });
+                        }
                     }
-                    mainHandler.post(() -> cb.onLatency(idx, measured));
                 }
             });
         }
         pool.shutdown();
     }
 
+    private static SSLSocketFactory getTrustAllSslSocketFactory() {
+        SSLSocketFactory existing = trustAllSslFactory;
+        if (existing != null) return existing;
+        synchronized (VlessManager.class) {
+            if (trustAllSslFactory != null) return trustAllSslFactory;
+            try {
+                X509TrustManager tm = new X509TrustManager() {
+                    @Override public void checkClientTrusted(X509Certificate[] c, String a) {}
+                    @Override public void checkServerTrusted(X509Certificate[] c, String a) {}
+                    @Override public X509Certificate[] getAcceptedIssuers() {
+                        return new X509Certificate[0];
+                    }
+                };
+                SSLContext ctx = SSLContext.getInstance("TLS");
+                ctx.init(null, new TrustManager[]{tm}, new SecureRandom());
+                trustAllSslFactory = ctx.getSocketFactory();
+                return trustAllSslFactory;
+            } catch (Exception e) {
+                return (SSLSocketFactory) SSLSocketFactory.getDefault();
+            }
+        }
+    }
+
     static long pingNode(JSONObject node) {
         if (node == null) return -1;
+        String server = node.optString("server");
+        if (server.isEmpty()) return -1;
+        int port = node.optInt("port", 443);
         long start = System.currentTimeMillis();
         Socket s = new Socket();
+        SSLSocket ssl = null;
         try {
-            s.connect(new InetSocketAddress(node.optString("server"),
-                    node.optInt("port", 443)), 5000);
-            if (node.optBoolean("tls")) {
-                SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                SSLSocket ssl = (SSLSocket) f.createSocket(s,
-                        node.optString("server"), node.optInt("port", 443), true);
+            s.connect(new InetSocketAddress(server, port), 5000);
+            // REALITY expects a uTLS ClientHello with encrypted shortId/publicKey;
+            // standard Java TLS handshake frequently gets reset/rejected even on
+            // fast REALITY nodes, so measure TCP connect RTT for REALITY nodes.
+            if (node.optBoolean("tls") && !node.optBoolean("reality")) {
+                SSLSocketFactory f = node.optBoolean("skip_verify")
+                        ? getTrustAllSslSocketFactory()
+                        : (SSLSocketFactory) SSLSocketFactory.getDefault();
+                ssl = (SSLSocket) f.createSocket(s, server, port, true);
                 String sni = node.optString("sni");
                 if (!sni.isEmpty()) {
                     SSLParameters params = ssl.getSSLParameters();
@@ -754,14 +824,15 @@ public final class VlessManager {
                 }
                 ssl.setSoTimeout(5000);
                 ssl.startHandshake();
-                ssl.close();
-            } else {
-                s.close();
             }
             return System.currentTimeMillis() - start;
         } catch (Exception e) {
-            try { s.close(); } catch (Exception ignored) {}
             return -1;
+        } finally {
+            if (ssl != null) {
+                try { ssl.close(); } catch (Exception ignored) {}
+            }
+            try { s.close(); } catch (Exception ignored) {}
         }
     }
 
@@ -794,7 +865,13 @@ public final class VlessManager {
     }
 
     public synchronized void start() {
+        startInternalTrigger(true, null);
+    }
+
+    private synchronized void startInternalTrigger(boolean resetReconnect, String customStatus) {
         autoStartPending = false;
+        cancelPendingReconnectLocked();
+        if (resetReconnect) autoReconnectAttempts = 0;
         if (state == State.STARTING || state == State.ON) return;
         JSONObject node = selectedNode();
         if (node == null) {
@@ -807,13 +884,83 @@ public final class VlessManager {
                 + " protocol=" + node.optString("protocol", "vless")
                 + " ws=" + node.optBoolean("ws") + " tls=" + node.optBoolean("tls"));
         final int gen = ++generation;
-        setState(State.STARTING, "正在连接 " + node.optString("name") + "…");
+        ensureNetworkMonitor();
+        setState(State.STARTING, customStatus != null
+                ? customStatus : "正在连接 " + node.optString("name") + "…");
         new Thread(() -> startInternal(gen, node), "vless-start").start();
     }
 
-    public synchronized void stopInternal() {
-        autoStartPending = false;
-        generation++;
+    private void cancelPendingReconnectLocked() {
+        if (pendingReconnect != null) {
+            mainHandler.removeCallbacks(pendingReconnect);
+            pendingReconnect = null;
+        }
+    }
+
+    private void ensureNetworkMonitor() {
+        if (!isEnabledPref()) return;
+        networkMonitor.start(context, new ProxyNetworkMonitor.Listener() {
+            @Override
+            public void onNetworkSwitched() {
+                handleNetworkChange(true);
+            }
+
+            @Override
+            public void onNetworkRestored() {
+                handleNetworkChange(false);
+            }
+        });
+    }
+
+    private void handleNetworkChange(final boolean switched) {
+        final int expectedGen;
+        final int port;
+        final State curState;
+        synchronized (this) {
+            if (!isEnabledPref()) return;
+            expectedGen = generation;
+            port = socksPort;
+            curState = state;
+        }
+        if (curState == State.ERROR) {
+            log("network " + (switched ? "switched" : "restored")
+                    + " while in ERROR -> auto-retrying");
+            startInternalTrigger(true, "网络恢复，正在重连 VLESS…");
+            return;
+        }
+        if (curState != State.ON || port <= 0) return;
+        if (!networkCheckInFlight.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            try {
+                boolean healthy = ProxyNetworkMonitor.probeSocksHealth(port, 3000);
+                if (healthy) {
+                    log("network changed, VLESS tunnel still healthy");
+                    HViewerHttpClient.evictConnections();
+                    return;
+                }
+                log("network changed, VLESS tunnel unhealthy -> reconnecting");
+                reconnectForNetworkSwitch(expectedGen);
+            } finally {
+                networkCheckInFlight.set(false);
+            }
+        }, "vless-netcheck");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private synchronized void reconnectForNetworkSwitch(int expectedGen) {
+        if (expectedGen != generation || !isEnabledPref() || state != State.ON) return;
+        JSONObject node = selectedNode();
+        if (node == null) return;
+        cancelPendingReconnectLocked();
+        cleanupProcessOnlyLocked();
+        autoReconnectAttempts = 0;
+        final int gen = ++generation;
+        setState(State.STARTING, "网络切换，正在重连 " + node.optString("name") + "…");
+        new Thread(() -> startInternal(gen, node), "vless-start").start();
+    }
+
+    private void cleanupProcessOnlyLocked() {
         if (process != null) {
             Process p = process;
             process = null;
@@ -823,7 +970,18 @@ public final class VlessManager {
         socksPort = -1;
         exitIp = null;
         latencyMs = -1;
+        connectedAtMs = 0L;
         WebViewProxy.clear();
+        HViewerHttpClient.evictConnections();
+    }
+
+    public synchronized void stopInternal() {
+        autoStartPending = false;
+        cancelPendingReconnectLocked();
+        autoReconnectAttempts = 0;
+        generation++;
+        networkMonitor.stop();
+        cleanupProcessOnlyLocked();
         if (state != State.OFF) {
             log("stopped");
             setState(State.OFF, "未开启");
@@ -879,11 +1037,12 @@ public final class VlessManager {
             boolean reality = node.optBoolean("reality");
             JSONObject cfg;
             String binaryName;
+            int presetPort = -1;
             if (reality) {
-                socksPort = freePort();
-                cfg = xrayConfig(node, socksPort);
+                presetPort = freePort();
+                cfg = xrayConfig(node, presetPort);
                 binaryName = "libxray.so";
-                log("reality node, using xray sidecar socks=127.0.0.1:" + socksPort);
+                log("reality node, using xray sidecar socks=127.0.0.1:" + presetPort);
             } else {
                 cfg = new JSONObject(node.toString());
                 cfg.remove("name");
@@ -897,7 +1056,11 @@ public final class VlessManager {
             File binary = new File(context.getApplicationInfo().nativeLibraryDir, binaryName);
             if (!binary.exists()) {
                 log("FAILED sidecar missing: " + binaryName);
-                setState(State.ERROR, "REALITY 节点需要 arm64 设备（xray 核心缺失）");
+                synchronized (this) {
+                    if (gen == generation) {
+                        setState(State.ERROR, "REALITY 节点需要 arm64 设备（xray 核心缺失）");
+                    }
+                }
                 return;
             }
             Process p = new ProcessBuilder(binary.getAbsolutePath(),
@@ -908,6 +1071,7 @@ public final class VlessManager {
                     return;
                 }
                 process = p;
+                if (presetPort > 0) socksPort = presetPort;
             }
             Thread err = new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(
@@ -930,11 +1094,12 @@ public final class VlessManager {
             BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream()));
             boolean handoffToDrain = false;
             boolean ok = false;
+            int resolvedPort = presetPort;
             try {
                 String line;
                 while ((line = out.readLine()) != null) {
                     if (line.startsWith("READY ")) {
-                        socksPort = Integer.parseInt(line.substring(6).trim());
+                        resolvedPort = Integer.parseInt(line.substring(6).trim());
                         ok = true;
                         break;
                     }
@@ -947,15 +1112,18 @@ public final class VlessManager {
                 ready.set(true);
                 deadline.interrupt();
                 synchronized (this) {
-                    if (gen != generation) return;
-                }
-                if (!ok) {
-                    log("FAILED node=" + node.optString("name")
-                            + " (sidecar handshake check failed)");
-                    setState(State.ERROR, "节点连接失败，换个节点试试");
-                    stopInternal();
-                    setState(State.ERROR, "节点连接失败，换个节点试试");
-                    return;
+                    if (gen != generation) {
+                        try { p.destroy(); } catch (Exception ignored) {}
+                        return;
+                    }
+                    if (!ok) {
+                        log("FAILED node=" + node.optString("name")
+                                + " (sidecar handshake check failed)");
+                        cleanupProcessOnlyLocked();
+                        setState(State.ERROR, "节点连接失败，换个节点试试");
+                        return;
+                    }
+                    socksPort = resolvedPort;
                 }
                 Thread drain = new Thread(() -> {
                     try (BufferedReader r = out) {
@@ -980,8 +1148,39 @@ public final class VlessManager {
                             process = null;
                             socksPort = -1;
                             WebViewProxy.clear();
+                            HViewerHttpClient.evictConnections();
                             log("process exited code=" + code);
-                            setState(State.ERROR, "VLESS 进程退出（code " + code + "）");
+                            if (isEnabledPref()) {
+                                if (connectedAtMs > 0L
+                                        && (System.currentTimeMillis() - connectedAtMs) >= HEALTHY_RESET_MS) {
+                                    autoReconnectAttempts = 0;
+                                }
+                                if (autoReconnectAttempts < MAX_AUTO_RECONNECT) {
+                                    final int attempt = ++autoReconnectAttempts;
+                                    final long backoffMs = attempt == 1 ? 2000L : 5000L;
+                                    log("scheduling auto-reconnect " + attempt + "/" + MAX_AUTO_RECONNECT
+                                            + " in " + backoffMs + "ms");
+                                    setState(State.STARTING, "VLESS 进程退出（code " + code + "），"
+                                            + (backoffMs / 1000) + " 秒后自动重连（"
+                                            + attempt + "/" + MAX_AUTO_RECONNECT + "）…");
+                                    cancelPendingReconnectLocked();
+                                    Runnable retry = () -> {
+                                        synchronized (VlessManager.this) {
+                                            if (gen != generation || !isEnabledPref()) return;
+                                            pendingReconnect = null;
+                                            state = State.OFF;
+                                            startInternalTrigger(false, "正在自动重连 VLESS（"
+                                                    + attempt + "/" + MAX_AUTO_RECONNECT + "）…");
+                                        }
+                                    };
+                                    pendingReconnect = retry;
+                                    mainHandler.postDelayed(retry, backoffMs);
+                                } else {
+                                    setState(State.ERROR, "VLESS 进程退出（code " + code + "）");
+                                }
+                            } else {
+                                setState(State.OFF, "未开启");
+                            }
                         }
                     }
                 } catch (InterruptedException ignored) {}
@@ -989,18 +1188,41 @@ public final class VlessManager {
             watch.setDaemon(true);
             watch.start();
 
-            WebViewProxy.apply(socksPort);
-            log("connected node=" + node.optString("name") + " socks=127.0.0.1:" + socksPort);
-            setState(State.ON, "已连接 · " + node.optString("name"));
-            refreshExitIp();
-            latencyMs = pingNode(node);
-            log("latency node=" + node.optString("name") + " "
-                    + (latencyMs >= 0 ? latencyMs + "ms" : "timeout"));
-            setState(State.ON, detailText(node));
+            synchronized (this) {
+                if (gen != generation) {
+                    try { p.getOutputStream().close(); } catch (Exception ignored) {}
+                    try { p.destroy(); } catch (Exception ignored) {}
+                    return;
+                }
+            }
+            WebViewProxy.apply(resolvedPort);
+            synchronized (this) {
+                if (gen != generation) {
+                    try { p.getOutputStream().close(); } catch (Exception ignored) {}
+                    try { p.destroy(); } catch (Exception ignored) {}
+                    return;
+                }
+                connectedAtMs = System.currentTimeMillis();
+                HViewerHttpClient.evictConnections();
+                log("connected node=" + node.optString("name") + " socks=127.0.0.1:" + resolvedPort);
+                setState(State.ON, "已连接 · " + node.optString("name"));
+            }
+            refreshExitIp(gen);
+            long ms = pingNode(node);
+            synchronized (this) {
+                if (gen != generation || state != State.ON) return;
+                latencyMs = ms;
+                log("latency node=" + node.optString("name") + " "
+                        + (latencyMs >= 0 ? latencyMs + "ms" : "timeout"));
+                setState(State.ON, detailText(node));
+            }
         } catch (Exception e) {
             log("start failed: " + e);
             synchronized (this) {
-                if (gen == generation) setState(State.ERROR, "启动失败：" + e.getMessage());
+                if (gen == generation) {
+                    cleanupProcessOnlyLocked();
+                    setState(State.ERROR, "启动失败：" + e.getMessage());
+                }
             }
         }
     }
@@ -1013,26 +1235,41 @@ public final class VlessManager {
     }
 
     public void refreshExitIp() {
-        if (!isRunning()) return;
+        int gen;
+        synchronized (this) { gen = generation; }
+        refreshExitIp(gen);
+    }
+
+    private void refreshExitIp(final int gen) {
+        final int port;
+        synchronized (this) {
+            if (!isRunning() || gen != generation) return;
+            port = socksPort;
+        }
         new Thread(() -> {
             HttpURLConnection c = null;
             try {
                 Proxy proxy = new Proxy(Proxy.Type.SOCKS,
-                        new InetSocketAddress("127.0.0.1", socksPort));
+                        new InetSocketAddress("127.0.0.1", port));
                 c = (HttpURLConnection)
                         new URL("http://checkip.amazonaws.com").openConnection(proxy);
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(10000);
+                String fetchedIp = null;
                 try (BufferedReader r = new BufferedReader(
                         new InputStreamReader(c.getInputStream()))) {
                     String ip = r.readLine();
-                    if (ip != null) {
-                        exitIp = ip.trim();
+                    if (ip != null) fetchedIp = ip.trim();
+                }
+                synchronized (VlessManager.this) {
+                    if (gen != generation || state != State.ON) return;
+                    if (fetchedIp != null && !fetchedIp.isEmpty()) {
+                        exitIp = fetchedIp;
                         log("exit ip=" + exitIp);
                     }
+                    JSONObject node = selectedNode();
+                    if (node != null) setState(State.ON, detailText(node));
                 }
-                JSONObject node = selectedNode();
-                if (node != null && state == State.ON) setState(State.ON, detailText(node));
             } catch (Exception e) {
                 log("exit ip check failed: " + e.getMessage());
             } finally {

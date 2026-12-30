@@ -32,6 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.http.HViewerHttpClient;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -91,10 +92,16 @@ public final class WarpManager {
         return client;
     }
 
+    private static final long BEST_ENDPOINT_TTL_MS = 6L * 60L * 60L * 1000L;
+    private static final int MAX_AUTO_RECONNECT = 2;
+    private static final long HEALTHY_RESET_MS = 30_000L;
+
     private final Context context;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final StringBuilder logTail = new StringBuilder();
+    private final ProxyNetworkMonitor networkMonitor = new ProxyNetworkMonitor();
+    private final AtomicBoolean networkCheckInFlight = new AtomicBoolean(false);
 
     private volatile State state = State.OFF;
     /** True between init() scheduling auto-start and start() running, so
@@ -106,8 +113,12 @@ public final class WarpManager {
     private volatile boolean webViewProxied = false;
     private volatile String connectedEndpoint = null;
     private volatile long connectedRttMs = -1;
+    private volatile long connectedAtMs = 0L;
+    private volatile boolean networkChangedSinceProbe = false;
     private Process process;
     private Thread worker;
+    private int autoReconnectAttempts = 0;
+    private Runnable pendingReconnect = null;
     /**
      * Bumped on every start/stop/import/reset. A start worker captures its
      * generation and must not touch state or kill the process once a newer
@@ -131,8 +142,9 @@ public final class WarpManager {
 
     /**
      * Call from Application.onCreate: auto-start if the switch was left on.
-     * Delayed so the first frame draws before any probe/subprocess work, and
-     * fully guarded: WARP must never take the app down at launch.
+     * Posted to the main looper so Application.onCreate finishes (including
+     * VlessManager.init mutual-exclusion) before spawning the background
+     * start thread without an artificial 400ms stall on first-frame requests.
      */
     public static void init(final Context context) {
         try {
@@ -156,7 +168,7 @@ public final class WarpManager {
             return;
         }
         if (get(context).isEnabledPref()) get(context).autoStartPending = true;
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        new Handler(Looper.getMainLooper()).post(() -> {
             try {
                 WarpManager m = get(context);
                 // Mutual-exclusion guard: if both prefs somehow ended up on
@@ -177,7 +189,7 @@ public final class WarpManager {
                 get(context).autoStartPending = false;
                 Logger.d("Warp", "auto-start failed: " + t);
             }
-        }, 400);
+        });
     }
 
     /** MainActivity survived startup (resume + delay, or pause): clear guard. */
@@ -289,25 +301,117 @@ public final class WarpManager {
     }
 
     public synchronized void start() {
+        startInternalTrigger(true, "正在启动…");
+    }
+
+    private synchronized void startInternalTrigger(boolean resetReconnect, String statusText) {
         autoStartPending = false;
+        cancelPendingReconnectLocked();
+        if (resetReconnect) autoReconnectAttempts = 0;
         if (state == State.STARTING || state == State.ON) return;
         final int gen = ++generation;
-        setState(State.STARTING, "正在启动…");
+        ensureNetworkMonitor();
+        setState(State.STARTING, statusText);
         worker = new Thread(() -> startInternal(gen), "warp-start");
         worker.start();
     }
 
-    public synchronized void stop() {
-        autoStartPending = false;
-        generation++; // invalidate any in-flight start worker
+    private void cancelPendingReconnectLocked() {
+        if (pendingReconnect != null) {
+            mainHandler.removeCallbacks(pendingReconnect);
+            pendingReconnect = null;
+        }
+    }
+
+    private void ensureNetworkMonitor() {
+        if (!isEnabledPref()) return;
+        networkMonitor.start(context, new ProxyNetworkMonitor.Listener() {
+            @Override
+            public void onNetworkSwitched() {
+                handleNetworkChange(true);
+            }
+
+            @Override
+            public void onNetworkRestored() {
+                handleNetworkChange(false);
+            }
+        });
+    }
+
+    private void handleNetworkChange(final boolean switched) {
+        networkChangedSinceProbe = true;
+        final int expectedGen;
+        final int port;
+        final State curState;
+        synchronized (this) {
+            if (!isEnabledPref()) return;
+            expectedGen = generation;
+            port = socksPort;
+            curState = state;
+        }
+        if (curState == State.ERROR) {
+            appendWarpLog("network " + (switched ? "switched" : "restored")
+                    + " while in ERROR -> auto-retrying");
+            startInternalTrigger(true, "网络恢复，正在重连 WARP…");
+            return;
+        }
+        if (curState != State.ON || port <= 0) return;
+        if (!networkCheckInFlight.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            try {
+                boolean healthy = ProxyNetworkMonitor.probeSocksHealth(port, 3000);
+                if (healthy) {
+                    appendWarpLog("network changed, WARP tunnel still healthy");
+                    HViewerHttpClient.evictConnections();
+                    return;
+                }
+                appendWarpLog("network changed, WARP tunnel unhealthy -> reconnecting");
+                reconnectForNetworkSwitch(expectedGen);
+            } finally {
+                networkCheckInFlight.set(false);
+            }
+        }, "warp-netcheck");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private synchronized void reconnectForNetworkSwitch(int expectedGen) {
+        if (expectedGen != generation || !isEnabledPref() || state != State.ON) return;
+        cancelPendingReconnectLocked();
+        generation++;
         if (worker != null) worker.interrupt();
         killProcessLocked();
         socksPort = -1;
         exitIp = null;
         connectedEndpoint = null;
         connectedRttMs = -1;
+        connectedAtMs = 0L;
         webViewProxied = false;
         WebViewProxy.clear();
+        HViewerHttpClient.evictConnections();
+        autoReconnectAttempts = 0;
+        final int gen = ++generation;
+        setState(State.STARTING, "网络切换，正在重连 WARP…");
+        worker = new Thread(() -> startInternal(gen), "warp-start");
+        worker.start();
+    }
+
+    public synchronized void stop() {
+        autoStartPending = false;
+        cancelPendingReconnectLocked();
+        autoReconnectAttempts = 0;
+        generation++; // invalidate any in-flight start worker
+        if (worker != null) worker.interrupt();
+        killProcessLocked();
+        networkMonitor.stop();
+        socksPort = -1;
+        exitIp = null;
+        connectedEndpoint = null;
+        connectedRttMs = -1;
+        connectedAtMs = 0L;
+        webViewProxied = false;
+        WebViewProxy.clear();
+        HViewerHttpClient.evictConnections();
         setState(State.OFF, "未开启");
     }
 
@@ -394,12 +498,60 @@ public final class WarpManager {
                 return;
             }
             boolean probe;
+            boolean manualReprobe;
             synchronized (this) {
+                manualReprobe = forceProbeOnce;
                 probe = isPreferredEnabled() || forceProbeOnce;
                 forceProbeOnce = false;
             }
             Map<String, Long> probed = new LinkedHashMap<>();
             lastUdpTest = null;
+
+            // Fast path: reuse recently-probed best_endpoint (<= 6h, same network)
+            // before spending 3-12s probing all 40 endpoints on every cold start.
+            String cachedFailed = null;
+            if (probe && !manualReprobe && !networkChangedSinceProbe) {
+                String cachedBest = prefs().getString("best_endpoint", null);
+                long cachedTs = prefs().getLong("best_endpoint_ts", 0L);
+                long cachedRtt = prefs().getLong("best_rtt_ms", -1L);
+                long age = System.currentTimeMillis() - cachedTs;
+                if (cachedBest != null && !cachedBest.isEmpty()
+                        && cachedTs > 0L && age >= 0L && age < BEST_ENDPOINT_TTL_MS) {
+                    String rttNote = cachedRtt >= 0 ? "（" + cachedRtt + "ms）" : "";
+                    if (!setStateIfCurrent(gen, State.STARTING,
+                            "快速连接缓存优选 " + cachedBest + rttNote + "…")) return;
+                    File fastCfg = writeConfig(account, cachedBest);
+                    RunResult fastRes = runProcess(gen, binary, fastCfg);
+                    current = fastRes.process;
+                    if (fastRes.ready) {
+                        if (!isCurrent(gen)) { killProcessIf(current); return; }
+                        connectedEndpoint = cachedBest;
+                        connectedRttMs = cachedRtt;
+                        connectedAtMs = System.currentTimeMillis();
+                        webViewProxied = WebViewProxy.apply(socksPort);
+                        HViewerHttpClient.evictConnections();
+                        String stageNote = "nodns".equals(fastRes.stage)
+                                ? "握手成功但隧道 DNS 未通" : null;
+                        if (!setStateIfCurrent(gen, State.ON, onDetail(stageNote))) {
+                            killProcessIf(current);
+                            return;
+                        }
+                        appendWarpLog("fast-path connected cached " + cachedBest);
+                        refreshExitIp(gen);
+                        return;
+                    }
+                    appendWarpLog("fast-path cached endpoint failed " + cachedBest
+                            + " stage=" + fastRes.stage + ", falling back to probe");
+                    cachedFailed = cachedBest;
+                    if (!isCurrent(gen)) return;
+                    killProcessIf(current);
+                    current = null;
+                    synchronized (this) {
+                        if (gen == generation) socksPort = -1;
+                    }
+                }
+            }
+
             if (probe) {
                 if (!setStateIfCurrent(gen, State.STARTING, "正在优选 IP…")) return;
                 probed = probeEndpoints(binary, account, gen);
@@ -407,6 +559,7 @@ public final class WarpManager {
             }
             appendWarpLog("start probe=" + probe + " candidates=" + lastProbeCandidates
                     + " responded=" + probed.size() + " " + probed
+                    + (cachedFailed != null ? " fast_failed=" + cachedFailed : "")
                     + " client_id=" + (account.optString("client_id", "").isEmpty() ? "MISSING" : "ok"));
             List<String> endpoints = endpointPlan(account, probed);
             String lastError = null;
@@ -430,7 +583,17 @@ public final class WarpManager {
                     if (!isCurrent(gen)) { killProcessIf(current); return; }
                     connectedEndpoint = endpoint;
                     connectedRttMs = probed.containsKey(endpoint) ? probed.get(endpoint) : -1;
+                    connectedAtMs = System.currentTimeMillis();
+                    if (isPreferredEnabled()) {
+                        SharedPreferences.Editor ed = prefs().edit()
+                                .putString("best_endpoint", endpoint)
+                                .putLong("best_endpoint_ts", connectedAtMs);
+                        if (connectedRttMs >= 0) ed.putLong("best_rtt_ms", connectedRttMs);
+                        ed.apply();
+                        networkChangedSinceProbe = false;
+                    }
                     webViewProxied = WebViewProxy.apply(socksPort);
+                    HViewerHttpClient.evictConnections();
                     String stageNote = "nodns".equals(result.stage)
                             ? "握手成功但隧道 DNS 未通" : null;
                     if (!setStateIfCurrent(gen, State.ON, onDetail(stageNote))) {
@@ -577,7 +740,39 @@ public final class WarpManager {
                         socksPort = -1;
                         webViewProxied = false;
                         WebViewProxy.clear();
-                        setState(State.ERROR, "WARP 进程退出（code " + code + "），开关重开可重试");
+                        HViewerHttpClient.evictConnections();
+                        if (isEnabledPref()) {
+                            if (connectedAtMs > 0L
+                                    && (System.currentTimeMillis() - connectedAtMs) >= HEALTHY_RESET_MS) {
+                                autoReconnectAttempts = 0;
+                            }
+                            if (autoReconnectAttempts < MAX_AUTO_RECONNECT) {
+                                final int attempt = ++autoReconnectAttempts;
+                                final long backoffMs = attempt == 1 ? 2000L : 5000L;
+                                appendWarpLog("process exited code=" + code
+                                        + ", scheduling auto-reconnect " + attempt + "/" + MAX_AUTO_RECONNECT
+                                        + " in " + backoffMs + "ms");
+                                setState(State.STARTING, "WARP 进程退出（code " + code + "），"
+                                        + (backoffMs / 1000) + " 秒后自动重连（"
+                                        + attempt + "/" + MAX_AUTO_RECONNECT + "）…");
+                                cancelPendingReconnectLocked();
+                                Runnable retry = () -> {
+                                    synchronized (WarpManager.this) {
+                                        if (gen != generation || !isEnabledPref()) return;
+                                        pendingReconnect = null;
+                                        state = State.OFF;
+                                        startInternalTrigger(false, "正在自动重连 WARP（"
+                                                + attempt + "/" + MAX_AUTO_RECONNECT + "）…");
+                                    }
+                                };
+                                pendingReconnect = retry;
+                                mainHandler.postDelayed(retry, backoffMs);
+                            } else {
+                                setState(State.ERROR, "WARP 进程退出（code " + code + "），开关重开可重试");
+                            }
+                        } else {
+                            setState(State.OFF, "未开启");
+                        }
                     }
                 }
             } catch (InterruptedException ignored) {}
@@ -766,7 +961,9 @@ public final class WarpManager {
             prefs().edit()
                     .putString("best_endpoint", best.getKey())
                     .putLong("best_rtt_ms", best.getValue())
+                    .putLong("best_endpoint_ts", System.currentTimeMillis())
                     .apply();
+            networkChangedSinceProbe = false;
         }
         return results;
     }
