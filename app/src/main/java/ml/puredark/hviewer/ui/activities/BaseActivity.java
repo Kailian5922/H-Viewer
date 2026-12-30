@@ -404,10 +404,19 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // Home/recents press: cover immediately, before onPause and
-        // before the system snapshots the recents card. A delayed
-        // cover misses that snapshot.
-        PrivacyGuard.coverNow(this);
+        // NOT only Home/recents: Android also fires this when the user
+        // starts another activity of this app (e.g. tapping a cover to
+        // open the detail page), right before onPause and before the
+        // target is created. Covering immediately here put the blur
+        // overlay on the outgoing window at the cover-expand handover
+        // frame -- the flash after the expand animation (log-verified
+        // 2026-12-30: "cover applied immediately" ~20ms before the
+        // detail page's first fetch). Use the confirmed cover instead:
+        // an in-app target being created/resumed cancels it, while a
+        // real leave still covers (and onActivityStopped covers
+        // immediately once the whole app is background; the recents
+        // card itself is blanked via setRecentsScreenshotEnabled).
+        PrivacyGuard.coverForBackground(this);
     }
 
     @Override

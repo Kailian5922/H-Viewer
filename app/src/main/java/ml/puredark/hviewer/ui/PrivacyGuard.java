@@ -187,9 +187,9 @@ public final class PrivacyGuard {
                         // Whole app is background now (internal navigation
                         // would have started its target already, keeping
                         // startedCount > 0): cover immediately, no
-                        // confirmation delay. The delayed cover from
-                        // onPause lands after the recents snapshot on
-                        // Honor, so the card showed the clear page.
+                        // confirmation delay. This is the ONLY immediate
+                        // cover path; onUserLeaveHint also fires for
+                        // in-app navigation and must stay confirmed.
                         coverNow(activity);
                     }
                 }
@@ -239,9 +239,10 @@ public final class PrivacyGuard {
             // the outgoing window for the frame the entering page
             // swaps in -- the flash right after the expand animation
             // lands. Use the confirmed cover, which a resumed target
-            // of this app cancels. A real leave still covers
-            // immediately via onUserLeaveHint / onActivityStopped,
-            // so the recents card stays covered.
+            // of this app cancels. A real leave still covers via
+            // this confirmed path and immediately at
+            // onActivityStopped; the recents card is blanked via
+            // setRecentsScreenshotEnabled(false) regardless.
             coverForBackground(activity);
             return;
         }
@@ -266,25 +267,18 @@ public final class PrivacyGuard {
     }
 
     /**
-     * Cover the window with the frosted blur when the app leaves the
-     * foreground. Called from onUserLeaveHint and onActivityPaused --
-     * both of which also fire for in-app navigation -- so the cover is
-     * confirmed after COVER_CONFIRM_MS: if another activity of this app
-     * was created/resumed meanwhile it was an internal transition and
-     * no cover is applied (covering there flashed the blur snapshot
-     * under the entering page). A real leave creates nothing, so the
-     * cover still lands before the app settles in the background. On
-     * API 33+ the recents card itself is blanked via
-     * setRecentsScreenshotEnabled(false) (see applySecureFlag); this
-     * overlay covers older APIs and the return transition.
-     */
-    /**
-     * Immediate cover for a definite leave: onUserLeaveHint (Home /
-     * recents gesture -- not fired for in-app navigation) and the
-     * whole-app-background point in onActivityStopped. No confirmation
-     * delay: the recents snapshot is taken during the leaving
-     * transition, so a delayed cover misses it and the card shows the
-     * clear page (the "后台模糊失效" regression from the 300ms confirm).
+     * Immediate cover for a definite leave: only the
+     * whole-app-background point in onActivityStopped (startedCount
+     * reached 0, so no activity of this app is started -- in-app
+     * navigation keeps the count above 0 and never lands here).
+     * onUserLeaveHint must NOT call this: Android fires it for
+     * user-initiated in-app navigation too (tapping a cover starts
+     * the detail activity), and covering there flashed the blur
+     * overlay at the cover-expand handover frame. It goes through
+     * the confirmed coverForBackground instead. The recents card
+     * does not depend on overlay timing on API 33+ (screenshot
+     * disabled, see applySecureFlag); this overlay is the fallback
+     * for older APIs and the return transition.
      */
     public static void coverNow(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -298,6 +292,21 @@ public final class PrivacyGuard {
                 "cover applied immediately for " + activity.getClass().getSimpleName());
     }
 
+    /**
+     * Confirmed cover: called from onUserLeaveHint, onActivityPaused
+     * and focus-loss-while-pausing -- all of which also fire for
+     * in-app navigation -- so the cover is only applied after
+     * COVER_CONFIRM_MS if no activity of this app was created/resumed
+     * meanwhile (an internal target cancels it via
+     * cancelAllPendingCovers; covering there flashed the blur overlay
+     * at the entering page's handover frame). A real leave creates
+     * nothing, so the cover still lands as the app settles in the
+     * background, and onActivityStopped covers immediately at the
+     * whole-app-background point. On API 33+ the recents card itself
+     * is blanked via setRecentsScreenshotEnabled(false) (see
+     * applySecureFlag); this overlay covers older APIs and the
+     * return transition.
+     */
     public static void coverForBackground(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         // The ML Kit delegate activity is a transparent trampoline to
@@ -314,6 +323,8 @@ public final class PrivacyGuard {
             // navigation target or the user came straight back).
             if (!resumedActivities.isEmpty()) return;
             showBlurOverlay(activity);
+            ml.puredark.hviewer.helpers.AppLog.append("PrivacyGuard",
+                    "cover applied (confirmed) for " + activity.getClass().getSimpleName());
         };
         pendingCovers.put(activity, cover);
         MAIN.postDelayed(cover, COVER_CONFIRM_MS);
