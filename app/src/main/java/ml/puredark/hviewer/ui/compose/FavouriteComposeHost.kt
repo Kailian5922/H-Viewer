@@ -248,6 +248,7 @@ object FavouriteComposeHost {
         var batchDeleteTargets by remember { mutableStateOf<List<LocalCollection>?>(null) }
 
         var selectionMode by remember { mutableStateOf(false) }
+        val expandedSites = remember { mutableStateMapOf<String, Boolean>() }
         var selectedIds by remember { mutableStateOf(emptySet<Int>()) }
 
         val supportsBatchOps = onMoveItems != null || onDeleteItems != null ||
@@ -540,76 +541,171 @@ object FavouriteComposeHost {
                         }
                     }
                     if (isOpen && children.isNotEmpty()) {
-                        items(
-                            items = children,
-                            key = { item -> "fav_${group.gid}_${item.cid}_${item.idCode ?: ""}" },
-                            contentType = { "fav_item" },
-                        ) { item ->
-                            val isSelected = selectionMode && item.cid in selectedIds
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                CollectionItemCard(
-                                    collection = item,
-                                    onClick = {
+                        // Third level: category -> site -> favourites.
+                        val siteGroups = children.groupBy { item ->
+                            val sid = item.site?.sid ?: 0
+                            if (sid > 0) "sid_$sid" else "title_${item.site?.title ?: ""}"
+                        }
+                        siteGroups.forEach { (siteKey, siteItems) ->
+                            val siteTitle = siteItems.firstOrNull()?.site?.title
+                                ?.takeIf { it.isNotBlank() } ?: "未知站点"
+                            val siteExpandKey = "${group.gid}|$siteKey"
+                            // Single-site categories open straight through so the
+                            // extra level never costs an extra tap there.
+                            val siteOpen = expandedSites[siteExpandKey] ?: (siteGroups.size == 1)
+                            val siteCids = siteItems.map { it.cid }
+                            val allSiteSelected = selectionMode && siteCids.isNotEmpty() &&
+                                siteCids.all { it in selectedIds }
+                            item(key = "favsite_${group.gid}_$siteKey", contentType = "fav_site") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = HViewerTheme.extendedColors.oiFill,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { expandedSites[siteExpandKey] = !siteOpen },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = HViewerIcons.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = siteTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                         if (selectionMode) {
-                                            toggleItemSelection(item.cid)
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = if (allSiteSelected) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    HViewerTheme.extendedColors.oiSurface
+                                                },
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .clickable {
+                                                        if (allSiteSelected) {
+                                                            selectedIds = selectedIds - siteCids.toSet()
+                                                        } else {
+                                                            selectedIds = selectedIds + siteCids
+                                                            expandedSites[siteExpandKey] = true
+                                                        }
+                                                    },
+                                            ) {
+                                                Text(
+                                                    text = if (allSiteSelected) "取消全选" else "全选本站",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                                    color = if (allSiteSelected) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                )
+                                            }
+                                            Spacer(Modifier.width(8.dp))
                                         } else {
-                                            onItemClick(item)
+                                            ValuePill(text = "${siteItems.size}")
+                                            Spacer(Modifier.width(8.dp))
                                         }
-                                    },
-                                    onLongClick = {
-                                        if (selectionMode) {
-                                            toggleItemSelection(item.cid)
-                                        } else {
-                                            itemActionTarget = item
-                                        }
-                                    },
-                                )
-                                if (selectionMode) {
-                                    if (isSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .matchParentSize()
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-                                                .border(
-                                                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                                                    RoundedCornerShape(20.dp),
-                                                ),
+                                        Icon(
+                                            imageVector = if (siteOpen) {
+                                                HViewerIcons.ExpandLess
+                                            } else {
+                                                HViewerIcons.ExpandMore
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(10.dp)
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (isSelected) {
-                                                    MaterialTheme.colorScheme.primary
+                                }
+                            }
+                            if (siteOpen) {
+                                items(
+                                    items = siteItems,
+                                    key = { item -> "fav_${group.gid}_${siteKey}_${item.cid}_${item.idCode ?: ""}" },
+                                    contentType = { "fav_item" },
+                                ) { item ->
+                                    val isSelected = selectionMode && item.cid in selectedIds
+                                    Box(modifier = Modifier.fillMaxWidth().padding(start = 20.dp)) {
+                                        CollectionItemCard(
+                                            collection = item,
+                                            onClick = {
+                                                if (selectionMode) {
+                                                    toggleItemSelection(item.cid)
                                                 } else {
-                                                    HViewerTheme.extendedColors.oiSurface.copy(alpha = 0.92f)
-                                                },
-                                            )
-                                            .then(
-                                                if (!isSelected) {
-                                                    Modifier.border(
-                                                        1.5.dp,
-                                                        MaterialTheme.colorScheme.outlineVariant,
-                                                        CircleShape,
+                                                    onItemClick(item)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (selectionMode) {
+                                                    toggleItemSelection(item.cid)
+                                                } else {
+                                                    itemActionTarget = item
+                                                }
+                                            },
+                                        )
+                                        if (selectionMode) {
+                                            if (isSelected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .matchParentSize()
+                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                                                        .border(
+                                                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                                                            RoundedCornerShape(20.dp),
+                                                        ),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(10.dp)
+                                                    .size(26.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isSelected) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            HViewerTheme.extendedColors.oiSurface.copy(alpha = 0.92f)
+                                                        },
                                                     )
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = HViewerIcons.Check,
-                                                contentDescription = "已选中",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp),
-                                            )
+                                                    .then(
+                                                        if (!isSelected) {
+                                                            Modifier.border(
+                                                                1.5.dp,
+                                                                MaterialTheme.colorScheme.outlineVariant,
+                                                                CircleShape,
+                                                            )
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (isSelected) {
+                                                    Icon(
+                                                        imageVector = HViewerIcons.Check,
+                                                        contentDescription = "已选中",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
