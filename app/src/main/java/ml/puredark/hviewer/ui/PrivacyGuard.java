@@ -180,6 +180,13 @@ public final class PrivacyGuard {
                     // is not leaving the app.
                     if (!activity.isChangingConfigurations()) {
                         wentBackground = true;
+                        // Whole app is background now (internal navigation
+                        // would have started its target already, keeping
+                        // startedCount > 0): cover immediately, no
+                        // confirmation delay. The delayed cover from
+                        // onPause lands after the recents snapshot on
+                        // Honor, so the card showed the clear page.
+                        coverNow(activity);
                     }
                 }
             }
@@ -223,7 +230,7 @@ public final class PrivacyGuard {
         }
         if (!resumedActivities.contains(activity)) {
             // Already pausing/paused: the app is leaving, cover now.
-            coverForBackground(activity);
+            coverNow(activity);
             return;
         }
         overlayActivities.add(activity);
@@ -258,6 +265,26 @@ public final class PrivacyGuard {
      * recents screenshot is left enabled so the card shows this blur
      * where the OEM captures it.
      */
+    /**
+     * Immediate cover for a definite leave: onUserLeaveHint (Home /
+     * recents gesture -- not fired for in-app navigation) and the
+     * whole-app-background point in onActivityStopped. No confirmation
+     * delay: the recents snapshot is taken during the leaving
+     * transition, so a delayed cover misses it and the card shows the
+     * clear page (the "后台模糊失效" regression from the 300ms confirm).
+     */
+    public static void coverNow(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity.getClass().getName().contains("GmsBarcodeScanningDelegateActivity")) {
+            return;
+        }
+        if (!isSecureScreenEnabled(activity)) return;
+        cancelPendingCover(activity);
+        showBlurOverlay(activity);
+        ml.puredark.hviewer.helpers.AppLog.append("PrivacyGuard",
+                "cover applied immediately for " + activity.getClass().getSimpleName());
+    }
+
     public static void coverForBackground(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         // The ML Kit delegate activity is a transparent trampoline to

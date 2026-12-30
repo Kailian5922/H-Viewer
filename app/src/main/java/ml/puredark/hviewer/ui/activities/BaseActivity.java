@@ -404,8 +404,10 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // Home/recents press: backstop cover before onPause.
-        PrivacyGuard.coverForBackground(this);
+        // Home/recents press: cover immediately, before onPause and
+        // before the system snapshots the recents card. A delayed
+        // cover misses that snapshot.
+        PrivacyGuard.coverNow(this);
     }
 
     @Override
