@@ -204,10 +204,22 @@ public final class AppLog {
                 long ms = System.currentTimeMillis() - t0;
                 String len = resp.header("Content-Length");
                 String type = resp.header("Content-Type");
+                String snippet = "";
+                if (resp.code() >= 400 && type != null && !type.contains("image")) {
+                    try {
+                        String peek = resp.peekBody(512).string()
+                                .replaceAll("\\s+", " ").trim();
+                        if (!peek.isEmpty()) {
+                            snippet = " body=" + peek.substring(0, Math.min(200, peek.length()));
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
                 append(kind, req.method() + " " + safeUrl(req.url().toString())
                         + " -> " + resp.code() + " " + ms + "ms"
                         + (len != null ? " len=" + len : "")
-                        + (type != null ? " type=" + type.split(";")[0] : ""));
+                        + (type != null ? " type=" + type.split(";")[0] : "")
+                        + snippet);
                 if (resp.code() >= 400) {
                     noteFailure(kind, req.url().host(), "HTTP " + resp.code());
                 }

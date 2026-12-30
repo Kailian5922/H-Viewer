@@ -33,6 +33,7 @@ public class CloudflareChallengeActivity extends BaseActivity {
     private String initialCookies;
     private boolean finishedWithResult = false;
     private boolean hintShown = false;
+    private int normalTitlePolls = 0;
 
     private final Runnable pollClearance = new Runnable() {
         @Override
@@ -108,6 +109,26 @@ public class CloudflareChallengeActivity extends BaseActivity {
      */
     private void probePageContent() {
         if (finishedWithResult || webView == null) return;
+        // Title fallback: a finished load with a normal (non-challenge)
+        // title twice in a row means verification already passed, even if
+        // the JS probe below never answers (JSON source pages included).
+        try {
+            String title = webView.getTitle();
+            int progress = webView.getProgress();
+            boolean normalTitle = title != null && !title.trim().isEmpty()
+                    && !title.contains("Checking browser")
+                    && !title.contains("Just a moment")
+                    && !title.contains("Attention Required");
+            if (normalTitle && progress >= 100) {
+                if (++normalTitlePolls >= 2) {
+                    completeSuccess();
+                    return;
+                }
+            } else {
+                normalTitlePolls = 0;
+            }
+        } catch (Throwable ignored) {
+        }
         try {
             webView.evaluateJavascript(
                     "(function(){var t=document.title||'';"

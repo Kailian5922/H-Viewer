@@ -285,6 +285,60 @@ public class RuleParser {
         return result;
     }
 
+
+    /**
+     * Some JSON endpoints wrap the payload in junk: an extra leading "{",
+     * trailing HTML, even an HTTP 500 status with a usable body (observed
+     * on a ?json list endpoint). Extract the first balanced JSON object
+     * that actually parses, scanning only the first bytes for its start.
+     */
+    public static String extractFirstJsonObject(String text) {
+        if (text == null) return null;
+        int checked = 0;
+        for (int start = text.indexOf('{'); start >= 0 && start < 512;
+             start = text.indexOf('{', start + 1)) {
+            if (++checked > 40) break;
+            int depth = 0;
+            boolean inStr = false, esc = false;
+            int end = -1;
+            for (int i = start; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (inStr) {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                } else if (c == '"') {
+                    inStr = true;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    if (--depth == 0) { end = i + 1; break; }
+                }
+            }
+            if (end < 0) continue;
+            String candidate = text.substring(start, end);
+            try {
+                JsonPath.parse(candidate);
+                return candidate;
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** JsonPath.parse with lenient fallback for junk-wrapped JSON bodies. */
+    public static ReadContext parseJsonLenient(String text) {
+        try {
+            return JsonPath.parse(text);
+        } catch (Exception e) {
+            String extracted = extractFirstJsonObject(text);
+            if (extracted != null && !extracted.equals(text)) {
+                return JsonPath.parse(extracted);
+            }
+            throw e;
+        }
+    }
+
     public static boolean isJson(String string) {
         if (string == null)
             return false;
@@ -377,7 +431,7 @@ public class RuleParser {
             } else {
                 if (TextUtils.isEmpty(rule.item.path))
                     return collections;
-                ReadContext ctx = JsonPath.parse(text);
+                ReadContext ctx = parseJsonLenient(text);
                 items = getJsonArray(ctx, rule.item.path);
                 Logger.d("RuleParser", items.toString());
                 for (Object item : items) {
@@ -703,7 +757,7 @@ public class RuleParser {
                             prop = extractElementValue(elem, selector);
                             List<String> props = getPropertyAfterRegex(new ArrayList<>(), prop, selector, sourceUrl, false);
                             for(String string : props){
-                                ReadContext ctx = JsonPath.parse(string);
+                                ReadContext ctx = parseJsonLenient(string);
                                 JsonArray jsonArray = getJsonArray(ctx, selector.path);
                                 for(JsonElement jsonElem : jsonArray){
                                     items.add(jsonElem);
@@ -920,7 +974,7 @@ public class RuleParser {
                             for (int i = 0; i < props.size(); i++) {
                                 prop = props.get(i);
                                 if (TextUtils.isEmpty(prop)) continue;
-                                ReadContext ctx = JsonPath.parse(prop);
+                                ReadContext ctx = parseJsonLenient(prop);
                                 JsonArray tempArray = getJsonArray(ctx, selector.path);
                                 if (tempArray.size() > 0) {
                                     JsonElement tempItem = tempArray.get(0);
