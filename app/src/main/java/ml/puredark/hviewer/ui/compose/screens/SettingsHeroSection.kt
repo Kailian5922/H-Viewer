@@ -37,14 +37,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.Capsule
 import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
 import ml.puredark.hviewer.ui.compose.components.liquid.LiquidSwitch
@@ -153,14 +145,14 @@ fun SettingsHeroSection(
 }
 
 /**
- * Two-dot page indicator with liquid glass droplet morph, following the
- * LiquidBottomTabs example from Kyant0/AndroidLiquidGlass: the capsule is
- * drawn with [drawBackdrop] (lens / highlight / shadow / inner shadow over
- * the dots layer), its position follows the pager progress through a
- * critically damped spring (DampedDragAnimation's value spec), and the
- * spring velocity drives scaleX/scaleY deformation with the example's
- * formula, so the droplet stretches while moving and elastically
- * contracts on settle. Follows the finger via pager progress.
+ * Two-dot page indicator with liquid droplet morph, following the
+ * LiquidBottomTabs example from Kyant0/AndroidLiquidGlass (Apache 2.0):
+ * a solid theme-color capsule whose position follows the pager progress
+ * through a critically damped spring (DampedDragAnimation's value spec),
+ * and the spring velocity drives scaleX/scaleY deformation with the
+ * example's formula, so the droplet stretches while moving and
+ * elastically contracts on settle. Follows the finger via pager progress.
+ * Motion only, no glass material.
  */
 @Composable
 private fun LiquidPageIndicator(
@@ -177,14 +169,10 @@ private fun LiquidPageIndicator(
         }
     }
 
-    val dotsBackdrop = rememberLayerBackdrop()
-
     Box(modifier = Modifier.size(width = 36.dp, height = 10.dp)) {
-        // Inactive dots, captured as the backdrop the droplet refracts.
+        // Inactive dots under the droplet.
         Row(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .layerBackdrop(dotsBackdrop),
+            modifier = Modifier.align(Alignment.Center),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -203,41 +191,14 @@ private fun LiquidPageIndicator(
                 .align(Alignment.CenterStart)
                 .graphicsLayer {
                     translationX = valueAnimation.value * 18.dp.toPx()
+                    // LiquidBottomTabs velocity deformation formula
+                    // (velocity in pages/sec, scaled like the example).
+                    val velocity = abs(valueAnimation.velocity) / 10f
+                    scaleX = 1f / (1f - (velocity * 0.75f).coerceIn(0f, 0.2f))
+                    scaleY = 1f - (velocity * 0.25f).coerceIn(0f, 0.2f)
                 }
-                .drawBackdrop(
-                    backdrop = dotsBackdrop,
-                    shape = { Capsule() },
-                    effects = {
-                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
-                        lens(
-                            6f.dp.toPx() * stretch,
-                            8f.dp.toPx() * stretch,
-                            chromaticAberration = true,
-                        )
-                    },
-                    highlight = {
-                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
-                        Highlight.Default.copy(alpha = stretch)
-                    },
-                    shadow = {
-                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
-                        Shadow(alpha = stretch)
-                    },
-                    innerShadow = {
-                        val stretch = (abs(valueAnimation.velocity) / 3f).coerceIn(0f, 1f)
-                        InnerShadow(radius = 4f.dp * stretch, alpha = stretch)
-                    },
-                    layerBlock = {
-                        // LiquidBottomTabs velocity deformation formula
-                        // (velocity in pages/sec, scaled like the example).
-                        val velocity = abs(valueAnimation.velocity) / 10f
-                        scaleX = 1f / (1f - (velocity * 0.75f).coerceIn(0f, 0.2f))
-                        scaleY = 1f - (velocity * 0.25f).coerceIn(0f, 0.2f)
-                    },
-                    onDrawSurface = {
-                        drawRect(activeColor.copy(alpha = 0.92f))
-                    },
-                )
+                .clip(RoundedCornerShape(percent = 50))
+                .background(activeColor)
                 .size(width = 18.dp, height = 6.dp),
         )
     }

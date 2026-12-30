@@ -180,10 +180,6 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1'
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.1'
 
-    // Liquid Glass (Kyant0/AndroidLiquidGlass) for liquid indicator/switch effects
-    implementation 'io.github.kyant0:backdrop:1.0.6'
-    implementation 'io.github.kyant0:shapes:1.2.0'
-
     // Compose image loading
     implementation 'io.coil-kt.coil3:coil-compose:3.1.0'
     implementation 'io.coil-kt.coil3:coil-network-okhttp:3.1.0'

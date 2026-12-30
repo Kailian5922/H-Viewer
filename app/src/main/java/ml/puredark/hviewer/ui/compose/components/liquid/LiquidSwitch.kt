@@ -1,13 +1,16 @@
 /*
- * Adapted from the LiquidToggle example in Kyant0/AndroidLiquidGlass
- * (https://github.com/Kyant0/AndroidLiquidGlass), Apache License 2.0.
- * The backdrop library itself (io.github.kyant0:backdrop) provides the
- * liquid glass effects; this wires its example toggle to the app theme.
+ * Drag deformation adapted from the LiquidToggle example in
+ * Kyant0/AndroidLiquidGlass (https://github.com/Kyant0/AndroidLiquidGlass),
+ * Apache License 2.0. Only the liquid motion is kept (follow-finger drag,
+ * velocity stretch, press swell, snap on release); the thumb is a solid
+ * theme color, no glass material.
  */
 package ml.puredark.hviewer.ui.compose.components.liquid
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,8 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
@@ -38,25 +41,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberBackdrop
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.collectLatest
 
 /**
- * Liquid glass switch: drag the thumb follow-finger and release to snap
- * on/off, or tap to toggle. [onCheckedChange] fires once, only when the
- * settled state actually changes, so a half-drag that springs back never
- * toggles (important for WARP/VLESS start/stop).
+ * Liquid-motion switch: drag the thumb follow-finger (it stretches with
+ * velocity and swells while pressed) and release to snap on/off, or tap
+ * to toggle. [onCheckedChange] fires once, only when the settled state
+ * actually changes, so a half-drag that springs back never toggles
+ * (important for WARP/VLESS start/stop).
  */
 @Composable
 fun LiquidSwitch(
@@ -67,7 +59,6 @@ fun LiquidSwitch(
 ) {
     val accentColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.surfaceContainer
-    val surfaceColor = MaterialTheme.colorScheme.surface
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val dragWidth = with(density) { 20f.dp.toPx() }
@@ -122,22 +113,22 @@ fun LiquidSwitch(
         }
     }
 
-    val backdrop = rememberCanvasBackdrop { drawRect(surfaceColor) }
-    val trackBackdrop = rememberLayerBackdrop()
+    val capsule = RoundedCornerShape(percent = 50)
 
     Box(
         modifier = modifier.alpha(if (enabled) 1f else 0.38f),
         contentAlignment = Alignment.CenterStart,
     ) {
+        // Track color follows the drag progress.
         Box(
             Modifier
-                .layerBackdrop(trackBackdrop)
-                .clip(Capsule())
+                .clip(capsule)
                 .drawBehind {
                     drawRect(lerp(trackColor, accentColor, dampedDragAnimation.value))
                 }
                 .size(64f.dp, 28f.dp),
         )
+        // Solid thumb; liquid feel comes from press swell + velocity stretch.
         Box(
             Modifier
                 .graphicsLayer {
@@ -147,6 +138,11 @@ fun LiquidSwitch(
                     } else {
                         lerp(-padding, -(padding + dragWidth), dampedDragAnimation.value)
                     }
+                    scaleX = dampedDragAnimation.scaleX
+                    scaleY = dampedDragAnimation.scaleY
+                    val velocity = dampedDragAnimation.velocity / 50f
+                    scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                    scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
                 }
                 .semantics {
                     role = Role.Switch
@@ -154,62 +150,9 @@ fun LiquidSwitch(
                         if (checked) ToggleableState.On else ToggleableState.Off
                 }
                 .then(if (interactive) dampedDragAnimation.modifier else Modifier)
-                .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(
-                        backdrop,
-                        rememberBackdrop(trackBackdrop) { drawBackdrop ->
-                            val progress = dampedDragAnimation.pressProgress
-                            scale(
-                                lerp(2f / 3f, 0.75f, progress),
-                                lerp(0f, 0.75f, progress),
-                            ) {
-                                drawBackdrop()
-                            }
-                        },
-                    ),
-                    shape = { Capsule() },
-                    effects = {
-                        val progress = dampedDragAnimation.pressProgress
-                        blur(8f.dp.toPx() * (1f - progress))
-                        lens(
-                            5f.dp.toPx() * progress,
-                            10f.dp.toPx() * progress,
-                            chromaticAberration = true,
-                        )
-                    },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = progress,
-                        )
-                    },
-                    shadow = {
-                        Shadow(
-                            radius = 4f.dp,
-                            color = Color.Black.copy(alpha = 0.05f),
-                        )
-                    },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = 4f.dp * progress,
-                            alpha = progress,
-                        )
-                    },
-                    layerBlock = {
-                        scaleX = dampedDragAnimation.scaleX
-                        scaleY = dampedDragAnimation.scaleY
-                        val velocity = dampedDragAnimation.velocity / 50f
-                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                    },
-                    onDrawSurface = {
-                        val progress = dampedDragAnimation.pressProgress
-                        drawRect(Color.White.copy(alpha = 1f - progress))
-                    },
-                )
+                .shadow(elevation = 2.dp, shape = capsule)
+                .clip(capsule)
+                .background(Color.White)
                 .size(40f.dp, 24f.dp),
         )
     }
