@@ -30,7 +30,9 @@ import androidx.compose.material3.ripple
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -82,6 +84,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -96,7 +99,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -111,6 +116,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -119,7 +126,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.util.Pair
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -159,7 +170,7 @@ object MainComposeHost {
         fun onSiteGroupMoveOrder(group: SiteGroup, delta: Int)
         fun onSiteGroupDelete(group: SiteGroup)
         fun onSelectCategory(category: Category)
-        fun onCollectionClick(collection: Collection)
+        fun onCollectionClick(collection: Collection, fromCoverExpand: Boolean)
         fun onRequestCover(collection: Collection)
         fun onRefresh()
         fun onLoadMore()
@@ -397,6 +408,81 @@ private fun MainScreen(
     // Cards animate only the first time they load for this site; scrolling
     // back to already-loaded cards must not replay the entrance.
     val seenCardKeys = remember(controller.currentSiteId.value) { mutableSetOf<String>() }
+    // Shared-element style cover expand: remember each card's window
+    // bounds so a tap can grow its cover from that exact spot to the
+    // detail hero geometry, and shrink it back on return. This is
+    // separate from page navigation: other pages keep the WeChat-style
+    // push transition, only tapping a cover uses the expand.
+    val cardBounds = remember { mutableMapOf<String, Rect>() }
+    // Already-decoded cover painters from the cards, reused as the
+    // expand overlay's placeholder: the overlay/hero request decodes
+    // at hero size under its own cache key, so on first open it has
+    // nothing to draw until that decode lands (the one-frame flash;
+    // second open hits the memory cache and does not flash).
+    val cardPainters = remember { mutableMapOf<String, Painter>() }
+    var expandingItem by remember { mutableStateOf<Collection?>(null) }
+    var expandingRect by remember { mutableStateOf<Rect?>(null) }
+    var expandingPainter by remember { mutableStateOf<Painter?>(null) }
+    var expandingCoverUrl by remember { mutableStateOf<String?>(null) }
+    val coverProgress = remember { Animatable(0f) }
+    // True once the expand has handed over to the detail activity;
+    // the overlay stays at full hero geometry underneath it, so the
+    // next ON_RESUME (detail closed, no window transition) can play
+    // the reverse shrink back into the card.
+    var coverDetailOpen by remember { mutableStateOf(false) }
+    val openCollection: (Collection, String?, String) -> Unit = { item, coverUrl, key ->
+        if (expandingItem == null) {
+            val rect = cardBounds[key]
+            if (rect == null || coverUrl.isNullOrEmpty()) {
+                callbacks.onCollectionClick(item, false)
+            } else {
+                expandingItem = item
+                expandingRect = rect
+                expandingPainter = cardPainters[key]
+                expandingCoverUrl = coverUrl
+                scope.launch {
+                    coverProgress.snapTo(0f)
+                    // 420ms expo-out (cubic-bezier(0.16, 1, 0.3, 1)):
+                    // fast departure, long gentle settle. The old
+                    // stiff spring/linear scale felt rigid; this
+                    // curve is what replaced it before the expand
+                    // was mistakenly dropped with the page push.
+                    coverProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = 420,
+                            easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
+                        ),
+                    )
+                    coverDetailOpen = true
+                    callbacks.onCollectionClick(item, true)
+                }
+            }
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && coverDetailOpen) {
+                coverDetailOpen = false
+                scope.launch {
+                    coverProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = 360,
+                            easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f),
+                        ),
+                    )
+                    expandingItem = null
+                    expandingRect = null
+                    expandingPainter = null
+                    expandingCoverUrl = null
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showJumpToPageSheet by remember { mutableStateOf(false) }
     // Long-press site actions, rendered as an in-window sheet (not a
@@ -459,7 +545,7 @@ private fun MainScreen(
             .siteDrawerDrag(
                 state = drawerState,
                 enabled = {
-                    !categoryDrawerState.isOpen &&
+                    !categoryDrawerState.isOpen && expandingItem == null &&
                         !showJumpToPageSheet &&
                         siteActionsTarget == null && siteDeleteTarget == null &&
                         groupActionsTarget == null
@@ -791,8 +877,8 @@ private fun MainScreen(
                                 }
                             }
                             val cardKey = "${idx}_${item.idCode}_${item.title}"
-                            val onItemClick = remember(System.identityHashCode(item), callbacks) {
-                                { callbacks.onCollectionClick(item) }
+                            val onItemClick = remember(System.identityHashCode(item), coverUrl, cardKey) {
+                                { openCollection(item, coverUrl, cardKey) }
                             }
                             EnterAnim(
                                 index = idx,
@@ -812,6 +898,8 @@ private fun MainScreen(
                                         collection = item,
                                         coverUrl = coverUrl,
                                         onClick = onItemClick,
+                                        onImageBounds = { cardBounds[cardKey] = it },
+                                        onCoverPainter = { cardPainters[cardKey] = it },
                                     )
                                 } else {
                                     GridCollectionCard(
@@ -819,6 +907,8 @@ private fun MainScreen(
                                         coverUrl = coverUrl,
                                         columns = columns,
                                         onClick = onItemClick,
+                                        onImageBounds = { cardBounds[cardKey] = it },
+                                        onCoverPainter = { cardPainters[cardKey] = it },
                                     )
                                 }
                             }
@@ -1042,8 +1132,107 @@ private fun MainScreen(
             },
         )
     }
+    expandingItem?.let { item ->
+        expandingRect?.let { rect ->
+            ExpandingCoverOverlay(
+                coverUrl = expandingCoverUrl,
+                startRect = rect,
+                placeholderPainter = expandingPainter,
+                progressState = coverProgress,
+            )
+        }
+    }
     }
 
+}
+
+/**
+ * Shared-element cover transition: the tapped card's cover grows from
+ * its exact window bounds to the detail hero geometry (full width x
+ * 210dp, corner radius melting to 0, backdrop fading in), then the
+ * detail activity swaps in with no window transition. On return the
+ * same overlay shrinks back into the card. Page-to-page navigation
+ * elsewhere keeps the WeChat-style push; this only covers tapping a
+ * cover open and coming back from it.
+ */
+@Composable
+private fun ExpandingCoverOverlay(
+    coverUrl: String?,
+    startRect: Rect,
+    placeholderPainter: Painter?,
+    // Read inside the overlay so animation frames recompose only
+    // this overlay, not the whole main screen.
+    progressState: Animatable<Float, *>,
+) {
+    val p = progressState.value.coerceIn(0f, 1f)
+    // Force Ltr: this overlay sits above the right-edge category
+    // drawer's RTL scope, and in RTL TopStart anchors to the right
+    // edge while offset() moves left for positive x, which mirrored
+    // the start position (left/right columns swapped, middle column
+    // looked correct). startRect is in window coordinates.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val fullW = with(density) { maxWidth.toPx() }
+        val fullH = with(density) { 210.dp.toPx() }
+        fun lerp(a: Float, b: Float) = a + (b - a) * p
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = p))
+                // Eat touches while expanding/shrinking so a second
+                // tap cannot open another detail underneath.
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {},
+        )
+        // Same request (size + memory-cache key) as the detail hero:
+        // with a plain URL model Coil keys the memory cache by the
+        // laid-out size, so the hero re-decoded at its own size on
+        // arrival and showed its container colour for a frame -- the
+        // photo flashing once it landed. Decoding once at hero size
+        // here means the hero hits the identical cache entry.
+        val context = LocalContext.current
+        val heroRequest = remember(coverUrl, fullW, fullH) {
+            ImageRequest.Builder(context)
+                .data(coverUrl)
+                .size(fullW.toInt(), fullH.toInt())
+                .memoryCacheKey("$coverUrl#hero")
+                .placeholderMemoryCacheKey(coverUrl)
+                .build()
+        }
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(lerp(startRect.left, 0f).toInt(), lerp(startRect.top, 0f).toInt()) }
+                .size(
+                    width = with(density) { lerp(startRect.width, fullW).toDp() },
+                    height = with(density) { lerp(startRect.height, fullH).toDp() },
+                )
+                .clip(RoundedCornerShape((16f * (1f - p)).dp)),
+        ) {
+            // The card's already-decoded cover underneath, so the
+            // first open (hero-size decode not cached yet) never
+            // shows an empty expanding box; the hero request draws
+            // over it the moment it lands. Same Crop alignment in
+            // card, overlay and hero, so content does not drift.
+            if (placeholderPainter != null) {
+                Image(
+                    painter = placeholderPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            AsyncImage(
+                model = heroRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1878,6 +2067,8 @@ private fun ListCollectionCard(
     collection: Collection,
     coverUrl: String? = collection.cover,
     onClick: () -> Unit,
+    onImageBounds: (Rect) -> Unit = {},
+    onCoverPainter: (Painter) -> Unit = {},
 ) {
     val shape = RoundedCornerShape(18.dp)
     val interaction = remember { MutableInteractionSource() }
@@ -1907,6 +2098,7 @@ private fun ListCollectionCard(
                 modifier = Modifier
                     .width(74.dp)
                     .height(98.dp)
+                    .onGloballyPositioned { onImageBounds(it.boundsInWindow()) }
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
@@ -1915,6 +2107,7 @@ private fun ListCollectionCard(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                    onSuccess = { onCoverPainter(it.painter) },
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -1969,6 +2162,8 @@ private fun GridCollectionCard(
     coverUrl: String? = collection.cover,
     columns: Int = 2,
     onClick: () -> Unit,
+    onImageBounds: (Rect) -> Unit = {},
+    onCoverPainter: (Painter) -> Unit = {},
 ) {
     val compact = columns >= 3
     val shape = RoundedCornerShape(16.dp)
@@ -1996,6 +2191,7 @@ private fun GridCollectionCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.74f)
+                    .onGloballyPositioned { onImageBounds(it.boundsInWindow()) }
                     .background(MaterialTheme.colorScheme.surfaceContainer),
             ) {
                 AsyncImage(
@@ -2003,6 +2199,7 @@ private fun GridCollectionCard(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                    onSuccess = { onCoverPainter(it.painter) },
                 )
             }
             Text(

@@ -101,6 +101,10 @@ public class CollectionActivity extends BaseActivity {
     private SiteTagHolder siteTagHolder;
     private String currGalleryUrl;
 
+    /** Opened by tapping a cover: expand/shrink replaces the push. */
+    public static final String EXTRA_FROM_COVER_EXPAND = "fromCoverExpand";
+    private boolean fromCoverExpand;
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
@@ -112,6 +116,8 @@ public class CollectionActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        fromCoverExpand = getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_FROM_COVER_EXPAND, false);
 
         if (HViewerApplication.temp instanceof Site)
             site = (Site) HViewerApplication.temp;
@@ -202,6 +208,9 @@ public class CollectionActivity extends BaseActivity {
                 intent.putExtra("tag", tag);
                 intent.putExtra("returnToCollection", true);
                 startActivity(intent);
+                // Tag search is page navigation, not a cover return:
+                // keep the push transition for it.
+                fromCoverExpand = false;
                 finish();
             }
 
@@ -1117,6 +1126,18 @@ public class CollectionActivity extends BaseActivity {
             showSnackBar("下载任务创建失败，请重新选择下载目录");
         else
             showSnackBar("下载任务已添加");
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        if (fromCoverExpand) {
+            // Return to the list with no window transition: the list
+            // still holds the cover overlay at hero geometry and
+            // shrinks it back into the card on resume. The theme pop
+            // (push out right) would fight that shrink.
+            overridePendingTransition(0, 0);
+        }
     }
 
     @Override

@@ -524,7 +524,7 @@ public class VideoViewerActivity extends BaseActivity {
                 } catch (Throwable ignored) {}
                 Throwable cause = error != null ? error.getCause() : null;
                 AppLog.append("exoplayer", "onPlayerError code="
-                        + (error != null ? error.getErrorCode() : -1)
+                        + (error != null ? error.errorCode : -1)
                         + " msg=" + (error != null ? error.getMessage() : null)
                         + " cause=" + (cause != null
                                 ? cause.getClass().getSimpleName() + ": " + cause.getMessage()

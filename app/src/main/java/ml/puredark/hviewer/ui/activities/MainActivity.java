@@ -638,15 +638,23 @@ public class MainActivity extends BaseActivity {
             }
 
             @Override
-            public void onCollectionClick(Collection collection) {
+            public void onCollectionClick(Collection collection, boolean fromCoverExpand) {
                 if (currSite == null || collection == null) return;
                 HViewerApplication.temp = currSite;
                 HViewerApplication.temp2 = collection;
                 Intent intent = new Intent(MainActivity.this, CollectionActivity.class);
-                // Theme push transition (page_enter/page_exit), same as
-                // every other page: detail slides in from the right
-                // while the list parallaxes left underneath.
+                intent.putExtra(CollectionActivity.EXTRA_FROM_COVER_EXPAND, fromCoverExpand);
                 startActivity(intent);
+                if (fromCoverExpand) {
+                    // The cover already grew to the detail hero's exact
+                    // geometry, so swap windows with no transition. The
+                    // theme push would slide the detail in over the
+                    // landed cover (and PrivacyGuard's cover under it),
+                    // flashing the whole interface. Page navigation
+                    // elsewhere keeps the WeChat-style push; only the
+                    // cover tap uses the expand.
+                    overridePendingTransition(0, 0);
+                }
             }
 
             @Override
