@@ -2,6 +2,10 @@ package ml.puredark.hviewer.ui.compose
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -10,9 +14,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -453,7 +460,7 @@ object FavouriteComposeHost {
                     end = 16.dp,
                     bottom = if (selectionMode) 16.dp else 88.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 groups.forEach { pair ->
                     val group = pair.first ?: return@forEach
@@ -463,11 +470,22 @@ object FavouriteComposeHost {
                     val allGroupSelected = selectionMode && groupCids.isNotEmpty() && groupCids.all { it in selectedIds }
 
                     item(key = "group_${group.gid}", contentType = "fav_group") {
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (isOpen) 180f else 0f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "favGroupChevron",
+                        )
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = HViewerTheme.extendedColors.oiSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .animateItem(
+                                    fadeInSpec = tween(200),
+                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeOutSpec = tween(150),
+                                )
                                 .clip(RoundedCornerShape(18.dp))
                                 .combinedClickable(
                                     onClick = { expanded[group.gid] = !isOpen },
@@ -533,9 +551,10 @@ object FavouriteComposeHost {
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Icon(
-                                    imageVector = if (isOpen) HViewerIcons.ExpandLess else HViewerIcons.ExpandMore,
-                                    contentDescription = null,
+                                    imageVector = HViewerIcons.ExpandMore,
+                                    contentDescription = if (isOpen) "收起" else "展开",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
                                 )
                             }
                         }
@@ -546,7 +565,7 @@ object FavouriteComposeHost {
                             val sid = item.site?.sid ?: 0
                             if (sid > 0) "sid_$sid" else "title_${item.site?.title ?: ""}"
                         }
-                        siteGroups.forEach { (siteKey, siteItems) ->
+                        siteGroups.entries.forEachIndexed { siteIndex, (siteKey, siteItems) ->
                             val siteTitle = siteItems.firstOrNull()?.site?.title
                                 ?.takeIf { it.isNotBlank() } ?: "未知站点"
                             val siteExpandKey = "${group.gid}|$siteKey"
@@ -557,90 +576,153 @@ object FavouriteComposeHost {
                             val allSiteSelected = selectionMode && siteCids.isNotEmpty() &&
                                 siteCids.all { it in selectedIds }
                             item(key = "favsite_${group.gid}_$siteKey", contentType = "fav_site") {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = HViewerTheme.extendedColors.oiFill,
+                                val siteChevronRotation by animateFloatAsState(
+                                    targetValue = if (siteOpen) 180f else 0f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    label = "favSiteChevron",
+                                )
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 20.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { expandedSites[siteExpandKey] = !siteOpen },
+                                        .animateItem(
+                                            fadeInSpec = tween(
+                                                durationMillis = 220,
+                                                delayMillis = (siteIndex * 40).coerceAtMost(200),
+                                            ),
+                                            placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            fadeOutSpec = tween(150),
+                                        )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { expandedSites[siteExpandKey] = !siteOpen }
+                                        .padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(
+                                    // Guide line under the category folder icon.
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .width(27.dp)
+                                            .height(44.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(
-                                            imageVector = HViewerIcons.Folder,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                            modifier = Modifier.size(18.dp),
+                                        Box(
+                                            modifier = Modifier
+                                                .width(1.5.dp)
+                                                .fillMaxHeight()
+                                                .background(MaterialTheme.colorScheme.outlineVariant),
                                         )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = siteTitle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (selectionMode) {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = if (allSiteSelected) {
-                                                    MaterialTheme.colorScheme.primaryContainer
-                                                } else {
-                                                    HViewerTheme.extendedColors.oiSurface
-                                                },
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(50))
-                                                    .clickable {
-                                                        if (allSiteSelected) {
-                                                            selectedIds = selectedIds - siteCids.toSet()
-                                                        } else {
-                                                            selectedIds = selectedIds + siteCids
-                                                            expandedSites[siteExpandKey] = true
-                                                        }
-                                                    },
-                                            ) {
-                                                Text(
-                                                    text = if (allSiteSelected) "取消全选" else "全选本站",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                                    color = if (allSiteSelected) {
-                                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
-                                        } else {
-                                            ValuePill(text = "${siteItems.size}")
-                                            Spacer(Modifier.width(8.dp))
-                                        }
-                                        Icon(
-                                            imageVector = if (siteOpen) {
-                                                HViewerIcons.ExpandLess
-                                            } else {
-                                                HViewerIcons.ExpandMore
-                                            },
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                                                ),
                                         )
                                     }
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = HViewerIcons.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = siteTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (selectionMode) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (allSiteSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                HViewerTheme.extendedColors.oiFill
+                                            },
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable {
+                                                    if (allSiteSelected) {
+                                                        selectedIds = selectedIds - siteCids.toSet()
+                                                    } else {
+                                                        selectedIds = selectedIds + siteCids
+                                                        expandedSites[siteExpandKey] = true
+                                                    }
+                                                },
+                                        ) {
+                                            Text(
+                                                text = if (allSiteSelected) "取消全选" else "全选本站",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                                color = if (allSiteSelected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                    } else {
+                                        Text(
+                                            text = "${siteItems.size}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Icon(
+                                        imageVector = HViewerIcons.ExpandMore,
+                                        contentDescription = if (siteOpen) "收起" else "展开",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = siteChevronRotation },
+                                    )
                                 }
                             }
                             if (siteOpen) {
                                 items(
-                                    items = siteItems,
-                                    key = { item -> "fav_${group.gid}_${siteKey}_${item.cid}_${item.idCode ?: ""}" },
+                                    items = siteItems.withIndex().toList(),
+                                    key = { (_, item) -> "fav_${group.gid}_${siteKey}_${item.cid}_${item.idCode ?: ""}" },
                                     contentType = { "fav_item" },
-                                ) { item ->
+                                ) { (itemIndex, item) ->
                                     val isSelected = selectionMode && item.cid in selectedIds
-                                    Box(modifier = Modifier.fillMaxWidth().padding(start = 20.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Min)
+                                            .animateItem(
+                                                fadeInSpec = tween(
+                                                    durationMillis = 220,
+                                                    delayMillis = (itemIndex * 35).coerceAtMost(210),
+                                                ),
+                                                placementSpec = spring(
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                                fadeOutSpec = tween(150),
+                                            ),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(27.dp)
+                                                .fillMaxHeight(),
+                                            contentAlignment = Alignment.TopCenter,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.5.dp)
+                                                    .fillMaxHeight()
+                                                    .background(MaterialTheme.colorScheme.outlineVariant),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(bottom = 8.dp),
+                                        ) {
                                         CollectionItemCard(
                                             collection = item,
                                             onClick = {
@@ -706,6 +788,7 @@ object FavouriteComposeHost {
                                                     )
                                                 }
                                             }
+                                        }
                                         }
                                     }
                                 }
