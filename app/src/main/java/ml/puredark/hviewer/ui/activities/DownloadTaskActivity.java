@@ -33,6 +33,7 @@ import ml.puredark.hviewer.beans.Video;
 import ml.puredark.hviewer.core.RuleParser;
 import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.dataholders.FavouriteHolder;
+import ml.puredark.hviewer.helpers.FavoriteSync;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.CollectionComposeHost;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
@@ -594,6 +595,7 @@ public class DownloadTaskActivity extends BaseActivity {
         }
         favSnapshot.gid = resolvedGid;
         final int cid = favouriteHolder.addFavourite(favSnapshot);
+        if (cid >= 0) FavoriteSync.syncAdd(checkTarget.site, checkTarget.idCode);
         mainHandler.post(() -> {
             favorInFlight = false;
             if (activityDestroyed || isFinishing() || isDestroyed()) return;
@@ -731,6 +733,7 @@ public class DownloadTaskActivity extends BaseActivity {
                 }
                 if (favouriteHolder.isFavourite(checkTarget)) {
                     favouriteHolder.removeFavourite(checkTarget);
+                    FavoriteSync.syncRemove(checkTarget.site, checkTarget.idCode);
                     mainHandler.post(() -> {
                         favorInFlight = false;
                         if (activityDestroyed || isFinishing() || isDestroyed()) return;

@@ -46,6 +46,7 @@ import ml.puredark.hviewer.dataholders.FavouriteHolder;
 import ml.puredark.hviewer.dataholders.HistoryHolder;
 import ml.puredark.hviewer.dataholders.SiteTagHolder;
 import ml.puredark.hviewer.download.DownloadManager;
+import ml.puredark.hviewer.helpers.FavoriteSync;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.CollectionComposeHost;
@@ -871,6 +872,7 @@ public class CollectionActivity extends BaseActivity {
         }
         favSnapshot.gid = resolvedGid;
         final int cid = favouriteHolder.addFavourite(favSnapshot);
+        if (cid >= 0) FavoriteSync.syncAdd(site, checkTarget.idCode);
         mainHandler.post(() -> {
             favorInFlight = false;
             if (activityDestroyed || isFinishing() || isDestroyed()) return;
@@ -1006,6 +1008,7 @@ public class CollectionActivity extends BaseActivity {
                 }
                 if (favouriteHolder.isFavourite(checkTarget)) {
                     favouriteHolder.removeFavourite(checkTarget);
+                    FavoriteSync.syncRemove(site, checkTarget.idCode);
                     mainHandler.post(() -> {
                         favorInFlight = false;
                         if (activityDestroyed || isFinishing() || isDestroyed()) return;

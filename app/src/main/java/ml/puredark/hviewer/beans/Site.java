@@ -49,6 +49,7 @@ public class Site {
     public String indexUrl = "", galleryUrl = "", searchUrl = "", loginUrl = "";
     public List<Category> categories;
     public CategoryRule categoryRule;
+    public FavoriteAction favoriteAction;
     public Rule indexRule, galleryRule, searchRule, extraRule;
     public int versionCode;
 
