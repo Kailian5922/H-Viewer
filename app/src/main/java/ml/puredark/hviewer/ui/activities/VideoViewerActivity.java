@@ -84,7 +84,10 @@ public class VideoViewerActivity extends BaseActivity {
     private String videoPlayerType = VIDEO_IJKPLAYER;
     // embedVideo 模式：embed 页 URL + 详情页 Referer（cossora 校验 Referer，无则 404 Unknown Error）
     private boolean embedVideo = false;
+    private boolean sniffVideo = false;
     private String embedReferer = null;
+    private String siteHeaderRaw = null;
+    private volatile Map<String, String> interceptedHeaders = null;
     private final List<String> embedAllowedHosts = new ArrayList<>();
     // 已下载到本地的 embed 视频文件（file:// / content:// / 绝对路径），ExoPlayer 本地播放
     private String localVideo = null;
@@ -113,13 +116,11 @@ public class VideoViewerActivity extends BaseActivity {
         HViewerApplication.temp = null;
 
         // embedVideo: content 是 iframe embed 页面，整页在 WebView 里播，不拦截视频流给内置播放器
-        // （签名源通常带 Referer/Cookie 校验，直拉会 403）
-        if (getIntent() != null)
+        // sniffVideo: 通用流嗅探模式，拦截 .m3u8/.mp4 连同真实 Referer/Origin/Cookie 交给 ExoPlayer 播
+        if (getIntent() != null) {
             localVideo = getIntent().getStringExtra("localVideo");
-        if (getIntent() != null && getIntent().getBooleanExtra("embedVideo", false)) {
-            shouldInterceptVideo = false;
-            embedVideo = true;
             embedReferer = getIntent().getStringExtra("embedReferer");
+            siteHeaderRaw = getIntent().getStringExtra("siteHeader");
             String siteFlags = getIntent().getStringExtra("siteFlags");
             if (siteFlags != null) {
                 for (String token : siteFlags.split("\\|")) {
@@ -127,8 +128,14 @@ public class VideoViewerActivity extends BaseActivity {
                     if (token.startsWith("embedHost:")) {
                         String h = token.substring("embedHost:".length()).trim().toLowerCase();
                         if (!h.isEmpty()) embedAllowedHosts.add(h);
+                    } else if (ml.puredark.hviewer.beans.Site.FLAG_SNIFF_VIDEO.equals(token)) {
+                        sniffVideo = true;
                     }
                 }
+            }
+            if (getIntent().getBooleanExtra("embedVideo", false)) {
+                embedVideo = true;
+                shouldInterceptVideo = sniffVideo;
             }
         }
 
@@ -158,15 +165,17 @@ public class VideoViewerActivity extends BaseActivity {
                 }
                 finish();
             }
+        } else if (!embedVideo && video.content.startsWith("http")
+                && isVideoUrl(video.content)
+                && VIDEO_IJKPLAYER.equals(videoPlayerType)
+                && exoPlayer != null && playerView != null) {
+            // Direct .m3u8/.mp4/.webm URL: play immediately in Media3 ExoPlayer with site headers & Referer.
+            playWithExoPlayer(Uri.parse(video.content));
         } else if (embedVideo && video.content.startsWith("http")) {
-            // 不能顶层直开 embed 页：cossora 校验 Referer（须为 cosplaytele 详情页），
-            // 无 Referer 返回 404 {"error":true,"message":"Unknown Error xD"}。
             // 用详情页 URL 作 base 加载 iframe 壳，浏览器自动带正确 Referer，
             // 且与原站 iframe 上下文一致（window.top!==window.self）。
             String base = !TextUtils.isEmpty(embedReferer) ? embedReferer : video.content;
             String src = video.content.replace("&", "&amp;").replace("\"", "&quot;");
-            // 全屏 iframe 黑底（播放比例原本正常，不改容器比例）；
-            // 初始大按钮界面由注入 embed 文档的 CSS 隐藏 + JS 自动播放跳过。
             String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
                     + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                     + "<style>html,body{margin:0;padding:0;background:#000;height:100%}"
@@ -259,20 +268,26 @@ public class VideoViewerActivity extends BaseActivity {
             }
 
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+            public WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) {
+                    return super.shouldInterceptRequest(view, request);
+                }
+                final String url = request.getUrl().toString();
                 Logger.d("VideoViewerActivity", "shouldInterceptRequest:" + url);
                 if (activityDestroyed) {
-                    return super.shouldInterceptRequest(view, url);
+                    return super.shouldInterceptRequest(view, request);
                 }
-                if (embedVideo && isEmbedDocument(url)) {
-                    // 跨域 iframe 无法从壳页面注入 CSS，拦截 embed 文档注入样式：
-                    // 黑底、缩小 JWPlayer 大播放按钮、预览图不偏移。失败返回 null 走正常加载。
+                if (embedVideo && !sniffVideo && isEmbedDocument(url)) {
                     WebResourceResponse styled = fetchStyledEmbed(url);
                     if (styled != null)
                         return styled;
                 }
                 if (shouldInterceptVideo && isVideoUrl(Uri.decode(url))) {
-                    Logger.d("VideoViewerActivity", "Intercepted video");
+                    Logger.d("VideoViewerActivity", "Intercepted video: " + url);
+                    Map<String, String> reqHeaders = request.getRequestHeaders();
+                    if (reqHeaders != null && !reqHeaders.isEmpty()) {
+                        interceptedHeaders = new java.util.HashMap<>(reqHeaders);
+                    }
                     if (VIDEO_IJKPLAYER.equals(videoPlayerType) && exoPlayer != null) {
                         try {
                             mainHandler.post(() -> {
@@ -304,7 +319,7 @@ public class VideoViewerActivity extends BaseActivity {
                         return new WebResourceResponse(null, null, null);
                     }
                 }
-                return super.shouldInterceptRequest(view, url);//正常加载
+                return super.shouldInterceptRequest(view, request);
             }
         });
         webView.setWebChromeClient(new WebChromeClient() {
@@ -401,11 +416,50 @@ public class VideoViewerActivity extends BaseActivity {
                 .addInterceptor(chain -> {
                     Request original = chain.request();
                     Request.Builder builder = original.newBuilder();
+                    boolean hasReferer = original.header("Referer") != null;
+                    if (!TextUtils.isEmpty(siteHeaderRaw)) {
+                        for (String line : siteHeaderRaw.split("\\r?\\n")) {
+                            int colon = line.indexOf(':');
+                            if (colon > 0) {
+                                String name = line.substring(0, colon).trim();
+                                String val = line.substring(colon + 1).trim();
+                                if (!name.isEmpty() && !"cookie".equalsIgnoreCase(name)
+                                        && original.header(name) == null) {
+                                    builder.header(name, val);
+                                    if ("referer".equalsIgnoreCase(name)) hasReferer = true;
+                                }
+                            }
+                        }
+                    }
+                    Map<String, String> captured = interceptedHeaders;
+                    if (captured != null) {
+                        for (Map.Entry<String, String> entry : captured.entrySet()) {
+                            String k = entry.getKey();
+                            String v = entry.getValue();
+                            if (TextUtils.isEmpty(k) || TextUtils.isEmpty(v)) continue;
+                            if ("referer".equalsIgnoreCase(k) || "origin".equalsIgnoreCase(k)
+                                    || "user-agent".equalsIgnoreCase(k)) {
+                                builder.header(k, v);
+                                if ("referer".equalsIgnoreCase(k)) hasReferer = true;
+                            }
+                        }
+                    }
+                    if (!hasReferer) {
+                        String fallbackRef = !TextUtils.isEmpty(embedReferer)
+                                ? embedReferer : (video != null ? video.content : null);
+                        if (!TextUtils.isEmpty(fallbackRef) && fallbackRef.startsWith("http")) {
+                            builder.header("Referer", fallbackRef);
+                        }
+                    }
                     if (original.header("Cookie") == null) {
                         try {
                             String cookie = CookieManager.getInstance().getCookie(original.url().toString());
                             if (!TextUtils.isEmpty(cookie)) {
                                 builder.header("Cookie", cookie);
+                                if (cookie.contains("cf_clearance=")) {
+                                    String webUa = ml.puredark.hviewer.helpers.WebViewHelper.browserUserAgent(VideoViewerActivity.this);
+                                    if (!TextUtils.isEmpty(webUa)) builder.header("User-Agent", webUa);
+                                }
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -655,13 +709,15 @@ public class VideoViewerActivity extends BaseActivity {
     }
 
     private boolean isVideoUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
         try {
             Uri uri = Uri.parse(url);
             String path = uri.getPath();
             if (path == null) return false;
-            String p = path.toLowerCase();
-            return p.matches(".*\\.(?:mp4|webm|m3u8|sdp)$")
-                    || p.matches(".*/video/(?:mp4|webm|m3u8|sdp)(?:/.*)?$");
+            String p = path.toLowerCase(java.util.Locale.ROOT);
+            return p.matches(".*\\.(?:mp4|webm|m3u8|mpd|mkv|mov|sdp)$")
+                    || p.matches(".*/video/(?:mp4|webm|m3u8|mpd|sdp)(?:/.*)?$")
+                    || url.toLowerCase(java.util.Locale.ROOT).contains(".m3u8?");
         } catch (Exception e) {
             return false;
         }

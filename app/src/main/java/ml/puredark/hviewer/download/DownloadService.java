@@ -399,6 +399,21 @@ public class DownloadService extends Service {
         }
     }
 
+    private static boolean isSniffableVideoUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            String path = uri.getPath();
+            if (path == null) return false;
+            String p = path.toLowerCase(Locale.ROOT);
+            return p.matches(".*\\.(?:m3u8|mp4|webm|flv|mov|mkv)$")
+                    || p.matches(".*/video/(?:mp4|webm|m3u8)(?:/.*)?$")
+                    || url.toLowerCase(Locale.ROOT).contains(".m3u8?");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void getVideoUrl(final Video video, final DownloadTask task) {
         Logger.d("DownloadService", "getVideoUrl: video.content = " + video.content);
         if (task == null || task.collection == null || task.collection.site == null) {
@@ -407,6 +422,12 @@ public class DownloadService extends Service {
                 updateTaskInDb(task);
             }
             sendFailureBroadcast("视频地址获取失败，请检查网络连接");
+            return;
+        }
+        if (HlsVideoDownloader.isHlsUrl(video.content)) {
+            video.vlink = video.content;
+            video.retries = 0;
+            loadHlsVideo(video, task, task.collection.referer);
             return;
         }
         new Thread(() -> {
@@ -429,7 +450,11 @@ public class DownloadService extends Service {
                     : video.content;
             Logger.d("DownloadService", "contentType = " + (contentType != null ? contentType.toString() : "null"));
             Logger.d("DownloadService", "finalUrl = " + finalUrl);
-            if (contentType != null && "video".equals(contentType.type())) {
+            if (HlsVideoDownloader.isHlsUrl(finalUrl) || HlsVideoDownloader.isHlsContentType(ctHeader)) {
+                video.vlink = finalUrl;
+                video.retries = 0;
+                loadHlsVideo(video, task, task.collection.referer);
+            } else if (contentType != null && "video".equals(contentType.type())) {
                 video.vlink = finalUrl;
                 Logger.d("DownloadService", "realUrl=" + video.vlink);
                 video.retries = 0;
@@ -439,55 +464,245 @@ public class DownloadService extends Service {
                     @Override
                     public void onSuccess(String contentType, Object result) {
                         if (result == null || "".equals(result) || !(result instanceof String)) {
-                            onFailure(null);
-                        } else {
-                            String html = (String) result;
-                            List<String> videoUrls = RuleParser.getVideoUrl(html, video.content);
-                            if (videoUrls.size() <= 0) {
-                                onFailure(null);
-                            } else {
-                                new Thread(() -> {
-                                    String realUrl = null;
-                                    if (videoUrls.size() == 1) {
-                                        realUrl = videoUrls.get(0);
-                                        Logger.d("DownloadService", "videoUrl=" + videoUrls.get(0));
-                                    } else {
-                                        long maxSize = 0;
-                                        for (String videoUrl : videoUrls) {
-                                            Logger.d("DownloadService", "videoUrl=" + videoUrl);
-                                            long size = HViewerHttpClient.getContentLength(videoUrl, task.collection.site.getHeaders());
-                                            if (size == 0)
-                                                continue;
-                                            if (size > maxSize) {
-                                                maxSize = size;
-                                                realUrl = videoUrl;
-                                            }
-                                            Logger.d("DownloadService", "size=" + size);
-                                        }
-                                    }
-                                    if (realUrl == null) {
-                                        onFailure(null);
-                                        return;
-                                    }
-                                    video.vlink = realUrl;
-                                    Logger.d("DownloadService", "realUrl=" + realUrl);
-                                    video.retries = 0;
-                                    loadVideo(video, task);
-                                }).start();
-                            }
+                            sniffVideoUrlInWebView(video, task);
+                            return;
                         }
+                        String html = (String) result;
+                        List<String> videoUrls = RuleParser.getVideoUrl(html, video.content);
+                        if (videoUrls.isEmpty()) {
+                            // Static HTML had no direct media URL: fall back to generic WebView stream sniffing.
+                            sniffVideoUrlInWebView(video, task);
+                            return;
+                        }
+                        new Thread(() -> {
+                            // Prefer HLS stream directly if present; otherwise pick largest direct video.
+                            for (String candidate : videoUrls) {
+                                if (HlsVideoDownloader.isHlsUrl(candidate)) {
+                                    video.vlink = candidate;
+                                    video.retries = 0;
+                                    loadHlsVideo(video, task, video.content);
+                                    return;
+                                }
+                            }
+                            String realUrl = null;
+                            if (videoUrls.size() == 1) {
+                                realUrl = videoUrls.get(0);
+                            } else {
+                                long maxSize = 0;
+                                for (String videoUrl : videoUrls) {
+                                    long size = HViewerHttpClient.getContentLength(videoUrl, task.collection.site.getHeaders());
+                                    if (size > maxSize) {
+                                        maxSize = size;
+                                        realUrl = videoUrl;
+                                    }
+                                }
+                                if (realUrl == null) {
+                                    realUrl = videoUrls.get(0);
+                                }
+                            }
+                            video.vlink = realUrl;
+                            video.retries = 0;
+                            loadVideo(video, task);
+                        }, "resolve-video-url").start();
                     }
 
                     @Override
                     public void onFailure(HViewerHttpClient.HttpError error) {
-                        task.status = STATUS_PAUSED;
-                        updateTaskInDb(task);
-                        Logger.d("DownloadService", "video.content : " + video.content);
-                        sendFailureBroadcast("视频地址获取失败，请检查网络连接");
+                        sniffVideoUrlInWebView(video, task);
                     }
                 });
             }
-        }).start();
+        }, "probe-video-url").start();
+    }
+
+    /**
+     * Generic headless WebView video stream sniffer for JS-obfuscated video pages:
+     * loads video.content with site headers/cookies and intercepts the first
+     * .m3u8/.mp4/.webm request, forwarding URL + Referer to HlsVideoDownloader or loadVideo.
+     */
+    private void sniffVideoUrlInWebView(final Video video, final DownloadTask task) {
+        if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+            return;
+        }
+        final int wvKey = -10000 - Math.abs(video.vid);
+        mainHandler.post(() -> {
+            if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                return;
+            }
+            final WebView sniffer;
+            try {
+                sniffer = new WebView(mContext);
+            } catch (Throwable t) {
+                failVideoResolve(task);
+                return;
+            }
+            webViewsInQueue.put(wvKey, sniffer);
+            WebSettings settings = sniffer.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setDomStorageEnabled(true);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setUserAgentString(
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
+            try {
+                android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(sniffer, true);
+            } catch (Throwable ignored) {}
+
+            final boolean[] resolved = {false};
+            final Runnable timeout = () -> {
+                if (resolved[0]) return;
+                resolved[0] = true;
+                destroyQueuedWebView(wvKey);
+                if (task == currTask && task.status == DownloadTask.STATUS_GETTING && !directVideoCancelled) {
+                    failVideoResolve(task);
+                }
+            };
+            mainHandler.postDelayed(timeout, 20000L);
+
+            sniffer.setWebViewClient(new WebViewClient() {
+                @Override
+                public android.webkit.WebResourceResponse shouldInterceptRequest(
+                        WebView view, android.webkit.WebResourceRequest request) {
+                    if (resolved[0] || request == null || request.getUrl() == null) {
+                        return super.shouldInterceptRequest(view, request);
+                    }
+                    String reqUrl = request.getUrl().toString();
+                    if (isSniffableVideoUrl(reqUrl)) {
+                        resolved[0] = true;
+                        final Map<String, String> reqHeaders = request.getRequestHeaders();
+                        final String sniffedReferer = (reqHeaders != null && reqHeaders.get("Referer") != null)
+                                ? reqHeaders.get("Referer")
+                                : video.content;
+                        mainHandler.post(() -> {
+                            mainHandler.removeCallbacks(timeout);
+                            destroyQueuedWebView(wvKey);
+                            if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                                return;
+                            }
+                            video.vlink = reqUrl;
+                            video.retries = 0;
+                            if (HlsVideoDownloader.isHlsUrl(reqUrl)) {
+                                loadHlsVideo(video, task, sniffedReferer);
+                            } else {
+                                loadVideo(video, task);
+                            }
+                        });
+                        return new android.webkit.WebResourceResponse(null, null, null);
+                    }
+                    return super.shouldInterceptRequest(view, request);
+                }
+            });
+
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            if (!TextUtils.isEmpty(task.collection.referer)) {
+                headers.put("Referer", task.collection.referer);
+            }
+            if (task.collection.site != null) {
+                List<Pair<String, String>> siteHeaders = task.collection.site.getHeaders();
+                if (siteHeaders != null) {
+                    for (Pair<String, String> h : siteHeaders) {
+                        if (h == null || h.first == null || h.second == null) continue;
+                        String name = h.first.trim();
+                        String value = h.second.trim();
+                        if (name.isEmpty()) continue;
+                        if ("cookie".equalsIgnoreCase(name)) {
+                            try {
+                                android.webkit.CookieManager.getInstance().setCookie(video.content, value);
+                            } catch (Throwable ignored) {}
+                        } else {
+                            headers.put(name, value);
+                        }
+                    }
+                }
+            }
+            if (!headers.isEmpty()) {
+                sniffer.loadUrl(video.content, headers);
+            } else {
+                sniffer.loadUrl(video.content);
+            }
+        });
+    }
+
+    private void failVideoResolve(DownloadTask task) {
+        task.status = STATUS_PAUSED;
+        updateTaskInDb(task);
+        sendFailureBroadcast("视频地址获取失败，请检查网络连接");
+    }
+
+    private void loadHlsVideo(final Video video, final DownloadTask task, final String referer) {
+        Logger.d("DownloadService", "loadHlsVideo: vlink=" + video.vlink);
+        if (task != currTask || task.status == STATUS_PAUSED || task.status == STATUS_COMPLETED) {
+            return;
+        }
+        if (TextUtils.isEmpty(video.vlink)) {
+            onDirectVideoError(video, task, "HLS 视频地址为空");
+            return;
+        }
+        synchronized (taskLock) {
+            if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                return;
+            }
+            directVideoCancelled = false;
+        }
+        new Thread(() -> {
+            File tempFile = getVideoTempFile(task, video);
+            File parentDir = tempFile.getParentFile();
+            if (parentDir != null && !parentDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parentDir.mkdirs();
+            }
+            List<Pair<String, String>> siteHeaders =
+                    (task.collection != null && task.collection.site != null)
+                            ? task.collection.site.getHeaders() : null;
+            String effectiveReferer = !TextUtils.isEmpty(referer)
+                    ? referer
+                    : (task.collection != null ? task.collection.referer : null);
+            try {
+                HlsVideoDownloader downloader = new HlsVideoDownloader();
+                downloader.download(video.vlink, effectiveReferer, siteHeaders, tempFile,
+                        new HlsVideoDownloader.Listener() {
+                            @Override
+                            public void onProgress(int percent, long downloadedBytes, long totalBytes, long speedBps) {
+                                video.percent = percent;
+                                task.progressLabel = "视频(HLS)";
+                                task.progressDownloadedBytes = downloadedBytes;
+                                task.progressTotalBytes = totalBytes;
+                                task.progressSpeedBps = speedBps;
+                                sendProgressBroadcast(false);
+                            }
+
+                            @Override
+                            public boolean isCancelled() {
+                                return directVideoCancelled || task != currTask
+                                        || task.status != DownloadTask.STATUS_GETTING;
+                            }
+                        });
+                if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                    return;
+                }
+                video.percent = 100;
+                saveVideoWithExt(video, task, Uri.fromFile(tempFile), "ts");
+                if (video.status == STATUS_DOWNLOADED && tempFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tempFile.delete();
+                }
+                sendProgressBroadcast(true);
+                if (task == currTask && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
+                    downloadNewVideo(task);
+                }
+            } catch (HlsVideoDownloader.HlsDownloadException e) {
+                if ("cancelled".equals(e.getMessage()) || directVideoCancelled) return;
+                task.status = STATUS_PAUSED;
+                video.status = STATUS_WAITING;
+                updateTaskInDb(task);
+                sendFailureBroadcast(e.getMessage());
+            } catch (IOException e) {
+                if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                    return;
+                }
+                onDirectVideoError(video, task, e.getMessage());
+            }
+        }, "hls-video-download").start();
     }
 
     private static long parseTotalFromContentRange(String contentRange) {
@@ -533,6 +748,10 @@ public class DownloadService extends Service {
         }
         if (TextUtils.isEmpty(video.vlink)) {
             onDirectVideoError(video, task, "视频地址为空");
+            return;
+        }
+        if (HlsVideoDownloader.isHlsUrl(video.vlink)) {
+            loadHlsVideo(video, task, video.content);
             return;
         }
         cancelActiveVideoCall(false);
@@ -699,12 +918,15 @@ public class DownloadService extends Service {
     }
 
     private void saveVideo(Video video, DownloadTask task, Uri uri) {
+        saveVideoWithExt(video, task, uri, "mp4");
+    }
+
+    private void saveVideoWithExt(Video video, DownloadTask task, Uri uri, String postfix) {
         try {
             DocumentFile documentFile;
             File file = new File(uri.getPath());
             String fileName = getFileName(video.vid, task.collection.videos.size());
-            String postfix = "mp4";
-            fileName += "." + postfix;
+            fileName += "." + (TextUtils.isEmpty(postfix) ? "mp4" : postfix);
             String[] pathParts = splitTaskPath(task.path);
             documentFile = FileHelper.createFileIfNotExist(fileName, pathParts[0], pathParts[1]);
             Logger.d("DownloadService", "saveVideo : documentFile : " + documentFile);
