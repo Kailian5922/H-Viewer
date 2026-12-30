@@ -53,8 +53,8 @@ android {
         resValue "string", "app_name", "H-Viewer"
         minSdk 24
         targetSdk 36
-        versionCode 200
-        versionName "1.0.0"
+        versionCode 201
+        versionName "1.0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "String", "LOG_UPLOAD_TOKEN", "\"" + (System.getenv("LOG_UPLOAD_TOKEN") ?: "") + "\""
         vectorDrawables.useSupportLibrary = true
