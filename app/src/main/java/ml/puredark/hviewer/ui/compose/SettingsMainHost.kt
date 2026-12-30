@@ -459,7 +459,7 @@ object SettingsMainHost {
                                         val msg = WebDavBackup.downloadAndRestore(url, user, pass, overwrite)
                                         postUi {
                                             Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                                            if (msg == "恢复成功") {
+                                            if (msg.startsWith("恢复成功")) {
                                                 activity.setResult(Activity.RESULT_OK, Intent())
                                                 activity.finish()
                                             }

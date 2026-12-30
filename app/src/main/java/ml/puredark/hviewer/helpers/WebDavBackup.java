@@ -3,6 +3,7 @@ package ml.puredark.hviewer.helpers;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
+import android.webkit.CookieManager;
 
 import androidx.core.util.Pair;
 
@@ -20,39 +21,68 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.CollectionGroup;
+import ml.puredark.hviewer.beans.DownloadTask;
 import ml.puredark.hviewer.beans.LocalCollection;
+import ml.puredark.hviewer.beans.MarketSource;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.SiteGroup;
+import ml.puredark.hviewer.beans.Tag;
+import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.dataholders.FavouriteHolder;
+import ml.puredark.hviewer.dataholders.HistoryHolder;
+import ml.puredark.hviewer.dataholders.MarketSourceHolder;
+import ml.puredark.hviewer.dataholders.SearchHistoryHolder;
 import ml.puredark.hviewer.dataholders.SiteHolder;
+import ml.puredark.hviewer.dataholders.SiteTagHolder;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 
 import static ml.puredark.hviewer.HViewerApplication.mContext;
 
 /**
- * Single-file backup bundle (sites, favourites, preferences incl.
- * WARP account/settings and VLESS nodes/subscriptions) synced over WebDAV.
+ * Single-file backup bundle (sites, favourites, history, downloads,
+ * market sources, search history, site tags, cookies, preferences incl.
+ * WARP account/settings, VLESS nodes/subscriptions and WebDAV config)
+ * synced over WebDAV. Version 1 bundles (no history/downloads/etc.)
+ * still restore; missing fields are skipped.
  */
 public class WebDavBackup {
     public static final String FILE_NAME = "hviewer-backup.json";
     private static final String[] PREF_FILES = {
-            SharedPreferencesUtil.FILE_NAME, "warp_account", "vless_nodes"
+            SharedPreferencesUtil.FILE_NAME, "warp_account", "vless_nodes", "webdav_backup"
     };
+
+    /** Site tags of one site; restored by site title (sid may differ). */
+    public static class SiteTags {
+        public String siteTitle;
+        public int sid;
+        public List<Tag> tags;
+    }
+
+    /** Cookies of one origin, as a "name=value; name2=value2" header. */
+    public static class OriginCookies {
+        public String origin;
+        public String cookie;
+    }
 
     public static String bundleJson() {
         Map<String, Object> bundle = new LinkedHashMap<>();
-        bundle.put("version", 1);
+        bundle.put("version", 2);
         bundle.put("time", System.currentTimeMillis());
+        List<Pair<SiteGroup, List<Site>>> sites;
         SiteHolder siteHolder = new SiteHolder(mContext);
         try {
-            bundle.put("sites", siteHolder.getSites());
+            sites = siteHolder.getSites();
+            bundle.put("sites", sites);
         } finally {
             siteHolder.onDestroy();
         }
@@ -62,12 +92,103 @@ public class WebDavBackup {
         } finally {
             favHolder.onDestroy();
         }
+        HistoryHolder historyHolder = new HistoryHolder(mContext);
+        try {
+            bundle.put("history", historyHolder.getHistories());
+        } finally {
+            historyHolder.onDestroy();
+        }
+        DownloadTaskHolder downloadHolder = new DownloadTaskHolder(mContext);
+        try {
+            Map<String, Object> downloads = new LinkedHashMap<>();
+            downloads.put("groups", downloadHolder.getDownloadedTasksFromDB());
+            downloads.put("downloading", downloadHolder.getDownloadingTasksFromDB());
+            bundle.put("downloads", downloads);
+        } finally {
+            downloadHolder.onDestroy();
+        }
+        MarketSourceHolder marketHolder = new MarketSourceHolder(mContext);
+        try {
+            bundle.put("marketSources", marketHolder.getMarketSources());
+        } finally {
+            marketHolder.onDestroy();
+        }
+        bundle.put("searchHistory", new SearchHistoryHolder(mContext).getSearchHistory());
+        bundle.put("siteTags", collectSiteTags(sites));
+        bundle.put("cookies", collectCookies(sites));
         Map<String, Object> prefs = new LinkedHashMap<>();
         for (String name : PREF_FILES) {
             prefs.put(name, mContext.getSharedPreferences(name, Context.MODE_PRIVATE).getAll());
         }
         bundle.put("prefs", prefs);
         return HViewerApplication.getGson().toJson(bundle);
+    }
+
+    private static List<SiteTags> collectSiteTags(List<Pair<SiteGroup, List<Site>>> sites) {
+        List<SiteTags> result = new ArrayList<>();
+        if (sites == null) return result;
+        SiteTagHolder holder = new SiteTagHolder(mContext);
+        try {
+            for (Pair<SiteGroup, List<Site>> pair : sites) {
+                if (pair == null || pair.second == null) continue;
+                for (Site site : pair.second) {
+                    if (site == null) continue;
+                    List<Tag> tags = holder.getRandomTags(site.sid, Integer.MAX_VALUE);
+                    if (tags == null || tags.isEmpty()) continue;
+                    SiteTags entry = new SiteTags();
+                    entry.siteTitle = site.title;
+                    entry.sid = site.sid;
+                    entry.tags = tags;
+                    result.add(entry);
+                }
+            }
+        } finally {
+            holder.onDestroy();
+        }
+        return result;
+    }
+
+    /**
+     * CookieManager cannot enumerate domains, so cookies are collected
+     * per origin from the known site URLs. getCookie returns only
+     * name=value pairs (no domain/path/expires attributes).
+     */
+    private static List<OriginCookies> collectCookies(List<Pair<SiteGroup, List<Site>>> sites) {
+        List<OriginCookies> result = new ArrayList<>();
+        if (sites == null) return result;
+        Set<String> origins = new LinkedHashSet<>();
+        for (Pair<SiteGroup, List<Site>> pair : sites) {
+            if (pair == null || pair.second == null) continue;
+            for (Site site : pair.second) {
+                if (site == null) continue;
+                addOrigin(origins, site.indexUrl);
+                addOrigin(origins, site.galleryUrl);
+                addOrigin(origins, site.searchUrl);
+                addOrigin(origins, site.loginUrl);
+            }
+        }
+        CookieManager cm = CookieManager.getInstance();
+        for (String origin : origins) {
+            String cookie = cm.getCookie(origin + "/");
+            if (cookie == null || cookie.trim().isEmpty()) continue;
+            OriginCookies entry = new OriginCookies();
+            entry.origin = origin;
+            entry.cookie = cookie;
+            result.add(entry);
+        }
+        return result;
+    }
+
+    private static void addOrigin(Set<String> origins, String url) {
+        if (url == null) return;
+        try {
+            URL u = new URL(url.replace("{page:1}", "1").replace("{keyword}", "test"));
+            if (u.getHost() == null || u.getHost().isEmpty()) return;
+            String origin = u.getProtocol() + "://" + u.getHost();
+            if (u.getPort() > 0) origin += ":" + u.getPort();
+            origins.add(origin);
+        } catch (Exception ignored) {
+        }
     }
 
     public static String restoreBundle(String json, boolean overwrite) {
@@ -77,6 +198,7 @@ public class WebDavBackup {
             if (rootElem == null || !rootElem.isJsonObject()) return "备份内容为空";
             JsonObject bundle = rootElem.getAsJsonObject();
             Gson gson = HViewerApplication.getGson();
+            boolean hasProxyPrefs = false;
 
             // Preferences (settings + WARP + VLESS subscriptions/nodes)
             JsonElement prefsElem = bundle.get("prefs");
@@ -88,6 +210,10 @@ public class WebDavBackup {
                         String name = fileEntry.getKey();
                         Map<String, Object> values = fileEntry.getValue();
                         if (name == null || name.isEmpty() || values == null) continue;
+                        if (!values.isEmpty()
+                                && ("warp_account".equals(name) || "vless_nodes".equals(name))) {
+                            hasProxyPrefs = true;
+                        }
                         SharedPreferences.Editor editor =
                                 mContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit();
                         if (overwrite) editor.clear();
@@ -194,11 +320,181 @@ public class WebDavBackup {
                     holder.onDestroy();
                 }
             }
-            return "恢复成功";
+
+            restoreHistory(bundle, gson, overwrite);
+            restoreDownloads(bundle, gson, overwrite);
+            restoreMarketSources(bundle, gson, overwrite);
+            restoreSearchHistory(bundle, gson, overwrite);
+            restoreSiteTags(bundle, gson, overwrite);
+            restoreCookies(bundle, gson);
+            return hasProxyPrefs ? "恢复成功，代理配置重启应用后生效" : "恢复成功";
         } catch (Exception e) {
             e.printStackTrace();
             return "恢复失败: " + e.getMessage();
         }
+    }
+
+    private static void restoreHistory(JsonObject bundle, Gson gson, boolean overwrite) {
+        JsonElement elem = bundle.get("history");
+        if (elem == null || !elem.isJsonArray()) return;
+        List<LocalCollection> history = gson.fromJson(elem,
+                new TypeToken<List<LocalCollection>>() {}.getType());
+        HistoryHolder holder = new HistoryHolder(mContext);
+        try {
+            if (overwrite) holder.clear();
+            if (history == null) return;
+            // Stored newest first; addHistory puts items on top and
+            // dedupes by idCode/title/referer, so replay oldest first.
+            for (int i = history.size() - 1; i >= 0; i--) {
+                LocalCollection item = history.get(i);
+                if (item != null) holder.addHistory(item);
+            }
+        } finally {
+            holder.onDestroy();
+        }
+    }
+
+    private static void restoreDownloads(JsonObject bundle, Gson gson, boolean overwrite) {
+        JsonElement elem = bundle.get("downloads");
+        if (elem == null || !elem.isJsonObject()) return;
+        JsonObject downloads = elem.getAsJsonObject();
+        DownloadTaskHolder holder = new DownloadTaskHolder(mContext);
+        try {
+            if (overwrite) {
+                for (Pair<CollectionGroup, List<DownloadTask>> pair
+                        : holder.getDownloadedTasksFromDB()) {
+                    if (pair != null && pair.first != null) holder.deleteDlGroup(pair.first);
+                }
+                for (DownloadTask task : holder.getDownloadingTasksFromDB()) {
+                    if (task != null) holder.deleteDownloadTask(task);
+                }
+            }
+            JsonElement groupsElem = downloads.get("groups");
+            if (groupsElem != null && groupsElem.isJsonArray()) {
+                List<Pair<CollectionGroup, List<DownloadTask>>> groups = gson.fromJson(groupsElem,
+                        new TypeToken<ArrayList<Pair<CollectionGroup, ArrayList<DownloadTask>>>>() {}
+                                .getType());
+                if (groups != null) {
+                    for (Pair<CollectionGroup, List<DownloadTask>> pair : groups) {
+                        if (pair == null || pair.first == null) continue;
+                        CollectionGroup group = holder.getGroupByTitle(pair.first.title);
+                        int gid = group != null ? group.gid : holder.addDlGroup(pair.first);
+                        if (pair.second == null) continue;
+                        for (DownloadTask task : pair.second) {
+                            if (task == null || task.collection == null) continue;
+                            if (!overwrite && holder.isInList(task)) continue;
+                            task.collection.gid = gid;
+                            holder.addDownloadTask(task);
+                        }
+                    }
+                }
+            }
+            JsonElement downloadingElem = downloads.get("downloading");
+            if (downloadingElem != null && downloadingElem.isJsonArray()) {
+                List<DownloadTask> downloading = gson.fromJson(downloadingElem,
+                        new TypeToken<List<DownloadTask>>() {}.getType());
+                if (downloading != null) {
+                    for (DownloadTask task : downloading) {
+                        if (task == null || task.collection == null) continue;
+                        if (!overwrite && holder.isInList(task)) continue;
+                        task.collection.gid = -1;
+                        holder.addDownloadTask(task);
+                    }
+                }
+            }
+        } finally {
+            holder.onDestroy();
+        }
+    }
+
+    private static void restoreMarketSources(JsonObject bundle, Gson gson, boolean overwrite) {
+        JsonElement elem = bundle.get("marketSources");
+        if (elem == null || !elem.isJsonArray()) return;
+        List<MarketSource> sources = gson.fromJson(elem,
+                new TypeToken<List<MarketSource>>() {}.getType());
+        MarketSourceHolder holder = new MarketSourceHolder(mContext);
+        try {
+            if (overwrite) holder.clear();
+            if (sources == null) return;
+            Set<String> existing = new HashSet<>();
+            if (!overwrite) {
+                for (MarketSource s : holder.getMarketSources()) {
+                    if (s != null && s.jsonUrl != null) existing.add(s.jsonUrl);
+                }
+            }
+            for (MarketSource source : sources) {
+                if (source == null || source.jsonUrl == null) continue;
+                if (existing.contains(source.jsonUrl)) continue;
+                holder.addSource(source);
+                existing.add(source.jsonUrl);
+            }
+        } finally {
+            holder.onDestroy();
+        }
+    }
+
+    private static void restoreSearchHistory(JsonObject bundle, Gson gson, boolean overwrite) {
+        JsonElement elem = bundle.get("searchHistory");
+        if (elem == null || !elem.isJsonArray()) return;
+        List<String> history = gson.fromJson(elem,
+                new TypeToken<List<String>>() {}.getType());
+        if (history == null) return;
+        SearchHistoryHolder holder = new SearchHistoryHolder(mContext);
+        if (overwrite) holder.clear();
+        // Stored newest first; addSearchHistory puts items on top.
+        for (int i = history.size() - 1; i >= 0; i--) {
+            String item = history.get(i);
+            if (item == null) continue;
+            if (!overwrite && holder.searchHistoryExist(item)) continue;
+            holder.addSearchHistory(item);
+        }
+    }
+
+    private static void restoreSiteTags(JsonObject bundle, Gson gson, boolean overwrite) {
+        JsonElement elem = bundle.get("siteTags");
+        if (elem == null || !elem.isJsonArray()) return;
+        List<SiteTags> entries = gson.fromJson(elem,
+                new TypeToken<List<SiteTags>>() {}.getType());
+        if (entries == null || entries.isEmpty()) return;
+        SiteHolder siteHolder = new SiteHolder(mContext);
+        SiteTagHolder tagHolder = new SiteTagHolder(mContext);
+        try {
+            Set<Integer> cleared = new HashSet<>();
+            for (SiteTags entry : entries) {
+                if (entry == null || entry.tags == null || entry.tags.isEmpty()) continue;
+                Site site = entry.siteTitle != null
+                        ? siteHolder.getSiteByTitle(entry.siteTitle) : null;
+                if (site == null) continue;
+                if (overwrite && cleared.add(site.sid)) tagHolder.clear(site.sid);
+                tagHolder.addTags(site.sid, entry.tags);
+            }
+        } finally {
+            tagHolder.onDestroy();
+            siteHolder.onDestroy();
+        }
+    }
+
+    private static void restoreCookies(JsonObject bundle, Gson gson) {
+        JsonElement elem = bundle.get("cookies");
+        if (elem == null || !elem.isJsonArray()) return;
+        List<OriginCookies> cookies = gson.fromJson(elem,
+                new TypeToken<List<OriginCookies>>() {}.getType());
+        if (cookies == null || cookies.isEmpty()) return;
+        CookieManager cm = CookieManager.getInstance();
+        // getCookie drops attributes; write back as persistent cookies
+        // (1 year) so logins survive app restarts after restore.
+        String expires = new java.text.SimpleDateFormat(
+                "EEE, dd MMM yyyy HH:mm:ss 'GMT'", java.util.Locale.US)
+                .format(new java.util.Date(System.currentTimeMillis() + 365L * 24 * 3600 * 1000));
+        for (OriginCookies entry : cookies) {
+            if (entry == null || entry.origin == null || entry.cookie == null) continue;
+            for (String pair : entry.cookie.split(";")) {
+                String p = pair.trim();
+                if (!p.contains("=")) continue;
+                cm.setCookie(entry.origin + "/", p + "; Path=/; Expires=" + expires);
+            }
+        }
+        cm.flush();
     }
 
     private static String targetUrl(String base) {
