@@ -44,11 +44,14 @@ import ml.puredark.hviewer.utils.SharedPreferencesUtil;
  *   covering then blacks out the page behind our own dialog. Focus
  *   loss is tracked as an "overlay" state instead (see
  *   onWindowFocusChanged) and only escalates to a cover if the
- *   activity actually pauses. The
- *   recents screenshot stays ENABLED so the card captures that blurred
- *   frame: disabling it (setRecentsScreenshotEnabled(false)) only
- *   yields a solid-color card, which is not the wanted effect.
- *   Foreground screenshots stay allowed (no FLAG_SECURE).
+ *   activity actually pauses. On API 33+ the recents screenshot is
+ *   DISABLED while this switch is on (setRecentsScreenshotEnabled
+ *   (false)): Honor takes the card snapshot during the leaving
+ *   transition, before any blur overlay can land, so the card showed
+ *   the clear page even with an immediate cover (verified on device
+ *   2026-12-30). A blank/theme-color card is the reliable cover; the
+ *   blur overlay stays as the fallback for older APIs and the return
+ *   transition. Foreground screenshots stay allowed (no FLAG_SECURE).
  */
 public final class PrivacyGuard {
 
@@ -108,13 +111,14 @@ public final class PrivacyGuard {
             return;
         // Never FLAG_SECURE: it also blocks foreground screenshots.
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        // Keep the recents screenshot ENABLED: the card must capture the
-        // frosted blur overlay (see coverForBackground), not fall back
-        // to a solid-color card. Explicitly re-enable in case an older
-        // build disabled it in this process. Foreground
-        // screenshots/recording are unaffected either way.
+        // Recents screenshot follows the 后台卡片模糊 switch: on ->
+        // disabled, so the recents card is blank/theme-colored instead
+        // of a clear page snapshot (Honor snapshots during the leaving
+        // transition, before the blur overlay lands). Off -> re-enabled.
+        // This only affects the recents card; foreground screenshots
+        // and recording are unaffected.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.setRecentsScreenshotEnabled(true);
+            activity.setRecentsScreenshotEnabled(!isSecureScreenEnabled(activity));
         }
         // Recents card: without an explicit task description some OEM
         // recents (Honor) fall back to the package name for the title and
@@ -261,9 +265,10 @@ public final class PrivacyGuard {
      * was created/resumed meanwhile it was an internal transition and
      * no cover is applied (covering there flashed the blur snapshot
      * under the entering page). A real leave creates nothing, so the
-     * cover still lands before the app settles in the background. The
-     * recents screenshot is left enabled so the card shows this blur
-     * where the OEM captures it.
+     * cover still lands before the app settles in the background. On
+     * API 33+ the recents card itself is blanked via
+     * setRecentsScreenshotEnabled(false) (see applySecureFlag); this
+     * overlay covers older APIs and the return transition.
      */
     /**
      * Immediate cover for a definite leave: onUserLeaveHint (Home /
