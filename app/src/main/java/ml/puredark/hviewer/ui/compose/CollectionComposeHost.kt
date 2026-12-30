@@ -111,6 +111,26 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.util.fastCoerceIn
+import androidx.compose.ui.util.fastRoundToInt
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
+import kotlinx.coroutines.flow.collectLatest
+import ml.puredark.hviewer.ui.compose.components.liquid.DampedDragAnimation
 import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.beans.CollectionGroup
 import ml.puredark.hviewer.beans.Comment
@@ -426,9 +446,85 @@ private fun CapsuleTabBar(
     chromeProgressProvider: () -> Float,
     onTabClick: (Int) -> Unit,
 ) {
-    // Capsule segmented control: pill container, sliding
-    // indicator follows the pager (finger included) without
-    // triggering composition on every offset fraction tick.
+    // Liquid glass capsule segmented control, adapted from the
+    // LiquidBottomTabs example in Kyant0/AndroidLiquidGlass (Apache 2.0):
+    // the indicator is a drawBackdrop capsule (blur/lens/highlight over the
+    // track layer) driven by DampedDragAnimation, so it can be dragged
+    // follow-finger and snaps to a tab on release; tapping a label still
+    // switches, and pager swipes move it through the same animation.
+    val tabCount = tabTitles.size.coerceAtLeast(1)
+    val density = LocalDensity.current
+    val animationScope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    var didDrag by remember { mutableStateOf(false) }
+    var downX by remember { mutableStateOf(0f) }
+    var containerWidthPx by remember { mutableStateOf(0f) }
+    val dampedDragAnimation = remember(animationScope, tabCount) {
+        DampedDragAnimation(
+            animationScope = animationScope,
+            initialValue = pagerState.currentPage.toFloat(),
+            valueRange = 0f..(tabCount - 1).toFloat(),
+            visibilityThreshold = 0.001f,
+            initialScale = 1f,
+            pressedScale = 1.12f,
+            onDragStarted = { position ->
+                dragging = true
+                didDrag = false
+                downX = position.x
+            },
+            onDragStopped = {
+                dragging = false
+                if (didDrag) {
+                    val targetIndex = targetValue.fastRoundToInt()
+                        .fastCoerceIn(0, tabCount - 1)
+                    animateToValue(targetIndex.toFloat())
+                    if (targetIndex != pagerState.currentPage) {
+                        onTabClick(targetIndex)
+                    }
+                } else if (containerWidthPx > 0f) {
+                    // Plain tap anywhere on the capsule: select by position.
+                    val tabWidthPx = containerWidthPx / tabCount
+                    val targetIndex = (downX / tabWidthPx).toInt()
+                        .fastCoerceIn(0, tabCount - 1)
+                    animateToValue(targetIndex.toFloat())
+                    if (targetIndex != pagerState.currentPage) {
+                        onTabClick(targetIndex)
+                    }
+                }
+                didDrag = false
+            },
+            onDrag = { size, dragAmount ->
+                if (dragAmount.x != 0f) didDrag = true
+                val tabWidthPx = size.width.toFloat() / tabCount
+                if (tabWidthPx > 0f) {
+                    updateValue(
+                        (targetValue + dragAmount.x / tabWidthPx)
+                            .fastCoerceIn(0f, (tabCount - 1).toFloat()),
+                    )
+                }
+            },
+        )
+    }
+    // Pager (finger swipe or label tap animation) drives the indicator
+    // when it is not being dragged directly.
+    LaunchedEffect(dampedDragAnimation, pagerState) {
+        snapshotFlow {
+            pagerState.currentPage + pagerState.currentPageOffsetFraction
+        }.collectLatest { pos ->
+            if (!dragging) {
+                dampedDragAnimation.updateValue(
+                    pos.fastCoerceIn(0f, (tabCount - 1).toFloat()),
+                )
+            }
+        }
+    }
+
+    val trackColor = MaterialTheme.colorScheme.surfaceContainer
+    val indicatorColor = MaterialTheme.colorScheme.primaryContainer
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val trackBackdrop = rememberLayerBackdrop()
+    val backdrop = rememberCanvasBackdrop { drawRect(surfaceColor) }
+
     BoxWithConstraints(
         modifier = Modifier
             .graphicsLayer {
@@ -439,25 +535,82 @@ private fun CapsuleTabBar(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .height(44.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer),
+            .onSizeChanged { containerWidthPx = it.width.toFloat() }
+            .then(dampedDragAnimation.modifier),
     ) {
-        val tabCount = tabTitles.size.coerceAtLeast(1)
         val tabWidth = (maxWidth - 8.dp) / tabCount
+        // Track, captured as the backdrop the indicator refracts.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(trackBackdrop)
+                .clip(RoundedCornerShape(999.dp))
+                .drawBehind { drawRect(trackColor) },
+        )
+        // Liquid indicator, draggable follow-finger.
         Box(
             modifier = Modifier
                 .offset {
-                    val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                        .coerceIn(0f, (tabCount - 1).toFloat())
                     IntOffset(
-                        x = (4.dp + tabWidth * pos).roundToPx(),
+                        x = (4.dp + tabWidth * dampedDragAnimation.value).roundToPx(),
                         y = 4.dp.roundToPx(),
                     )
                 }
                 .width(tabWidth)
                 .height(36.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .drawBackdrop(
+                    backdrop = rememberCombinedBackdrop(
+                        backdrop,
+                        rememberBackdrop(trackBackdrop) { drawBackdrop ->
+                            val progress = dampedDragAnimation.pressProgress
+                            val scaleX = androidx.compose.ui.util.lerp(2f / 3f, 0.9f, progress)
+                            val scaleY = androidx.compose.ui.util.lerp(0f, 0.9f, progress)
+                            scale(scaleX, scaleY) { drawBackdrop() }
+                        },
+                    ),
+                    shape = { Capsule() },
+                    effects = {
+                        val progress = dampedDragAnimation.pressProgress
+                        blur(8f.dp.toPx() * (1f - progress))
+                        lens(
+                            8f.dp.toPx() * progress,
+                            14f.dp.toPx() * progress,
+                            chromaticAberration = true,
+                        )
+                    },
+                    highlight = {
+                        val progress = dampedDragAnimation.pressProgress
+                        Highlight.Ambient.copy(
+                            width = Highlight.Ambient.width / 1.5f,
+                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
+                            alpha = progress,
+                        )
+                    },
+                    shadow = {
+                        Shadow(
+                            radius = 4f.dp,
+                            color = Color.Black.copy(alpha = 0.05f),
+                        )
+                    },
+                    innerShadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        InnerShadow(
+                            radius = 4f.dp * progress,
+                            alpha = progress,
+                        )
+                    },
+                    layerBlock = {
+                        scaleX = dampedDragAnimation.scaleX
+                        scaleY = dampedDragAnimation.scaleY
+                        val velocity = dampedDragAnimation.velocity / 50f
+                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                    },
+                    onDrawSurface = {
+                        val progress = dampedDragAnimation.pressProgress
+                        drawRect(indicatorColor.copy(alpha = 1f - progress * 0.55f))
+                    },
+                ),
         )
         Row(modifier = Modifier.fillMaxSize()) {
             tabTitles.forEachIndexed { idx, label ->
@@ -466,8 +619,7 @@ private fun CapsuleTabBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { onTabClick(idx) },
+                        .clip(RoundedCornerShape(999.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

@@ -1,12 +1,7 @@
 package ml.puredark.hviewer.ui.compose.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -30,32 +24,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import ml.puredark.hviewer.ui.compose.components.liquid.LiquidSwitch
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
 /**
@@ -295,116 +273,6 @@ fun SettingsRow(
 }
 
 /**
- * Follow-finger switch: drag the thumb and release to snap on/off, or tap to
- * toggle. Track colour lerps with drag progress. [onCheckedChange] fires
- * once, only when the settled state actually changes, so a half-drag that
- * springs back never toggles (important for WARP/VLESS start/stop).
- */
-@Composable
-fun DraggableSwitch(
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val density = LocalDensity.current
-    val trackWidth = 52.dp
-    val trackHeight = 32.dp
-    val thumbSize = 26.dp
-    val travelPx = with(density) { (trackWidth - thumbSize - 6.dp).toPx() }
-    val fraction = remember { Animatable(if (checked) 1f else 0f) }
-    var dragging by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val snapSpec = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    )
-
-    // External state changes animate the thumb; while dragging the finger wins.
-    LaunchedEffect(checked) {
-        if (!dragging) fraction.animateTo(if (checked) 1f else 0f, snapSpec)
-    }
-
-    fun settle(target: Boolean) {
-        scope.launch { fraction.animateTo(if (target) 1f else 0f, snapSpec) }
-        if (target != checked) onCheckedChange?.invoke(target)
-    }
-
-    val interactive = enabled && onCheckedChange != null
-    val progress = fraction.value.coerceIn(0f, 1f)
-    val trackColor = lerp(
-        MaterialTheme.colorScheme.surfaceContainer,
-        MaterialTheme.colorScheme.primary,
-        progress,
-    )
-    Box(
-        modifier = modifier
-            .size(trackWidth, trackHeight)
-            .alpha(if (enabled) 1f else 0.38f)
-            .clip(RoundedCornerShape(50))
-            .background(trackColor)
-            .semantics {
-                role = Role.Switch
-                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-            }
-            .then(
-                if (interactive) {
-                    Modifier
-                        .pointerInput(checked) {
-                            detectTapGestures { settle(!checked) }
-                        }
-                        .pointerInput(checked) {
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    dragging = true
-                                    scope.launch { fraction.stop() }
-                                },
-                                onDragEnd = {
-                                    dragging = false
-                                    settle(fraction.value > 0.5f)
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                    settle(checked)
-                                },
-                            ) { change, dragAmount ->
-                                change.consume()
-                                scope.launch {
-                                    fraction.snapTo(
-                                        (fraction.value + dragAmount / travelPx)
-                                            .coerceIn(0f, 1f),
-                                    )
-                                }
-                            }
-                        }
-                } else {
-                    Modifier
-                },
-            ),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            modifier = Modifier
-                .offset {
-                    IntOffset(
-                        x = (3.dp.toPx() + progress * travelPx).roundToInt(),
-                        y = 0,
-                    )
-                }
-                .size(thumbSize)
-                .clip(CircleShape)
-                .background(
-                    lerp(
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                        Color.White,
-                        progress,
-                    ),
-                ),
-        )
-    }
-}
-
-/**
  * Segmented settings toggle row replacing SwitchPreference + pref_widget_switch.xml.
  */
 @Composable
@@ -424,7 +292,7 @@ fun SettingsSwitchRow(
         showChevron = false,
         onClick = { onCheckedChange(!checked) },
         trailing = {
-            DraggableSwitch(
+            LiquidSwitch(
                 checked = checked,
                 onCheckedChange = if (enabled) onCheckedChange else null,
                 enabled = enabled,

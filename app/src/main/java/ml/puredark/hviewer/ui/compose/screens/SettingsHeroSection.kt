@@ -47,7 +47,7 @@ import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
-import ml.puredark.hviewer.ui.compose.components.DraggableSwitch
+import ml.puredark.hviewer.ui.compose.components.liquid.LiquidSwitch
 import ml.puredark.hviewer.ui.compose.components.HViewerIcons
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
@@ -308,7 +308,7 @@ private fun ProxyHeroCard(
                 )
             }
             Spacer(Modifier.width(12.dp))
-            DraggableSwitch(
+            LiquidSwitch(
                 checked = checked,
                 onCheckedChange = onToggle,
             )
