@@ -110,6 +110,8 @@ public class VideoViewerActivity extends BaseActivity {
 
         //获取失败则结束此界面
         if (video == null || TextUtils.isEmpty(video.content)) {
+            AppLog.append("VideoViewerActivity", "finish: "
+                    + (video == null ? "video null" : "video content empty"));
             Toast.makeText(this, "数据错误，请刷新后重试", Toast.LENGTH_SHORT).show();
             finish();
             return;

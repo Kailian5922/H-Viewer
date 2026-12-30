@@ -374,7 +374,13 @@ public class CollectionActivity extends BaseActivity {
 
     private void openVideoViewerByIndex(int videoIndex) {
         if (videoIndex < 0 || videoIndex >= videoList.size()) return;
-        HViewerApplication.temp = videoList.get(videoIndex);
+        Video video = videoList.get(videoIndex);
+        if (video == null || TextUtils.isEmpty(video.content)) {
+            // Stale cached entry parsed before the rule yielded a URL.
+            showSnackBar("未解析到视频地址，请下拉刷新或更新站点规则");
+            return;
+        }
+        HViewerApplication.temp = video;
         Intent intent = new Intent(this, VideoViewerActivity.class);
         intent.putExtra("embedVideo", isEmbedVideoSite());
         intent.putExtra("siteFlags", site != null && site.flag != null ? site.flag : "");

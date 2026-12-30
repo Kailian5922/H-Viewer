@@ -687,6 +687,13 @@ public class RuleParser {
                     vThumbnail = (TextUtils.isEmpty(cover)) ? collection.cover : cover;
                 String vContent = parseSingleProperty(element, rule.videoRule.content, sourceUrl, true);
                 String vTitle = parseSingleProperty(element, rule.videoRule.title, sourceUrl, false);
+                if (TextUtils.isEmpty(vContent)) {
+                    // Empty content would open the player only to finish with a
+                    // data-error toast; drop it and leave a diagnosable trace.
+                    AppLog.append("rule", "video parsed empty content, skipped"
+                            + " url=" + AppLog.safeUrl(sourceUrl));
+                    continue;
+                }
                 videos.add(new Video(vid, vThumbnail, vContent, vTitle));
             }
         }
