@@ -287,17 +287,24 @@ public class RuleParser {
 
 
     /**
-     * Some JSON endpoints wrap the payload in junk: an extra leading "{",
-     * trailing HTML, even an HTTP 500 status with a usable body (observed
-     * on a ?json list endpoint). Extract the first balanced JSON object
-     * that actually parses, scanning only the first bytes for its start.
+     * Some JSON endpoints wrap the payload in junk: a full HTML page around
+     * it, an extra leading "{", trailing HTML, even an HTTP 500 status with
+     * a usable body (observed on a ?json list endpoint). Scan the whole
+     * body for balanced {"..."} candidates that actually parse and return
+     * the largest one, so CSS braces and nested objects do not win.
      */
     public static String extractFirstJsonObject(String text) {
         if (text == null) return null;
+        String best = null;
+        int bestEnd = -1;
         int checked = 0;
-        for (int start = text.indexOf('{'); start >= 0 && start < 512;
+        for (int start = text.indexOf('{'); start >= 0;
              start = text.indexOf('{', start + 1)) {
-            if (++checked > 40) break;
+            if (start < bestEnd) continue;
+            int j = start + 1;
+            while (j < text.length() && Character.isWhitespace(text.charAt(j))) j++;
+            if (j >= text.length() || text.charAt(j) != '"') continue;
+            if (++checked > 200) break;
             int depth = 0;
             boolean inStr = false, esc = false;
             int end = -1;
@@ -317,13 +324,15 @@ public class RuleParser {
             }
             if (end < 0) continue;
             String candidate = text.substring(start, end);
+            if (best != null && candidate.length() <= best.length()) continue;
             try {
                 JsonPath.parse(candidate);
-                return candidate;
+                best = candidate;
+                bestEnd = end;
             } catch (Exception ignored) {
             }
         }
-        return null;
+        return best;
     }
 
     /** JsonPath.parse with lenient fallback for junk-wrapped JSON bodies. */
@@ -337,6 +346,19 @@ public class RuleParser {
             }
             throw e;
         }
+    }
+
+    /**
+     * When a rule expects JSON (item/selector has a path) but the body is
+     * wrapped in HTML, isJson() is false and parsing would fall into the
+     * HTML branch and return nothing. Unwrap the embedded JSON object so
+     * the JSON branch runs. Bodies that are already JSON, or rules that
+     * expect HTML, are returned unchanged.
+     */
+    public static String unwrapJsonBody(String text, boolean ruleExpectsJson) {
+        if (!ruleExpectsJson || TextUtils.isEmpty(text) || isJson(text)) return text;
+        String extracted = extractFirstJsonObject(text);
+        return extracted != null ? extracted : text;
     }
 
     public static boolean isJson(String string) {
@@ -391,6 +413,7 @@ public class RuleParser {
     private static List<Collection> getCollections(List<Collection> collections, String text, Rule rule, String sourceUrl, boolean noRegex, int depth) {
         if (collections == null || TextUtils.isEmpty(text) || rule == null || rule.item == null || depth > MAX_RECURSION_DEPTH)
             return collections;
+        text = unwrapJsonBody(text, rule.item.path != null);
         try {
             Iterable items;
             Pattern itemPattern = (!noRegex && rule.item.regex != null) ? compilePattern(rule.item.regex, 0) : null;
@@ -478,6 +501,9 @@ public class RuleParser {
                     collection.replace(collections.get(0));
                 }
             } else {
+                text = unwrapJsonBody(text, rule.idCode != null && rule.idCode.path != null
+                        || rule.title != null && rule.title.path != null
+                        || rule.cover != null && rule.cover.path != null);
                 if (!isJson(text)) {
                     Document element = Jsoup.parse(text);
                     collection = getCollectionDetail(collection, element, rule, sourceUrl);
@@ -1075,6 +1101,7 @@ public class RuleParser {
     public static String getPictureUrl(String text, Selector selector, String sourceUrl) {
         if (TextUtils.isEmpty(text) || selector == null)
             return "";
+        text = unwrapJsonBody(text, selector.path != null);
         try {
             if (!isJson(text)) {
                 Document doc = Jsoup.parse(text);
@@ -1093,6 +1120,7 @@ public class RuleParser {
         if (TextUtils.isEmpty(text) || rule == null || rule.nextPage == null) {
             return "";
         }
+        text = unwrapJsonBody(text, rule.nextPage.path != null);
         try {
             if (!isJson(text)) {
                 Document doc = Jsoup.parse(text);
