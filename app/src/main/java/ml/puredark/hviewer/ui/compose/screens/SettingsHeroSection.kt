@@ -85,13 +85,7 @@ fun SettingsHeroSection(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        Text(
-            text = "设置",
-            style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 10.dp, bottom = 16.dp),
-        )
-
+        // No big title here: the top bar already says 设置.
         HorizontalPager(
             state = pagerState,
             pageSpacing = 12.dp,
