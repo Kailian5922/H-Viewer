@@ -223,8 +223,7 @@ public class VideoViewerActivity extends BaseActivity {
         if (embedVideo) {
             webView.setBackgroundColor(0xFF000000);
         } else {
-            webView.setBackgroundColor(0); // 设置背景色
-            webView.getBackground().setAlpha(0); // 设置填充透明度 范围：0-255
+            webView.setBackgroundColor(0); // 透明背景（setBackgroundColor(0) 后 getBackground() 可能为 null，勿再 setAlpha）
         }
         webView.setWebViewClient(new WebViewClient() {
 
