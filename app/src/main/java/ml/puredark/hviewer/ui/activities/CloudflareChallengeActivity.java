@@ -42,6 +42,7 @@ public class CloudflareChallengeActivity extends BaseActivity {
                 completeSuccess();
                 return;
             }
+            probePageContent();
             mainHandler.postDelayed(this, 800);
         }
     };
@@ -55,6 +56,7 @@ public class CloudflareChallengeActivity extends BaseActivity {
             finish();
             return;
         }
+        HViewerHttpClient.markChallengedOrigin(targetUrl);
         initialCookies = HViewerHttpClient.webViewCookies(targetUrl);
         initialClearance = extractClearance(initialCookies);
         String headerTitle = TextUtils.isEmpty(siteTitle)
@@ -90,7 +92,37 @@ public class CloudflareChallengeActivity extends BaseActivity {
             String title = webView.getTitle();
             if (title == null || (!title.contains("Just a moment") && !title.contains("Attention Required"))) {
                 completeSuccess();
+                return;
             }
+        }
+        probePageContent();
+    }
+
+    /**
+     * Already-passed case: the cookie was earned on an earlier visit, so it
+     * does not change during this one and the cookie-change check never
+     * fires; the WebView just shows the real page (for a JSON rule URL, the
+     * JSON source). If the finished page has a normal title and none of the
+     * challenge markers in its markup, verification is done: return and let
+     * the caller retry (now with the WebView UA aligned for this origin).
+     */
+    private void probePageContent() {
+        if (finishedWithResult || webView == null) return;
+        try {
+            webView.evaluateJavascript(
+                    "(function(){var t=document.title||'';"
+                            + "var h=(document.documentElement?document.documentElement.innerHTML:'').slice(0,200000);"
+                            + "var bad=t.indexOf('Checking browser')>=0||t.indexOf('Just a moment')>=0"
+                            + "||t.indexOf('Attention Required')>=0"
+                            + "||h.indexOf('challenge-platform')>=0||h.indexOf('cf-turnstile')>=0"
+                            + "||h.indexOf('__cf_chl_')>=0||h.indexOf('Checking browser...')>=0;"
+                            + "return (t.length>0&&!bad)?'passed':'waiting';})()",
+                    value -> {
+                        if (!finishedWithResult && value != null && value.contains("passed")) {
+                            completeSuccess();
+                        }
+                    });
+        } catch (Throwable ignored) {
         }
     }
 
@@ -137,6 +169,7 @@ public class CloudflareChallengeActivity extends BaseActivity {
         try {
             if (webView != null) currentUrl = webView.getUrl();
         } catch (Throwable ignored) {}
+        HViewerHttpClient.markChallengedOrigin(targetUrl);
         String freshCookies = HViewerHttpClient.webViewCookies(currentUrl, targetUrl);
         try {
             CookieManager.getInstance().flush();

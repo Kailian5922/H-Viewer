@@ -179,6 +179,72 @@ public class HViewerHttpClient {
     private static final java.util.Set<String> challengeOrigins =
             java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
+    /**
+     * Origins that have served a browser-check / challenge page. Verification
+     * happens in a WebView under the engine-matched mobile UA, and the
+     * resulting cookie is often only honoured under that same UA: replaying
+     * it under the desktop rule UA gets treated as a crawler again (observed
+     * as a 503 text/plain "Crawlers are not permitted" after a generic JS
+     * check had already passed in the WebView). Requests to these origins
+     * therefore use the WebView UA, like cf_clearance hosts already did.
+     * Persisted so the alignment survives process restarts.
+     */
+    private static final String PREF_CHALLENGED_ORIGINS = "challenged_origins";
+    private static volatile java.util.Set<String> challengedOrigins;
+
+    private static java.util.Set<String> challengedOrigins() {
+        java.util.Set<String> set = challengedOrigins;
+        if (set == null) {
+            synchronized (HViewerHttpClient.class) {
+                set = challengedOrigins;
+                if (set == null) {
+                    set = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+                    try {
+                        if (HViewerApplication.mContext != null) {
+                            java.util.Set<String> saved = HViewerApplication.mContext
+                                    .getSharedPreferences("hviewer_http", android.content.Context.MODE_PRIVATE)
+                                    .getStringSet(PREF_CHALLENGED_ORIGINS, null);
+                            if (saved != null) set.addAll(saved);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    challengedOrigins = set;
+                }
+            }
+        }
+        return set;
+    }
+
+    /** Record that this URL's origin challenged us / was verified in WebView. */
+    public static void markChallengedOrigin(String url) {
+        try {
+            android.net.Uri uri = android.net.Uri.parse(url);
+            if (uri.getScheme() == null || uri.getHost() == null) return;
+            String origin = uri.getScheme() + "://" + uri.getHost();
+            java.util.Set<String> set = challengedOrigins();
+            if (set.add(origin)) {
+                if (HViewerApplication.mContext != null) {
+                    HViewerApplication.mContext
+                            .getSharedPreferences("hviewer_http", android.content.Context.MODE_PRIVATE)
+                            .edit()
+                            .putStringSet(PREF_CHALLENGED_ORIGINS, new java.util.HashSet<>(set))
+                            .apply();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isChallengedOrigin(String url) {
+        try {
+            android.net.Uri uri = android.net.Uri.parse(url);
+            if (uri.getScheme() == null || uri.getHost() == null) return false;
+            return challengedOrigins().contains(uri.getScheme() + "://" + uri.getHost());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static String registrableDomain(String host) {
         if (host == null) return "";
         String[] parts = host.toLowerCase().split("\\.");
@@ -255,17 +321,20 @@ public class HViewerHttpClient {
         return chain -> {
             Request request = chain.request();
             String web = webViewCookies(request.url().toString());
-            if (!web.isEmpty()) {
+            boolean challenged = isChallengedOrigin(request.url().toString());
+            if (!web.isEmpty() || challenged) {
                 String merged = mergeCookies(request.header("Cookie"), web);
                 Request.Builder builder = request.newBuilder();
-                if (!merged.equals(request.header("Cookie"))) {
+                if (!merged.isEmpty() && !merged.equals(request.header("Cookie"))) {
                     builder.header("Cookie", merged);
                 }
-                // cf_clearance is bound to the UA that solved the challenge
-                // in the login WebView (engine-matched mobile UA). Replaying
-                // it under the desktop rule UA invalidates it and Cloudflare
-                // challenges again, so match the WebView UA for those hosts.
-                if (merged.contains("cf_clearance=")) {
+                // Verification cookies are bound to the UA that solved the
+                // challenge in the WebView (engine-matched mobile UA):
+                // cf_clearance explicitly, generic JS-check cookies in
+                // practice (replaying under the desktop rule UA is treated
+                // as a crawler again). Match the WebView UA for hosts that
+                // have challenged us, not only cf_clearance hosts.
+                if (challenged || merged.contains("cf_clearance=")) {
                     String ua = WebViewHelper.browserUserAgent(HViewerApplication.mContext);
                     if (ua != null) builder.header("User-Agent", ua);
                 }
@@ -574,7 +643,8 @@ public class HViewerHttpClient {
                 // 503 page that sets a cookie via script then refreshes.
                 || body.contains("Checking browser...")
                 || body.contains("checking your browser")
-                || body.contains("Please enable JavaScript and cookies");
+                || body.contains("Please enable JavaScript and cookies")
+                || body.contains("Crawlers are not permitted");
     }
 
     public interface OnResponseListener {
@@ -619,6 +689,7 @@ public class HViewerHttpClient {
                     String text = decodeString(b, charset);
                     if (isCloudflareChallenge(res.code(), res, text)) {
                         final String challengeUrl = res.request().url().toString();
+                        markChallengedOrigin(challengeUrl);
                         mHandler.post(() -> onHttpError(HttpError.cloudflare(challengeUrl)));
                         return;
                     }
