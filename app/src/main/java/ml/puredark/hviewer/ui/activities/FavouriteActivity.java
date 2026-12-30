@@ -17,6 +17,7 @@ import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.beans.CollectionGroup;
 import ml.puredark.hviewer.beans.LocalCollection;
 import ml.puredark.hviewer.dataholders.FavouriteHolder;
+import ml.puredark.hviewer.helpers.FavoriteSync;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.ui.compose.FavouriteComposeHost;
 
@@ -74,6 +75,32 @@ public class FavouriteActivity extends BaseActivity {
 
         skipNextResumeReload = true;
         runDbAndReload(null);
+        pullCloudFavourites();
+    }
+
+    /**
+     * Merge cloud favourites (sites declaring favoriteAction.listUrl) into
+     * the local favourites in the background; the list shows first and
+     * refreshes only if something new arrived. Failures stay silent.
+     */
+    private void pullCloudFavourites() {
+        if (dbExecutor.isShutdown()) return;
+        dbExecutor.execute(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (favouriteHolder == null) {
+                favouriteHolder = new FavouriteHolder(getApplicationContext());
+            }
+            int added = FavoriteSync.pullCloudFavourites(
+                    getApplicationContext(), favouriteHolder);
+            if (added <= 0 || isFinishing() || isDestroyed()) return;
+            final List<Pair<CollectionGroup, List<LocalCollection>>> groups =
+                    favouriteHolder.getFavourites();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && composeController != null) {
+                    composeController.updateGroups(groups);
+                }
+            });
+        });
     }
 
     private int addFavGroupNormalized(String title) {

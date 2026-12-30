@@ -1,17 +1,39 @@
 package ml.puredark.hviewer.helpers;
 
+import android.content.Context;
 import android.text.TextUtils;
 
+import androidx.core.util.Pair;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import ml.puredark.hviewer.beans.Collection;
+import ml.puredark.hviewer.beans.CollectionGroup;
+import ml.puredark.hviewer.beans.LocalCollection;
 import ml.puredark.hviewer.beans.Site;
+import ml.puredark.hviewer.beans.SiteGroup;
 import ml.puredark.hviewer.core.RuleParser;
+import ml.puredark.hviewer.dataholders.FavouriteHolder;
+import ml.puredark.hviewer.dataholders.SiteHolder;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 
 /**
  * Mirrors local favourite / unfavourite actions to the source site when the
  * site rule declares a favoriteAction. Fire-and-forget: failures never block
  * or roll back the local favourite, they are only logged.
+ *
+ * The reverse direction (favoriteAction.listUrl) pulls the account's cloud
+ * favourites into the local favourites when the favourites page opens.
  */
 public final class FavoriteSync {
+
+    private static final int MAX_PAGES = 50;
+    private static final int MAX_ITEMS = 2000;
 
     private FavoriteSync() {
     }
@@ -43,5 +65,129 @@ public final class FavoriteSync {
                         + " error=" + (error != null ? error.getErrorCode() : -1));
             }
         });
+    }
+
+    /**
+     * Pull cloud favourites for every installed site that declares
+     * favoriteAction.listUrl and merge them into the local favourites.
+     * Synchronous network + DB work: call from a background thread.
+     *
+     * Merge rules: dedupe by site title + idCode; items already local are
+     * left untouched (including a group the user moved them to); new items
+     * join the site-category favourite group while auto-classify is on, or
+     * "未分类" while it is off; cloud deletions never delete local items.
+     * Failures are logged and skipped. Returns how many items were added.
+     */
+    public static int pullCloudFavourites(Context context, FavouriteHolder holder) {
+        if (context == null || holder == null) return 0;
+        List<Site> sites = cloudSites(context);
+        if (sites.isEmpty()) return 0;
+
+        // Existing local keys (site title + idCode) and next index per group.
+        Set<String> existing = new HashSet<>();
+        Map<Integer, Integer> nextIndexByGid = new HashMap<>();
+        for (Pair<CollectionGroup, List<LocalCollection>> pair : holder.getFavourites()) {
+            if (pair == null || pair.first == null || pair.second == null) continue;
+            nextIndexByGid.put(pair.first.gid, pair.second.size() + 1);
+            for (LocalCollection item : pair.second) {
+                if (item != null && item.site != null && !TextUtils.isEmpty(item.idCode)) {
+                    existing.add(key(item.site.title, item.idCode));
+                }
+            }
+        }
+
+        boolean autoClassify = FavouriteHolder.isAutoClassifyEnabled(context);
+        int added = 0;
+        for (Site site : sites) {
+            try {
+                added += pullSite(context, holder, site, existing, nextIndexByGid, autoClassify);
+            } catch (Exception e) {
+                AppLog.append("favsync", "pull failed site=" + site.title + " error=" + e);
+            }
+        }
+        if (added > 0) {
+            AppLog.append("favsync", "pull merged added=" + added);
+        }
+        return added;
+    }
+
+    private static List<Site> cloudSites(Context context) {
+        List<Site> result = new ArrayList<>();
+        Set<String> seenTitles = new HashSet<>();
+        SiteHolder siteHolder = new SiteHolder(context);
+        try {
+            for (Pair<SiteGroup, List<Site>> pair : siteHolder.getSites()) {
+                if (pair == null || pair.second == null) continue;
+                for (Site site : pair.second) {
+                    if (site == null || site.favoriteAction == null) continue;
+                    if (TextUtils.isEmpty(site.favoriteAction.listUrl)) continue;
+                    if (site.indexRule == null || TextUtils.isEmpty(site.title)) continue;
+                    if (!seenTitles.add(site.title)) continue;
+                    result.add(site);
+                }
+            }
+        } finally {
+            siteHolder.onDestroy();
+        }
+        return result;
+    }
+
+    private static int pullSite(Context context, FavouriteHolder holder, Site site,
+                                Set<String> existing, Map<Integer, Integer> nextIndexByGid,
+                                boolean autoClassify) {
+        String template = site.favoriteAction.listUrl;
+        boolean paged = template.contains("{page");
+        CollectionGroup target = null;
+        Set<String> seenThisPull = new HashSet<>();
+        int added = 0;
+        int fetched = 0;
+
+        for (int page = 1; page <= MAX_PAGES && fetched < MAX_ITEMS; page++) {
+            String url = RuleParser.parseUrl(template, page, "", "", null);
+            if (TextUtils.isEmpty(url) || !url.startsWith("http")) break;
+            Object result = HViewerHttpClient.get(url, site.getHeaders());
+            if (!(result instanceof String) || TextUtils.isEmpty((String) result)) {
+                AppLog.append("favsync", "pull empty site=" + site.title + " page=" + page);
+                break;
+            }
+            List<Collection> items = RuleParser.getCollections(
+                    new ArrayList<>(), (String) result, site.indexRule, url);
+            if (items == null || items.isEmpty()) break;
+
+            int freshOnPage = 0;
+            for (Collection item : items) {
+                if (item == null || TextUtils.isEmpty(item.idCode)) continue;
+                fetched++;
+                if (!seenThisPull.add(item.idCode)) continue;
+                freshOnPage++;
+                if (existing.contains(key(site.title, item.idCode))) continue;
+                if (target == null) {
+                    target = holder.getOrCreateGroupByTitle(autoClassify
+                            ? FavouriteHolder.siteCategoryTitle(context, site)
+                            : "未分类");
+                    if (target == null) return added;
+                }
+                LocalCollection local = new LocalCollection(item, site);
+                local.gid = target.gid;
+                int next = nextIndexByGid.containsKey(target.gid)
+                        ? nextIndexByGid.get(target.gid) : 1;
+                local.index = next;
+                if (holder.addFavourite(local) >= 0) {
+                    nextIndexByGid.put(target.gid, next + 1);
+                    existing.add(key(site.title, item.idCode));
+                    added++;
+                }
+            }
+            // A page with no new ids means the list is exhausted (or the
+            // endpoint ignores paging and repeats page one).
+            if (!paged || freshOnPage == 0) break;
+        }
+        AppLog.append("favsync", "pull ok site=" + site.title
+                + " fetched=" + fetched + " added=" + added);
+        return added;
+    }
+
+    private static String key(String siteTitle, String idCode) {
+        return (siteTitle == null ? "" : siteTitle) + "\n" + idCode;
     }
 }
