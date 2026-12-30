@@ -7,9 +7,9 @@
  */
 package ml.puredark.hviewer.ui.compose.components.liquid
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -27,7 +27,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
@@ -58,9 +57,13 @@ fun LiquidSwitch(
 ) {
     val accentColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.surfaceContainer
+    // Material thumb colors: soft outline when off, onPrimary when on
+    // (dark green in dark theme, never glaring pure white at night).
+    val thumbOffColor = MaterialTheme.colorScheme.outline
+    val thumbOnColor = MaterialTheme.colorScheme.onPrimary
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val dragWidth = with(density) { 20f.dp.toPx() }
+    val dragWidth = with(density) { 36f.dp.toPx() }
     val animationScope = rememberCoroutineScope()
     // The drag callbacks below are remembered once; read the latest
     // checked/callback through updated state so a tap never toggles
@@ -79,7 +82,7 @@ fun LiquidSwitch(
             valueRange = 0f..1f,
             visibilityThreshold = 0.001f,
             initialScale = 1f,
-            pressedScale = 1.5f,
+            pressedScale = 1.3f,
             onDragStarted = {},
             onDragStopped = {
                 if (didDrag) {
@@ -132,7 +135,8 @@ fun LiquidSwitch(
                 }
                 .size(64f.dp, 28f.dp),
         )
-        // Solid thumb; liquid feel comes from press swell + velocity stretch.
+        // Solid round thumb (stretches only while dragging); liquid feel
+        // comes from press swell + velocity stretch.
         Box(
             Modifier
                 .graphicsLayer {
@@ -154,10 +158,12 @@ fun LiquidSwitch(
                         if (checked) ToggleableState.On else ToggleableState.Off
                 }
                 .then(if (interactive) dampedDragAnimation.modifier else Modifier)
-                .shadow(elevation = 2.dp, shape = capsule)
-                .clip(capsule)
-                .background(Color.White)
-                .size(40f.dp, 24f.dp),
+                .shadow(elevation = 2.dp, shape = CircleShape)
+                .clip(CircleShape)
+                .drawBehind {
+                    drawRect(lerp(thumbOffColor, thumbOnColor, dampedDragAnimation.value))
+                }
+                .size(24f.dp),
         )
     }
 }
