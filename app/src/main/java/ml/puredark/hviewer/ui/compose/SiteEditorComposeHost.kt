@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,11 +35,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,11 +57,18 @@ import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonSyntaxException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ml.puredark.hviewer.beans.Category
+import ml.puredark.hviewer.beans.CategoryRule
+import ml.puredark.hviewer.beans.Collection
 import ml.puredark.hviewer.beans.Rule
 import ml.puredark.hviewer.beans.Selector
 import ml.puredark.hviewer.beans.Site
 import ml.puredark.hviewer.beans.SiteGroup
+import ml.puredark.hviewer.core.RuleParser
+import ml.puredark.hviewer.http.HViewerHttpClient
 import ml.puredark.hviewer.ui.activities.BaseActivity
 import ml.puredark.hviewer.ui.compose.components.FloatingSheetDialog
 import ml.puredark.hviewer.ui.compose.components.HViewerCard
@@ -69,6 +79,7 @@ import ml.puredark.hviewer.ui.compose.components.SectionLabel
 import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
 import ml.puredark.hviewer.ui.compose.components.popEnter
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
+import okhttp3.Call
 
 /**
  * Pure native Jetpack Compose editor shared by AddSiteActivity and ModifySiteActivity.
@@ -84,12 +95,14 @@ object SiteEditorComposeHost {
     const val FIELD_GALLERY_RULE = "galleryRule"
     const val FIELD_SEARCH_RULE = "searchRule"
     const val FIELD_EXTRA_RULE = "extraRule"
+    const val FIELD_CATEGORY_RULE = "categoryRule"
 
     data class SiteJsonFields(
         val indexRuleJson: String,
         val galleryRuleJson: String,
         val searchRuleJson: String,
         val extraRuleJson: String,
+        val categoryRuleJson: String,
         val rawJson: String,
     )
 
@@ -151,6 +164,7 @@ object SiteEditorComposeHost {
         val galleryRuleJson = mutableStateOf("")
         val searchRuleJson = mutableStateOf("")
         val extraRuleJson = mutableStateOf("")
+        val categoryRuleJson = mutableStateOf("")
         val rawJson = mutableStateOf("")
         val qrBitmap = mutableStateOf<Bitmap?>(null)
         val validationError = mutableStateOf<String?>(null)
@@ -173,6 +187,7 @@ object SiteEditorComposeHost {
             galleryRuleJson = site.galleryRule?.let { gson.toJson(it) } ?: "",
             searchRuleJson = site.searchRule?.let { gson.toJson(it) } ?: "",
             extraRuleJson = site.extraRule?.let { gson.toJson(it) } ?: "",
+            categoryRuleJson = site.categoryRule?.let { gson.toJson(it) } ?: "",
             rawJson = gson.toJson(site),
         )
 
@@ -212,6 +227,7 @@ object SiteEditorComposeHost {
             galleryRuleJson.value = fields.galleryRuleJson
             searchRuleJson.value = fields.searchRuleJson
             extraRuleJson.value = fields.extraRuleJson
+            categoryRuleJson.value = fields.categoryRuleJson
             rawJson.value = fields.rawJson
             clearError()
         }
@@ -310,6 +326,11 @@ object SiteEditorComposeHost {
                 return BuildSiteResult(errorMessage = extErr, errorField = FIELD_EXTRA_RULE)
             }
 
+            val (catRule, catErr) = parseCategoryRuleJson(FIELD_CATEGORY_RULE, categoryRuleJson.value)
+            if (catErr != null) {
+                return BuildSiteResult(errorMessage = catErr, errorField = FIELD_CATEGORY_RULE)
+            }
+
             val orig = baseSite
             val built = cloneSite(orig).apply {
                 gid = selectedGid.value
@@ -326,8 +347,32 @@ object SiteEditorComposeHost {
                 galleryRule = galRule
                 searchRule = srchRule
                 extraRule = extRule
+                categoryRule = catRule
             }
             return BuildSiteResult(site = built)
+        }
+
+        fun buildSiteForDebug(): BuildSiteResult {
+            if (mode.value == MODE_JSON) {
+                val raw = rawJson.value.trim()
+                if (raw.isEmpty()) {
+                    return BuildSiteResult(errorMessage = "站点规则 JSON 不能为空")
+                }
+                return try {
+                    val parsed = gson.fromJson(raw, Site::class.java)
+                    if (parsed == null || parsed.indexUrl.isNullOrBlank() || parsed.indexRule == null) {
+                        BuildSiteResult(errorMessage = "JSON 缺少 indexUrl 或 indexRule")
+                    } else {
+                        BuildSiteResult(site = parsed)
+                    }
+                } catch (e: Exception) {
+                    val detail = (e.cause?.message ?: e.message ?: "语法无效")
+                        .replace('\n', ' ')
+                        .trim()
+                    BuildSiteResult(errorMessage = "站点 JSON 格式错误: $detail")
+                }
+            }
+            return buildSite()
         }
 
         fun buildSiteOrNull(): Site? = buildSite().site
@@ -396,6 +441,32 @@ object SiteEditorComposeHost {
             }
         }
 
+        private fun parseCategoryRuleJson(
+            ruleName: String,
+            raw: String,
+        ): Pair<CategoryRule?, String?> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null to null
+            return try {
+                val parsed = gson.fromJson(trimmed, CategoryRule::class.java)
+                if (parsed == null) {
+                    null to "$ruleName JSON 格式错误: 期望 JSON 对象"
+                } else {
+                    parsed to null
+                }
+            } catch (e: JsonSyntaxException) {
+                val detail = (e.cause?.message ?: e.message ?: "语法无效")
+                    .replace('\n', ' ')
+                    .trim()
+                null to "$ruleName JSON 格式错误: $detail"
+            } catch (e: Exception) {
+                val detail = (e.cause?.message ?: e.message ?: "解析失败")
+                    .replace('\n', ' ')
+                    .trim()
+                null to "$ruleName JSON 格式错误: $detail"
+            }
+        }
+
         private fun buildCategoriesList(): ArrayList<Category>? {
             val valid = categories.filter { it.title.isNotBlank() && it.url.isNotBlank() }
             if (valid.isEmpty()) return null
@@ -433,6 +504,7 @@ object SiteEditorComposeHost {
                     param = sel.param
                     regex = sel.regex
                     replacement = sel.replacement
+                    transform = sel.transform
                 }
             }
             copy.cookie = src.cookie
@@ -448,6 +520,7 @@ object SiteEditorComposeHost {
             copy.galleryRule = src.galleryRule
             copy.searchRule = src.searchRule
             copy.extraRule = src.extraRule
+            copy.categoryRule = src.categoryRule
             return copy
         }
     }
@@ -466,6 +539,7 @@ private fun SiteEditorScreen(
     var showAddCategorySheet by remember { mutableStateOf(false) }
     var editingCategoryIndex by remember { mutableStateOf<Int?>(null) }
     var categoriesExpanded by remember { mutableStateOf(false) }
+    var debuggerSite by remember { mutableStateOf<Site?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val currentMode = controller.mode.value
 
@@ -507,6 +581,23 @@ private fun SiteEditorScreen(
                     }
                 },
                 actions = {
+                    TopIconButton(
+                        icon = HViewerIcons.PlayArrow,
+                        contentDescription = "测试规则",
+                        onClick = {
+                            val result = controller.buildSiteForDebug()
+                            if (result.site != null) {
+                                controller.clearError()
+                                debuggerSite = result.site
+                            } else {
+                                controller.showError(
+                                    result.errorMessage ?: "规则格式错误，请检查",
+                                    result.errorField,
+                                )
+                            }
+                        },
+                    )
+                    Spacer(Modifier.width(6.dp))
                     TopIconButton(
                         icon = HViewerIcons.Code,
                         contentDescription = "JSON",
@@ -964,6 +1055,15 @@ private fun SiteEditorScreen(
                                 controller.extraRuleJson.value = it
                                 controller.clearError(SiteEditorComposeHost.FIELD_EXTRA_RULE)
                             }
+                            RuleJsonField(
+                                label = "Category Rule (动态分类)",
+                                value = controller.categoryRuleJson.value,
+                                isError = currentErrorField == SiteEditorComposeHost.FIELD_CATEGORY_RULE,
+                                errorText = if (currentErrorField == SiteEditorComposeHost.FIELD_CATEGORY_RULE) currentError else null,
+                            ) {
+                                controller.categoryRuleJson.value = it
+                                controller.clearError(SiteEditorComposeHost.FIELD_CATEGORY_RULE)
+                            }
                         }
                     }
                 }
@@ -1014,6 +1114,14 @@ private fun SiteEditorScreen(
                 onDismiss = { editingCategoryIndex = null },
             )
         }
+    }
+
+    val debugTarget = debuggerSite
+    if (debugTarget != null) {
+        RuleDebuggerSheet(
+            site = debugTarget,
+            onDismiss = { debuggerSite = null },
+        )
     }
 }
 
@@ -1334,3 +1442,557 @@ private fun ActionPillButton(
         }
     }
 }
+
+private data class ListDebugResult(
+    val url: String,
+    val elapsedMs: Long,
+    val contentType: String,
+    val bodyLength: Int,
+    val isJson: Boolean,
+    val items: List<Collection>,
+    val nextPageUrl: String?,
+    val dynamicCategories: List<Category>,
+    val warning: String? = null,
+)
+
+private data class DetailDebugResult(
+    val title: String,
+    val url: String,
+    val elapsedMs: Long,
+    val pictureCount: Int,
+    val videoCount: Int,
+    val commentCount: Int,
+    val tagCount: Int,
+    val nextPageUrl: String?,
+    val description: String?,
+    val samplePictures: List<String>,
+    val sampleVideos: List<String>,
+)
+
+@Composable
+private fun RuleDebuggerSheet(
+    site: Site,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var pageText by remember(site) { mutableStateOf("1") }
+    var keywordText by remember(site) { mutableStateOf("") }
+    var activeCall by remember { mutableStateOf<Call?>(null) }
+    var loadingLabel by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var listResult by remember(site) { mutableStateOf<ListDebugResult?>(null) }
+    var detailResult by remember(site) { mutableStateOf<DetailDebugResult?>(null) }
+    var requestSeq by remember { mutableStateOf(0) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeCall?.cancel()
+            activeCall = null
+        }
+    }
+
+    fun cancelActive() {
+        requestSeq++
+        activeCall?.cancel()
+        activeCall = null
+        loadingLabel = null
+    }
+
+    fun runListTest() {
+        cancelActive()
+        val mySeq = ++requestSeq
+        val page = pageText.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val kw = keywordText.trim()
+        val useSearch = kw.isNotEmpty() && !site.searchUrl.isNullOrBlank()
+        val templateUrl = if (useSearch) site.searchUrl else site.indexUrl
+        val activeRule = if (useSearch && site.searchRule != null) site.searchRule else site.indexRule
+        val post = site.hasFlag(Site.FLAG_POST_INDEX) || site.hasFlag(Site.FLAG_POST_ALL)
+        val targetUrl = try {
+            site.getListUrl(templateUrl, page, kw, null)
+        } catch (e: Exception) {
+            errorMsg = "URL 模板解析失败: ${e.message ?: "未知错误"}"
+            return
+        }
+        if (targetUrl.isNullOrBlank()) {
+            errorMsg = "生成的请求 URL 为空，请检查 indexUrl / searchUrl"
+            return
+        }
+
+        errorMsg = null
+        detailResult = null
+        loadingLabel = if (useSearch) "正在测试搜索规则..." else "正在测试列表规则..."
+        val startMs = System.currentTimeMillis()
+        activeCall = HViewerHttpClient.getCall(
+            targetUrl,
+            site.getHeaders(),
+            post,
+            object : HViewerHttpClient.OnResponseListener {
+                override fun onSuccess(contentType: String?, result: Any?) {
+                    if (mySeq != requestSeq) return
+                    val elapsed = System.currentTimeMillis() - startMs
+                    val body = result as? String
+                    if (body == null) {
+                        activeCall = null
+                        loadingLabel = null
+                        errorMsg = "响应非文本内容 (${contentType ?: "unknown"})"
+                        return
+                    }
+                    scope.launch {
+                        val parsed = withContext(Dispatchers.Default) {
+                            val trimmed = body.trimStart()
+                            val isJson = trimmed.startsWith("{") || trimmed.startsWith("[") ||
+                                (contentType?.contains("json", ignoreCase = true) == true)
+                            val cols = ArrayList<Collection>()
+                            try {
+                                if (activeRule != null) {
+                                    RuleParser.getCollections(cols, body, activeRule, targetUrl)
+                                }
+                                if (site.hasFlag(Site.FLAG_EXTRA_INDEX_INFO) && site.extraRule != null) {
+                                    val extraCols = RuleParser.getCollections(
+                                        ArrayList(),
+                                        body,
+                                        site.extraRule,
+                                        targetUrl,
+                                    )
+                                    val count = minOf(cols.size, extraCols.size)
+                                    for (i in 0 until count) {
+                                        cols[i].fillEmpty(extraCols[i])
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                return@withContext Result.failure<ListDebugResult>(e)
+                            }
+                            val nextPage = if (activeRule != null) {
+                                try {
+                                    RuleParser.getNextPageUrl(body, activeRule, targetUrl)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                            val dynCats = if (site.categoryRule != null) {
+                                try {
+                                    RuleParser.getCategories(body, site.categoryRule, targetUrl) ?: emptyList()
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                            } else {
+                                emptyList()
+                            }
+                            val warning = when {
+                                cols.isEmpty() && (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) ->
+                                    "该站点标记了 JS 渲染，静态 HTTP 调试可能为空，实际浏览会使用 WebView 渲染"
+                                activeRule == null -> "未配置对应的列表解析规则"
+                                else -> null
+                            }
+                            Result.success(
+                                ListDebugResult(
+                                    url = targetUrl,
+                                    elapsedMs = elapsed,
+                                    contentType = contentType ?: "text/html",
+                                    bodyLength = body.length,
+                                    isJson = isJson,
+                                    items = cols,
+                                    nextPageUrl = nextPage,
+                                    dynamicCategories = dynCats,
+                                    warning = warning,
+                                )
+                            )
+                        }
+                        if (mySeq != requestSeq) return@launch
+                        activeCall = null
+                        loadingLabel = null
+                        parsed.onSuccess { listResult = it }
+                            .onFailure { errorMsg = "规则解析异常: ${it.message ?: it.javaClass.simpleName}" }
+                    }
+                }
+
+                override fun onFailure(error: HViewerHttpClient.HttpError?) {
+                    if (mySeq != requestSeq) return
+                    activeCall = null
+                    loadingLabel = null
+                    errorMsg = if (error != null && error.errorCode == HViewerHttpClient.HttpError.ERROR_CLOUDFLARE) {
+                        "触发 Cloudflare 人机验证 (403/503)，实际浏览该站点时会自动弹出验证窗口并缓存 Cookie"
+                    } else {
+                        "请求失败: ${error?.errorString ?: "网络错误"} (${error?.errorCode ?: -1})"
+                    }
+                }
+            },
+        )
+    }
+
+    fun runDetailTest(item: Collection) {
+        if (site.galleryRule == null) {
+            errorMsg = "未配置 galleryRule，无法测试详情页"
+            return
+        }
+        val galleryUrl = try {
+            site.getGalleryUrl(item.idCode, 1, null)
+        } catch (e: Exception) {
+            errorMsg = "详情 URL 解析失败: ${e.message ?: "未知错误"}"
+            return
+        }
+        if (galleryUrl.isNullOrBlank()) {
+            errorMsg = "详情 URL 为空，请检查 galleryUrl 模板与 idCode"
+            return
+        }
+        cancelActive()
+        val mySeq = ++requestSeq
+        val post = site.hasFlag(Site.FLAG_POST_GALLERY) || site.hasFlag(Site.FLAG_POST_ALL)
+        errorMsg = null
+        loadingLabel = "正在测试详情规则..."
+        val startMs = System.currentTimeMillis()
+        activeCall = HViewerHttpClient.getCall(
+            galleryUrl,
+            site.getHeaders(),
+            post,
+            object : HViewerHttpClient.OnResponseListener {
+                override fun onSuccess(contentType: String?, result: Any?) {
+                    if (mySeq != requestSeq) return
+                    val elapsed = System.currentTimeMillis() - startMs
+                    val body = result as? String
+                    if (body == null) {
+                        activeCall = null
+                        loadingLabel = null
+                        errorMsg = "详情页响应非文本内容 (${contentType ?: "unknown"})"
+                        return
+                    }
+                    scope.launch {
+                        val parsed = withContext(Dispatchers.Default) {
+                            try {
+                                val probe = Collection(item.cid).apply {
+                                    idCode = item.idCode
+                                    title = item.title
+                                    cover = item.cover
+                                }
+                                RuleParser.getCollectionDetail(probe, body, site.galleryRule, galleryUrl)
+                                val nextPage = try {
+                                    RuleParser.getNextPageUrl(body, site.galleryRule, galleryUrl)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                val pics = probe.pictures?.filterNotNull().orEmpty()
+                                val vids = probe.videos?.filterNotNull().orEmpty()
+                                val cmts = probe.comments?.filterNotNull().orEmpty()
+                                val tags = probe.tags?.filterNotNull().orEmpty()
+                                Result.success(
+                                    DetailDebugResult(
+                                        title = probe.title?.takeIf { it.isNotBlank() } ?: item.idCode.orEmpty(),
+                                        url = galleryUrl,
+                                        elapsedMs = elapsed,
+                                        pictureCount = pics.size,
+                                        videoCount = vids.size,
+                                        commentCount = cmts.size,
+                                        tagCount = tags.size,
+                                        nextPageUrl = nextPage,
+                                        description = probe.description?.trim()?.take(160),
+                                        samplePictures = pics.take(2).mapNotNull { p ->
+                                            p.pic?.takeIf { it.isNotBlank() } ?: p.url?.takeIf { it.isNotBlank() }
+                                        },
+                                        sampleVideos = vids.take(3).mapIndexed { idx, v ->
+                                            val label = v.title?.takeIf { it.isNotBlank() } ?: "视频 ${idx + 1}"
+                                            val src = v.content?.takeIf { it.isNotBlank() } ?: "(空)"
+                                            "$label -> $src"
+                                        },
+                                    )
+                                )
+                            } catch (e: Exception) {
+                                Result.failure(e)
+                            }
+                        }
+                        if (mySeq != requestSeq) return@launch
+                        activeCall = null
+                        loadingLabel = null
+                        parsed.onSuccess { detailResult = it }
+                            .onFailure { errorMsg = "详情解析异常: ${it.message ?: it.javaClass.simpleName}" }
+                    }
+                }
+
+                override fun onFailure(error: HViewerHttpClient.HttpError?) {
+                    if (mySeq != requestSeq) return
+                    activeCall = null
+                    loadingLabel = null
+                    errorMsg = if (error != null && error.errorCode == HViewerHttpClient.HttpError.ERROR_CLOUDFLARE) {
+                        "详情页触发 Cloudflare 人机验证 (403/503)"
+                    } else {
+                        "详情请求失败: ${error?.errorString ?: "网络错误"} (${error?.errorCode ?: -1})"
+                    }
+                }
+            },
+        )
+    }
+
+    val ext = HViewerTheme.extendedColors
+    FloatingSheetDialog(
+        title = "规则实时调试",
+        onDismiss = {
+            cancelActive()
+            onDismiss()
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = pageText,
+                    onValueChange = { pageText = it.filter { ch -> ch.isDigit() }.take(4) },
+                    label = { Text("页码") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.width(80.dp),
+                )
+                OutlinedTextField(
+                    value = keywordText,
+                    onValueChange = { keywordText = it },
+                    label = { Text("搜索词（留空测首页）") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ActionPillButton(
+                    text = loadingLabel ?: "测试列表",
+                    primary = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = { if (loadingLabel == null) runListTest() },
+                )
+                if (loadingLabel != null) {
+                    ActionPillButton(
+                        text = "取消",
+                        primary = false,
+                        modifier = Modifier.width(88.dp),
+                        onClick = { cancelActive() },
+                    )
+                }
+            }
+
+            if (!errorMsg.isNullOrBlank()) {
+                ValidationErrorBanner(
+                    message = errorMsg!!,
+                    onDismiss = { errorMsg = null },
+                )
+            }
+
+            val res = listResult
+            if (res != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ext.oiFill,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "列表结果：${res.items.size} 条 · ${res.elapsedMs}ms · ${if (res.isJson) "JSON" else "HTML"} (${res.bodyLength / 1024}KB)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = res.url,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (site.categoryRule != null) {
+                            Text(
+                                text = "动态分类：${res.dynamicCategories.size} 个" +
+                                    if (res.dynamicCategories.isNotEmpty()) {
+                                        " (" + res.dynamicCategories.take(4).joinToString(" / ") { it.title ?: "" } + ")"
+                                    } else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!res.nextPageUrl.isNullOrBlank()) {
+                            Text(
+                                text = "下一页：${res.nextPageUrl}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!res.warning.isNullOrBlank()) {
+                            Text(
+                                text = res.warning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.oiDangerText,
+                            )
+                        }
+                    }
+                }
+
+                if (res.items.isNotEmpty()) {
+                    res.items.take(5).forEachIndexed { idx, item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${idx + 1}. ${item.title?.takeIf { it.isNotBlank() } ?: "(无标题)"}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val meta = buildString {
+                                        append("id=").append(item.idCode?.takeIf { it.isNotBlank() } ?: "(空)")
+                                        append(if (item.cover.isNullOrBlank()) " · 无封面" else " · 有封面")
+                                        val tagCnt = item.tags?.size ?: 0
+                                        if (tagCnt > 0) append(" · ${tagCnt}标签")
+                                    }
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (site.galleryRule != null && !site.galleryUrl.isNullOrBlank() && !item.idCode.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable(enabled = loadingLabel == null) { runDetailTest(item) },
+                                    ) {
+                                        Text(
+                                            text = "测详情",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val detail = detailResult
+            if (detail != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "详情结果：${detail.pictureCount} 图 · ${detail.videoCount} 视频 · ${detail.commentCount} 评 · ${detail.tagCount} 标签 (${detail.elapsedMs}ms)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = detail.url,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!detail.nextPageUrl.isNullOrBlank()) {
+                            Text(
+                                text = "详情下一页：${detail.nextPageUrl}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!detail.description.isNullOrBlank()) {
+                            Text(
+                                text = "简介：${detail.description}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        detail.sampleVideos.forEach { v ->
+                            Text(
+                                text = "视频：$v",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        detail.samplePictures.forEachIndexed { idx, p ->
+                            Text(
+                                text = "图片${idx + 1}：$p",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        ActionPillButton(
+            text = "关闭",
+            primary = false,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                cancelActive()
+                onDismiss()
+            },
+        )
+    }
+}
+

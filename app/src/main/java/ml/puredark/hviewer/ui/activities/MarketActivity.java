@@ -231,6 +231,7 @@ public class MarketActivity extends BaseActivity {
                                 siteCategories.clear();
                                 siteCategories.putAll(merged);
                                 marketState.updateCategories(filtered);
+                                refreshUpdatableCount();
                                 marketState.setLoading(false);
                             });
                         } else {
@@ -312,6 +313,7 @@ public class MarketActivity extends BaseActivity {
                                 siteCategories.clear();
                                 siteCategories.putAll(merged);
                                 marketState.updateCategories(filtered);
+                                refreshUpdatableCount();
                                 marketState.setLoading(false);
                             });
                         }
@@ -346,7 +348,11 @@ public class MarketActivity extends BaseActivity {
                         "添加为新站点",
                         () -> bgExecutor.execute(() -> {
                             if (siteHolder == null || isFinishing() || isDestroyed()) return;
+                            String savedCookie = currSite.cookie;
                             currSite.replace(newSite);
+                            if (savedCookie != null && !savedCookie.isEmpty()) {
+                                currSite.cookie = savedCookie;
+                            }
                             currSite.versionCode = versionCode;
                             siteHolder.updateSite(currSite);
                             if (currSite.title != null) {
@@ -356,6 +362,7 @@ public class MarketActivity extends BaseActivity {
                                 if (isFinishing() || isDestroyed()) return;
                                 toast("站点更新成功！");
                                 setResult(RESULT_OK, new Intent());
+                                refreshUpdatableCount();
                                 marketState.notifySitesChanged();
                             });
                         }),
@@ -487,7 +494,11 @@ public class MarketActivity extends BaseActivity {
                                 }
                             });
                         } else {
+                            String savedCookie = currSite.cookie;
                             currSite.replace(newSite);
+                            if (savedCookie != null && !savedCookie.isEmpty()) {
+                                currSite.cookie = savedCookie;
+                            }
                             currSite.versionCode = versionCode;
                             siteHolder.updateSite(currSite);
                             installedVersions.put(currSite.title, versionCode);
@@ -495,6 +506,7 @@ public class MarketActivity extends BaseActivity {
                                 getting = false;
                                 if (isFinishing() || isDestroyed()) return;
                                 setResult(RESULT_OK, new Intent());
+                                refreshUpdatableCount();
                                 updateSite(null, null, true, nextFlatPos + 1);
                             });
                         }
@@ -520,18 +532,113 @@ public class MarketActivity extends BaseActivity {
         });
     }
 
+    private List<Pair<MarketSiteCategory.MarketSite, String>> collectUpdatableSites() {
+        List<Pair<MarketSiteCategory.MarketSite, String>> list = new ArrayList<>();
+        java.util.Set<String> seenTitles = new java.util.HashSet<>();
+        for (MarketSiteCategory category : siteCategories.keySet()) {
+            if (category == null || category.sites == null) continue;
+            for (MarketSiteCategory.MarketSite s : category.sites) {
+                if (s == null || s.title == null || s.json == null) continue;
+                Integer installedVer = installedVersions.get(s.title);
+                if (installedVer != null && installedVer < s.versionCode && seenTitles.add(s.title)) {
+                    list.add(new Pair<>(s, category.title != null ? category.title : "未分类"));
+                }
+            }
+        }
+        return list;
+    }
+
+    private void refreshUpdatableCount() {
+        marketState.setUpdatableCount(collectUpdatableSites().size());
+    }
+
     void updateAll() {
+        if (getting) {
+            toast("正在更新中，请稍候");
+            return;
+        }
         if (siteCategories.isEmpty()) {
             toast("请等待站点加载完毕");
             return;
         }
+        final List<Pair<MarketSiteCategory.MarketSite, String>> targets = collectUpdatableSites();
+        if (targets.isEmpty()) {
+            refreshUpdatableCount();
+            toast("当前市场源下已安装的站点均已是最新版");
+            return;
+        }
         marketState.getConfirmRequest().setValue(new MarketComposeHost.ConfirmRequest(
-                "全部更新？",
-                "将直接覆盖首个同名站点，收藏与分组保留。",
-                "全部更新",
+                "一键更新 " + targets.size() + " 个站点？",
+                "将仅更新有新版本的已安装站点，保留你的分组、排序与登录 Cookie。",
+                "立即更新",
                 "取消",
-                () -> updateSite(null, null, true, 0),
+                () -> runBatchUpdate(targets),
                 null));
+    }
+
+    private void runBatchUpdate(final List<Pair<MarketSiteCategory.MarketSite, String>> targets) {
+        if (getting || targets == null || targets.isEmpty()) return;
+        getting = true;
+        final int total = targets.size();
+        marketState.setBatchProgress("正在更新 0/" + total + "…");
+        bgExecutor.execute(() -> {
+            int ok = 0;
+            int fail = 0;
+            for (int i = 0; i < total; i++) {
+                if (isFinishing() || isDestroyed() || siteHolder == null) break;
+                final int doneIdx = i + 1;
+                Pair<MarketSiteCategory.MarketSite, String> item = targets.get(i);
+                MarketSiteCategory.MarketSite ms = item.first;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        marketState.setBatchProgress("正在更新 " + doneIdx + "/" + total + " · " + ms.title);
+                    }
+                });
+                try {
+                    Object resp = HViewerHttpClient.get(ms.json, null);
+                    if (!(resp instanceof String) || ((String) resp).isEmpty()) {
+                        fail++;
+                        continue;
+                    }
+                    Site newSite = gson.fromJson((String) resp, Site.class);
+                    if (newSite == null || newSite.title == null) {
+                        fail++;
+                        continue;
+                    }
+                    Site currSite = siteHolder.getSiteByTitle(newSite.title);
+                    if (currSite != null) {
+                        String savedCookie = currSite.cookie;
+                        currSite.replace(newSite);
+                        if (savedCookie != null && !savedCookie.isEmpty()) {
+                            currSite.cookie = savedCookie;
+                        }
+                        currSite.versionCode = ms.versionCode;
+                        siteHolder.updateSite(currSite);
+                        installedVersions.put(currSite.title, ms.versionCode);
+                        ok++;
+                    } else {
+                        fail++;
+                    }
+                } catch (Throwable t) {
+                    fail++;
+                }
+            }
+            final int finalOk = ok;
+            final int finalFail = fail;
+            runOnUiThread(() -> {
+                getting = false;
+                marketState.setBatchProgress(null);
+                if (isFinishing() || isDestroyed()) return;
+                if (finalOk > 0) setResult(RESULT_OK, new Intent());
+                refreshUpdatableCount();
+                marketState.notifySitesChanged();
+                if (finalFail == 0) {
+                    toast("批量更新完成：已更新 " + finalOk + " 个站点");
+                } else {
+                    toast("批量更新完成：成功 " + finalOk + " 个，失败 " + finalFail + " 个");
+                }
+            });
+        });
     }
 
     @Override

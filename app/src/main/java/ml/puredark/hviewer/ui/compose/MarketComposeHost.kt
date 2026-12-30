@@ -79,6 +79,8 @@ object MarketComposeHost {
         val categories = mutableStateOf<List<MarketSiteCategory>>(emptyList())
         val loading = mutableStateOf(false)
         val versionNonce = mutableIntStateOf(0)
+        val updatableCount = mutableIntStateOf(0)
+        val batchProgressText = mutableStateOf<String?>(null)
 
         fun updateSources(list: List<MarketSource>, selected: Int) {
             sources.value = list
@@ -91,6 +93,14 @@ object MarketComposeHost {
 
         fun setLoading(isLoading: Boolean) {
             loading.value = isLoading
+        }
+
+        fun setUpdatableCount(count: Int) {
+            updatableCount.intValue = count.coerceAtLeast(0)
+        }
+
+        fun setBatchProgress(text: String?) {
+            batchProgressText.value = text
         }
 
         fun notifySitesChanged() {
@@ -234,20 +244,49 @@ object MarketComposeHost {
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .clickable { onUpdateAll.run() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = HViewerIcons.Refresh,
-                                    contentDescription = "全部更新",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                            val updatableCount = state.updatableCount.intValue
+                            if (updatableCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { onUpdateAll.run() },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = HViewerIcons.Refresh,
+                                            contentDescription = "全部更新",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "更新($updatableCount)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .clickable { onUpdateAll.run() },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = HViewerIcons.Refresh,
+                                        contentDescription = "全部更新",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         },
                     )
@@ -259,6 +298,34 @@ object MarketComposeHost {
                         .padding(innerPadding)
                         .navigationBarsPadding(),
                 ) {
+                    val progressText = state.batchProgressText.value
+                    if (!progressText.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    text = progressText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                     if (loading) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
