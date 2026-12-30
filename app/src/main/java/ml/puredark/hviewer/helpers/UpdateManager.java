@@ -33,6 +33,10 @@ import ml.puredark.hviewer.ui.compose.UpdateDialogHost;
 public class UpdateManager {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    // One update notice at a time process-wide: repeated checks (activity
+    // recreation, manual + auto) must not stack undismissable dialogs.
+    private static final java.util.concurrent.atomic.AtomicBoolean NOTICE_SHOWING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final Pattern MD_LINK_PATTERN = Pattern.compile("\\[.*?\\]\\((.*?)\\)");
 
     private Context mContext;
@@ -172,8 +176,16 @@ public class UpdateManager {
 
     private void showNoticeDialog() {
         if (!(mContext instanceof Activity) || isActivityDead()) return;
-        noticeDialog = UpdateDialogHost.showNotice(
-                (Activity) mContext, title, updateMsg, this::showDownloadDialog);
+        if (!NOTICE_SHOWING.compareAndSet(false, true)) return;
+        try {
+            noticeDialog = UpdateDialogHost.showNotice(
+                    (Activity) mContext, title, updateMsg, this::showDownloadDialog);
+            noticeDialog.setOnDismissListener(d -> NOTICE_SHOWING.set(false));
+            if (!noticeDialog.isShowing()) NOTICE_SHOWING.set(false);
+        } catch (Exception e) {
+            NOTICE_SHOWING.set(false);
+            e.printStackTrace();
+        }
     }
 
     private void showDownloadDialog() {

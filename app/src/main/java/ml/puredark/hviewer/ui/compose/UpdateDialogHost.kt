@@ -30,7 +30,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import ml.puredark.hviewer.ui.compose.components.FloatingSheetDialog
+import ml.puredark.hviewer.ui.compose.components.FloatingSheetContent
 import ml.puredark.hviewer.ui.compose.components.SheetFooterButtons
 import ml.puredark.hviewer.ui.compose.theme.HViewerTheme
 
@@ -57,7 +57,14 @@ object UpdateDialogHost {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
         dialog.setContentView(view)
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(true)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT,
+            android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+        )
+        dialog.window?.setGravity(android.view.Gravity.BOTTOM)
         // Compose inside a plain Dialog window needs the activity's owners.
         (activity as? LifecycleOwner)?.let { view.setViewTreeLifecycleOwner(it) }
         (activity as? ViewModelStoreOwner)?.let { view.setViewTreeViewModelStoreOwner(it) }
@@ -75,7 +82,7 @@ object UpdateDialogHost {
         val (dialog, view) = hostDialog(activity)
         view.setContent {
             HViewerTheme {
-                FloatingSheetDialog(title = title, onDismiss = { dialog.dismiss() }) {
+                FloatingSheetContent(title = title, onDismiss = { dialog.dismiss() }) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = HViewerTheme.extendedColors.oiFill,
@@ -115,10 +122,10 @@ object UpdateDialogHost {
     @JvmStatic
     fun showDownload(activity: Activity, state: ProgressState, onCancel: Runnable): Dialog {
         val (dialog, view) = hostDialog(activity)
-        dialog.setCancelable(false)
+        dialog.setOnCancelListener { onCancel.run() }
         view.setContent {
             HViewerTheme {
-                FloatingSheetDialog(
+                FloatingSheetContent(
                     title = "正在下载更新",
                     onDismiss = { dialog.dismiss() },
                 ) {

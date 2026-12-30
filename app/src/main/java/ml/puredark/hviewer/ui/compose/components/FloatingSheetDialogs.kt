@@ -62,6 +62,21 @@ fun FloatingSheetDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        FloatingSheetContent(title, onDismiss, content)
+    }
+}
+
+/**
+ * Sheet body without its own Dialog window, for hosts that already own an
+ * android.app.Dialog. Nesting a Compose Dialog inside a Dialog window can
+ * wedge input/dismiss on some devices, so such hosts must use this.
+ */
+@Composable
+fun FloatingSheetContent(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -112,7 +127,6 @@ fun FloatingSheetDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
