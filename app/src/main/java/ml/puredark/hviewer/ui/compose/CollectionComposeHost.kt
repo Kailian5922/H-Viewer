@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -699,6 +700,21 @@ private fun CollectionDetailScreen(
         }
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabTitles.size })
+    // The video tab is inserted between 目录 and 详情 once videos load,
+    // shifting 详情 from index 1 to 2. Keep the user on the same tab by
+    // identity instead of leaving the pager (and capsule) pointing at
+    // whatever page now occupies the old index.
+    var previousTabTitles by remember { mutableStateOf(tabTitles) }
+    LaunchedEffect(tabTitles) {
+        if (previousTabTitles != tabTitles) {
+            val currentTitle = previousTabTitles.getOrNull(pagerState.currentPage)
+            val newIndex = currentTitle?.let { tabTitles.indexOf(it) } ?: -1
+            previousTabTitles = tabTitles
+            if (newIndex >= 0 && newIndex != pagerState.currentPage) {
+                pagerState.scrollToPage(newIndex)
+            }
+        }
+    }
     // Play-once keys for thumbnail entrances, same logic as the main
     // list cards: new pages animate, scroll-back does not replay.
     val seenThumbKeys = remember { mutableSetOf<String>() }
@@ -778,14 +794,20 @@ private fun CollectionDetailScreen(
                 )
             }
 
-            CapsuleTabBar(
-                tabTitles = tabTitles,
-                pagerState = pagerState,
-                chromeProgressProvider = { capsuleChrome },
-                onTabClick = remember(scope, pagerState) {
-                    { idx -> scope.launch { pagerState.animateScrollToPage(idx) } }
-                },
-            )
+            // Key by the tab set: when the video tab appears/disappears,
+            // reset the capsule's drag/pending state (old indices would
+            // point at different tabs) and recompute indicator geometry
+            // for the new tab count from a clean state.
+            key(tabTitles) {
+                CapsuleTabBar(
+                    tabTitles = tabTitles,
+                    pagerState = pagerState,
+                    chromeProgressProvider = { capsuleChrome },
+                    onTabClick = remember(scope, pagerState) {
+                        { idx -> scope.launch { pagerState.animateScrollToPage(idx) } }
+                    },
+                )
+            }
 
             PullToRefreshBox(
                 isRefreshing = controller.loading.value,
