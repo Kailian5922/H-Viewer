@@ -362,6 +362,23 @@ public class AddSiteActivity extends BaseActivity {
         super.onDestroy();
     }
 
+    private void showEditorError(final String message) {
+        if (message == null || isFinishing() || isDestroyed()) return;
+        Runnable action = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (composeController != null) {
+                composeController.showError(message);
+            } else {
+                showSnackBar(message);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run();
+        } else {
+            runOnUiThread(action);
+        }
+    }
+
     private void handleScannedContent(String contents) {
         if (contents.startsWith("{")) {
             parseAndFillAsync(contents);
@@ -372,7 +389,7 @@ public class AddSiteActivity extends BaseActivity {
             public void onSuccess(String contentType, Object result) {
                 if (isFinishing() || isDestroyed()) return;
                 if (!(result instanceof String)) {
-                    showSnackBar("输入规则格式错误");
+                    showEditorError("输入规则格式错误");
                     return;
                 }
                 parseAndFillAsync((String) result);
@@ -381,7 +398,7 @@ public class AddSiteActivity extends BaseActivity {
             @Override
             public void onFailure(HViewerHttpClient.HttpError error) {
                 if (!isFinishing() && !isDestroyed() && error != null) {
-                    showSnackBar(error.getErrorString());
+                    showEditorError(error.getErrorString());
                 }
             }
         });
@@ -391,11 +408,11 @@ public class AddSiteActivity extends BaseActivity {
         if (submitting) return;
         if (newSite == null || newSite.indexUrl == null || newSite.indexUrl.isEmpty()
                 || newSite.indexRule == null) {
-            showSnackBar("规则缺少必要参数，请检查");
+            showEditorError("规则缺少必要参数，请检查");
             return;
         }
         if (newSite.gid == 0) {
-            showSnackBar("请选择一个分类，如无请先创建分类");
+            showEditorError("请选择一个分类，如无请先创建分类");
             return;
         }
 
@@ -424,7 +441,7 @@ public class AddSiteActivity extends BaseActivity {
                     runOnUiThread(() -> {
                         submitting = false;
                         if (!isFinishing() && !isDestroyed()) {
-                            showSnackBar("插入数据库失败");
+                            showEditorError("插入数据库失败");
                         }
                     });
                     return;
@@ -446,18 +463,18 @@ public class AddSiteActivity extends BaseActivity {
     }
 
     private Site parseSite(String json) {
-        if (json == null) {
+        if (json == null || json.trim().isEmpty()) {
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed()) showSnackBar("输入规则格式错误");
+                if (!isFinishing() && !isDestroyed()) showEditorError("输入规则不能为空");
             });
             return null;
         }
         try {
             Site site = new Gson().fromJson(json, Site.class);
-            if (site == null || site.indexUrl == null || site.indexRule == null ||
-                    site.indexRule.item == null || site.indexRule.idCode == null) {
+            if (site == null || site.indexUrl == null || site.indexUrl.trim().isEmpty()
+                    || site.indexRule == null || site.indexRule.item == null || site.indexRule.idCode == null) {
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) showSnackBar("输入的规则缺少信息");
+                    if (!isFinishing() && !isDestroyed()) showEditorError("输入的规则缺少信息");
                 });
                 return null;
             }
@@ -465,8 +482,21 @@ public class AddSiteActivity extends BaseActivity {
         } catch (JsonSyntaxException e) {
             e.printStackTrace();
             Logger.d("AddSiteActivity", json);
+            String rawDetail = (e.getCause() != null && e.getCause().getMessage() != null)
+                    ? e.getCause().getMessage()
+                    : (e.getMessage() != null ? e.getMessage() : "语法无效");
+            final String detail = rawDetail.replace('\n', ' ').trim();
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed()) showSnackBar("输入规则格式错误");
+                if (!isFinishing() && !isDestroyed()) showEditorError("输入规则 JSON 格式错误: " + detail);
+            });
+            return null;
+        } catch (Exception e) {
+            e.printStackTrace();
+            Logger.d("AddSiteActivity", json);
+            String rawDetail = (e.getMessage() != null) ? e.getMessage() : "解析失败";
+            final String detail = rawDetail.replace('\n', ' ').trim();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) showEditorError("输入规则 JSON 格式错误: " + detail);
             });
             return null;
         }

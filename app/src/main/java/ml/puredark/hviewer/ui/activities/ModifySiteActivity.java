@@ -84,7 +84,7 @@ public class ModifySiteActivity extends BaseActivity {
                 ClipboardManager myClipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (myClipboard != null) {
                     myClipboard.setPrimaryClip(ClipData.newPlainText("json", json));
-                    showSnackBar("已复制到剪贴板");
+                    showEditorMessage("已复制到剪贴板");
                 }
             }
 
@@ -108,10 +108,44 @@ public class ModifySiteActivity extends BaseActivity {
         });
     }
 
+    private void showEditorMessage(final String message) {
+        if (message == null || isFinishing() || isDestroyed()) return;
+        Runnable action = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (composeController != null) {
+                composeController.showSnackbar(message);
+            } else {
+                showSnackBar(message);
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            action.run();
+        } else {
+            runOnUiThread(action);
+        }
+    }
+
+    private void showEditorError(final String message) {
+        if (message == null || isFinishing() || isDestroyed()) return;
+        Runnable action = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (composeController != null) {
+                composeController.showError(message);
+            } else {
+                showSnackBar(message);
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            action.run();
+        } else {
+            runOnUiThread(action);
+        }
+    }
+
     private void generateQrCode(Site newSite) {
         if (isPosting || ioExecutor.isShutdown()) return;
         newSite.cookie = null;
-        showSnackBar("正在生成二维码，请稍候");
+        showEditorMessage("正在生成二维码，请稍候");
         isPosting = true;
         ioExecutor.execute(() -> {
             if (isFinishing() || isDestroyed()) {
@@ -189,7 +223,7 @@ public class ModifySiteActivity extends BaseActivity {
                     public void onFailure(HViewerHttpClient.HttpError error) {
                         isPosting = false;
                         if (!isFinishing() && !isDestroyed()) {
-                            showSnackBar("规则上传失败，无法生成二维码");
+                            showEditorError("规则上传失败，无法生成二维码");
                         }
                     }
                 });
@@ -199,11 +233,18 @@ public class ModifySiteActivity extends BaseActivity {
 
     private void saveQrCode(final Bitmap bitmap) {
         if (bitmap == null || ioExecutor.isShutdown()) return;
+        final String rawEditedTitle = (composeController != null)
+                ? composeController.getSiteTitle().getValue()
+                : null;
+        final String editedTitle = (rawEditedTitle != null) ? rawEditedTitle.trim() : "";
+        final String titleForFile = !editedTitle.isEmpty()
+                ? editedTitle
+                : (site != null && site.title != null ? site.title : "site");
         ioExecutor.execute(() -> {
             if (isFinishing() || isDestroyed()) return;
             boolean ok = false;
             try {
-                String fileName = FileHelper.filenameFilter(site.title) + ".jpg";
+                String fileName = FileHelper.filenameFilter(titleForFile) + ".jpg";
                 DocumentFile documentFile = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "QrCodes");
                 if (documentFile != null) {
                     FileHelper.saveBitmapToFile(bitmap, documentFile);
@@ -215,7 +256,11 @@ public class ModifySiteActivity extends BaseActivity {
             final boolean saved = ok;
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    showSnackBar(saved ? "二维码已成功保存到下载目录中" : "二维码保存失败");
+                    if (saved) {
+                        showEditorMessage("二维码已成功保存到下载目录中");
+                    } else {
+                        showEditorError("二维码保存失败");
+                    }
                 }
             });
         });
@@ -225,11 +270,11 @@ public class ModifySiteActivity extends BaseActivity {
         if (submitting) return;
         if (newSite == null || newSite.indexUrl == null || newSite.indexUrl.isEmpty()
                 || newSite.indexRule == null) {
-            showSnackBar("规则缺少必要参数，请检查");
+            showEditorError("规则缺少必要参数，请检查");
             return;
         }
         if (newSite.gid == 0) {
-            showSnackBar("请选择一个分类，如无请先创建分类");
+            showEditorError("请选择一个分类，如无请先创建分类");
             return;
         }
 
