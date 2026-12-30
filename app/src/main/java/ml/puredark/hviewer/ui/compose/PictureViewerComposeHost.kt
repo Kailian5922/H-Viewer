@@ -58,12 +58,16 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +76,7 @@ import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Dimension
 import coil3.size.Scale
@@ -95,6 +100,7 @@ object PictureViewerComposeHost {
         fun onToggleHighRes()
         fun onRotateScreen()
         fun onRequestResolvePic(index: Int)
+        fun onRetryPicture(index: Int)
         fun onSavePicture(index: Int)
         fun onSharePicture(index: Int)
         fun onShowInfo(index: Int)
@@ -104,6 +110,9 @@ object PictureViewerComposeHost {
         val pictures = mutableStateListOf<Picture>()
         val resolvedUrls = mutableStateListOf<String>()
         val previousUrls = mutableStateMapOf<Int, String>()
+        val resolvedReferers = mutableStateMapOf<Int, String>()
+        val resolutionFailed = mutableStateMapOf<Int, Boolean>()
+        val retryNonces = mutableStateMapOf<Int, Int>()
         val currentIndex = mutableIntStateOf(0)
         val isVertical = mutableStateOf(false)
         val reverseLayout = mutableStateOf(false)
@@ -156,23 +165,58 @@ object PictureViewerComposeHost {
             pictures.addAll(list)
             resolvedUrls.clear()
             previousUrls.clear()
+            resolvedReferers.clear()
+            resolutionFailed.clear()
+            retryNonces.clear()
             list.forEach { pic ->
                 resolvedUrls.add(bestInitialUrl(pic))
             }
         }
 
-        fun updateResolvedUrl(index: Int, url: String) {
+        @JvmOverloads
+        fun updateResolvedUrl(index: Int, url: String, referer: String? = null) {
             if (index in resolvedUrls.indices) {
                 val cur = resolvedUrls[index]
                 if (cur.isNotEmpty() && cur != url) {
                     previousUrls[index] = cur
                 }
                 resolvedUrls[index] = url
+                if (!referer.isNullOrEmpty()) {
+                    resolvedReferers[index] = referer
+                }
+                resolutionFailed.remove(index)
             }
         }
 
+        fun clearResolvedUrlForRetry(index: Int) {
+            if (index in resolvedUrls.indices) {
+                resolvedUrls[index] = ""
+                previousUrls.remove(index)
+                resolutionFailed.remove(index)
+            }
+        }
+
+        fun markResolutionFailed(index: Int, failed: Boolean) {
+            if (failed) {
+                resolutionFailed[index] = true
+            } else {
+                resolutionFailed.remove(index)
+            }
+        }
+
+        fun bumpRetryNonce(index: Int) {
+            retryNonces[index] = (retryNonces[index] ?: 0) + 1
+        }
+
         fun bestInitialUrl(pic: Picture): String {
-            return pic.pic ?: pic.thumbnail ?: pic.url ?: ""
+            if (!pic.pic.isNullOrEmpty()) {
+                return if (highResEnabled.value && !pic.highRes.isNullOrEmpty()) {
+                    pic.highRes
+                } else {
+                    pic.pic
+                }
+            }
+            return ""
         }
 
         fun attach(initialPos: Int, callbacks: Callbacks) {
@@ -198,6 +242,7 @@ private fun buildPictureImageRequest(
     widthPx: Int,
     heightPx: Int,
     contentScale: ContentScale,
+    retryNonce: Int = 0,
 ): ImageRequest {
     val builder = ImageRequest.Builder(context).data(imageUrl)
     if (widthPx > 0) {
@@ -209,6 +254,11 @@ private fun buildPictureImageRequest(
     }
     if (!placeholderUrl.isNullOrEmpty() && placeholderUrl != imageUrl) {
         builder.placeholderMemoryCacheKey(placeholderUrl)
+    }
+    if (retryNonce > 0) {
+        builder.memoryCacheKeyExtra("retry", retryNonce.toString())
+        builder.memoryCachePolicy(CachePolicy.WRITE_ONLY)
+        builder.diskCachePolicy(CachePolicy.WRITE_ONLY)
     }
     if (!referer.isNullOrEmpty() || defaultHeaders.isNotEmpty()) {
         val headersBuilder = NetworkHeaders.Builder()
@@ -289,24 +339,31 @@ private fun PictureViewerScreen(
     val preloadEnd = (curIdx + preloadPages).coerceAtMost((total - 1).coerceAtLeast(0))
     val preloadStart = (curIdx - 1).coerceAtLeast(0)
     val preloadSnapshot = if (total > 0 && preloadPages > 0) {
-        (preloadStart..preloadEnd).map { it to controller.resolvedUrls.getOrNull(it).orEmpty() }
+        (preloadStart..preloadEnd).map { idx ->
+            val url = if (controller.resolutionFailed[idx] == true) {
+                ""
+            } else {
+                controller.resolvedUrls.getOrNull(idx).orEmpty()
+            }
+            val ref = controller.resolvedReferers[idx] ?: controller.pictures.getOrNull(idx)?.referer
+            Triple(idx, url, ref)
+        }
     } else emptyList()
     LaunchedEffect(curIdx, preloadSnapshot, viewportSize, isVertical, defaultHeaders) {
         if (viewportSize.width <= 0 || preloadSnapshot.isEmpty()) return@LaunchedEffect
         val loader = SingletonImageLoader.get(context)
         val scale = if (isVertical) ContentScale.FillWidth else ContentScale.Fit
-        for ((idx, url) in preloadSnapshot) {
+        for ((idx, url, referer) in preloadSnapshot) {
             if (idx == curIdx || url.isEmpty()) continue
             if (enqueuedPreloads[idx] == url) continue
-            val pic = controller.pictures.getOrNull(idx) ?: continue
             // Wait until page's actual image URL (pic/highRes) is ready if indirected,
-            // or preload directly when url is the picture/thumbnail itself.
+            // or preload directly when url is the picture itself.
             enqueuedPreloads[idx] = url
             loader.enqueue(
                 buildPictureImageRequest(
                     context = context,
                     imageUrl = url,
-                    referer = pic.referer,
+                    referer = referer,
                     defaultHeaders = defaultHeaders,
                     placeholderUrl = null,
                     widthPx = viewportSize.width,
@@ -315,6 +372,13 @@ private fun PictureViewerScreen(
                 ),
             )
         }
+    }
+
+    val triggerRetry: (Int) -> Unit = { idx ->
+        enqueuedPreloads.remove(idx)
+        controller.markResolutionFailed(idx, false)
+        controller.bumpRetryNonce(idx)
+        callbacks.onRetryPicture(idx)
     }
 
     // Volume-key page turns (and any other programmatic jump).
@@ -360,18 +424,24 @@ private fun PictureViewerScreen(
                     contentType = { _, _ -> "picture" },
                 ) { idx, pic ->
                     val url = controller.resolvedUrls.getOrNull(idx).orEmpty()
+                    val referer = controller.resolvedReferers[idx] ?: pic.referer
                     val placeholderUrl = controller.previousUrls[idx] ?: pic.thumbnail
+                    val isFailed = controller.resolutionFailed[idx] == true
+                    val retryNonce = controller.retryNonces[idx] ?: 0
                     LaunchedEffect(idx, url) {
                         callbacks.onRequestResolvePic(idx)
                     }
                     ZoomablePicture(
                         pageKey = idx,
                         imageUrl = url,
-                        referer = pic.referer,
+                        referer = referer,
                         defaultHeaders = defaultHeaders,
                         placeholderUrl = placeholderUrl,
                         viewportSize = viewportSize,
                         contentScale = ContentScale.FillWidth,
+                        isResolutionFailed = isFailed,
+                        retryNonce = retryNonce,
+                        onRetry = { triggerRetry(idx) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .pointerInput(idx) {
@@ -405,18 +475,24 @@ private fun PictureViewerScreen(
                 val logical = if (reverse) (total - 1 - page) else page
                 val pic = controller.pictures.getOrNull(logical)
                 val url = controller.resolvedUrls.getOrNull(logical).orEmpty()
+                val referer = controller.resolvedReferers[logical] ?: pic?.referer
                 val placeholderUrl = controller.previousUrls[logical] ?: pic?.thumbnail
+                val isFailed = controller.resolutionFailed[logical] == true
+                val retryNonce = controller.retryNonces[logical] ?: 0
                 LaunchedEffect(logical, url) {
                     callbacks.onRequestResolvePic(logical)
                 }
                 ZoomablePicture(
                     pageKey = logical,
                     imageUrl = url,
-                    referer = pic?.referer,
+                    referer = referer,
                     defaultHeaders = defaultHeaders,
                     placeholderUrl = placeholderUrl,
                     viewportSize = viewportSize,
                     contentScale = ContentScale.Fit,
+                    isResolutionFailed = isFailed,
+                    retryNonce = retryNonce,
+                    onRetry = { triggerRetry(logical) },
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(logical, reverse) {
@@ -626,6 +702,9 @@ private fun ZoomablePicture(
     placeholderUrl: String?,
     viewportSize: IntSize,
     contentScale: ContentScale,
+    isResolutionFailed: Boolean,
+    retryNonce: Int,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var scale by remember(pageKey) { mutableFloatStateOf(1f) }
@@ -634,8 +713,24 @@ private fun ZoomablePicture(
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var intrinsicSize by remember(pageKey) { mutableStateOf(ComposeSize.Unspecified) }
 
+    LaunchedEffect(retryNonce) {
+        if (retryNonce > 0) {
+            scale = 1f
+            offsetX = 0f
+            offsetY = 0f
+        }
+    }
+
     val context = LocalContext.current
-    val request = remember(imageUrl, referer, defaultHeaders, placeholderUrl, viewportSize, contentScale) {
+    val request = remember(
+        imageUrl,
+        referer,
+        defaultHeaders,
+        placeholderUrl,
+        viewportSize,
+        contentScale,
+        retryNonce,
+    ) {
         if (imageUrl.isEmpty()) {
             null
         } else {
@@ -648,8 +743,17 @@ private fun ZoomablePicture(
                 widthPx = viewportSize.width,
                 heightPx = viewportSize.height,
                 contentScale = contentScale,
+                retryNonce = retryNonce,
             )
         }
+    }
+
+    val stateBoxModifier = if (contentScale == ContentScale.Fit) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .height(260.dp)
     }
 
     Box(
@@ -730,39 +834,157 @@ private fun ZoomablePicture(
             },
         contentAlignment = Alignment.Center,
     ) {
-        SubcomposeAsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = contentScale,
-            onSuccess = { state ->
-                intrinsicSize = state.painter.intrinsicSize
-            },
-            loading = { state ->
-                if (state.painter != null) {
-                    SubcomposeAsyncImageContent()
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp),
-                        contentAlignment = Alignment.Center,
+        if (isResolutionFailed) {
+            PictureErrorRetryBox(
+                modifier = stateBoxModifier,
+                onRetry = onRetry,
+            )
+        } else if (request == null) {
+            Box(
+                modifier = stateBoxModifier,
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        } else {
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = contentScale,
+                onSuccess = { state ->
+                    intrinsicSize = state.painter.intrinsicSize
+                },
+                loading = { state ->
+                    if (state.painter != null) {
+                        SubcomposeAsyncImageContent()
+                    } else {
+                        Box(
+                            modifier = stateBoxModifier,
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+                },
+                error = {
+                    PictureErrorRetryBox(
+                        modifier = stateBoxModifier,
+                        onRetry = onRetry,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offsetX
+                        translationY = offsetY
+                    },
+            )
+        }
+    }
+}
+
+private val PictureErrorIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ErrorOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(11f, 15f)
+            horizontalLineToRelative(2f)
+            verticalLineToRelative(2f)
+            horizontalLineToRelative(-2f)
+            close()
+            moveTo(11f, 7f)
+            horizontalLineToRelative(2f)
+            verticalLineToRelative(6f)
+            horizontalLineToRelative(-2f)
+            close()
+            moveTo(11.99f, 2f)
+            curveTo(6.47f, 2f, 2f, 6.48f, 2f, 12f)
+            reflectiveCurveToRelative(4.47f, 10f, 9.99f, 10f)
+            curveTo(17.52f, 22f, 22f, 17.52f, 22f, 12f)
+            reflectiveCurveTo(17.52f, 2f, 11.99f, 2f)
+            close()
+            moveTo(12f, 20f)
+            curveToRelative(-4.42f, 0f, -8f, -3.58f, -8f, -8f)
+            reflectiveCurveToRelative(3.58f, -8f, 8f, -8f)
+            reflectiveCurveToRelative(8f, 3.58f, 8f, 8f)
+            reflectiveCurveToRelative(-3.58f, 8f, -8f, 8f)
+            close()
+        }
+    }.build()
+}
+
+@Composable
+private fun PictureErrorRetryBox(
+    modifier: Modifier,
+    onRetry: () -> Unit,
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White.copy(alpha = 0.08f),
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onRetry),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = PictureErrorIcon,
+                    contentDescription = "加载失败",
+                    tint = Color(0xFFFF8A80),
+                    modifier = Modifier.size(36.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "加载失败，点击重试",
+                    color = Color.White.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.14f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CircularProgressIndicator(
-                            color = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(30.dp),
+                        Icon(
+                            imageVector = HViewerIcons.Refresh,
+                            contentDescription = "重试",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "重试",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
                         )
                     }
                 }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offsetX
-                    translationY = offsetY
-                },
-        )
+            }
+        }
     }
 }
 
