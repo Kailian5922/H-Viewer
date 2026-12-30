@@ -63,7 +63,7 @@ fun LiquidSwitch(
     val thumbOnColor = MaterialTheme.colorScheme.onPrimary
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val dragWidth = with(density) { 36f.dp.toPx() }
+    val dragWidth = with(density) { 20f.dp.toPx() }
     val animationScope = rememberCoroutineScope()
     // The drag callbacks below are remembered once; read the latest
     // checked/callback through updated state so a tap never toggles
@@ -133,14 +133,14 @@ fun LiquidSwitch(
                 .drawBehind {
                     drawRect(lerp(trackColor, accentColor, dampedDragAnimation.value))
                 }
-                .size(64f.dp, 28f.dp),
+                .size(52f.dp, 32f.dp),
         )
         // Solid round thumb (stretches only while dragging); liquid feel
         // comes from press swell + velocity stretch.
         Box(
             Modifier
                 .graphicsLayer {
-                    val padding = 2f.dp.toPx()
+                    val padding = 4f.dp.toPx()
                     translationX = if (isLtr) {
                         lerp(padding, padding + dragWidth, dampedDragAnimation.value)
                     } else {
