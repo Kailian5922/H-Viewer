@@ -739,9 +739,12 @@ public class DownloadTaskActivity extends BaseActivity {
                     });
                     posted = true;
                 } else {
-                    // Auto-classify into a group named after the site category.
-                    String category = FavouriteHolder.siteCategoryTitle(getApplicationContext(), target.site);
-                    CollectionGroup group = favouriteHolder.getOrCreateGroupByTitle(category);
+                    // Auto-classify into a group named after the site category
+                    // (settings switch, default on); off = pick a group manually.
+                    CollectionGroup group = FavouriteHolder.isAutoClassifyEnabled(getApplicationContext())
+                            ? favouriteHolder.getOrCreateGroupByTitle(
+                                    FavouriteHolder.siteCategoryTitle(getApplicationContext(), target.site))
+                            : null;
                     if (group != null) {
                         posted = persistFavouriteToGroupOnDb(target,
                                 new LocalCollection(target, target.site), checkTarget, group.gid, group.title);

@@ -200,6 +200,8 @@ object SettingsMainHost {
                 webDavUser = webDavPrefs.getString("user", "") ?: "",
                 restoreStrategyIndex = webDavPrefs.getInt("strategy", 0),
                 errorPrompt = !ml.puredark.hviewer.helpers.AppLog.isErrorPromptMuted(activity),
+                favouriteAutoClassify = prefs.getBoolean(
+                    SettingFragment.KEY_PREF_FAVOURITE_AUTO_CLASSIFY, true),
             )
         }
 

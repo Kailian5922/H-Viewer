@@ -57,6 +57,7 @@ data class SettingsMainUiState(
     val webDavUser: String = "",
     val restoreStrategyIndex: Int = 0,
     val errorPrompt: Boolean = true,
+    val favouriteAutoClassify: Boolean = true,
 )
 
 interface SettingsMainCallbacks {
@@ -226,17 +227,24 @@ fun SettingsMainScreen(
         )
 
         SectionLabel("收藏夹")
+        SettingsSwitchRow(
+            title = "收藏自动按站点分类",
+            summary = "收藏时自动归入站点所属分类的收藏夹；关闭后每次手动选择分组",
+            checked = state.favouriteAutoClassify,
+            onCheckedChange = { callbacks.onToggleBool("pref_favourite_auto_classify", it) },
+            shape = segmentedCardShape(0, 3),
+        )
         SettingsRow(
             title = "导出收藏夹",
             summary = "备份所有收藏分组与条目至下载目录",
             onClick = { showExportFavDialog = true },
-            shape = segmentedCardShape(0, 2),
+            shape = segmentedCardShape(1, 3),
         )
         SettingsRow(
             title = "导入收藏夹",
             summary = "从下载目录读取并合并收藏夹备份",
             onClick = { showImportFavDialog = true },
-            shape = segmentedCardShape(1, 2),
+            shape = segmentedCardShape(2, 3),
         )
 
         SectionLabel("缓存")

@@ -18,6 +18,8 @@ import ml.puredark.hviewer.beans.CollectionGroup;
 import ml.puredark.hviewer.beans.LocalCollection;
 import ml.puredark.hviewer.beans.Site;
 import ml.puredark.hviewer.beans.SiteGroup;
+import ml.puredark.hviewer.ui.fragments.SettingFragment;
+import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 
 /**
  * Created by PureDark on 2016/8/12.
@@ -241,6 +243,18 @@ public class FavouriteHolder {
         } finally {
             cursor.close();
         }
+    }
+
+    /**
+     * Whether favourites auto-classify by site category (settings switch,
+     * default on). When off, favouriting asks for a group as before and
+     * old favourites are not migrated.
+     */
+    public static boolean isAutoClassifyEnabled(Context context) {
+        if (context == null) return true;
+        Object value = SharedPreferencesUtil.getData(context,
+                SettingFragment.KEY_PREF_FAVOURITE_AUTO_CLASSIFY, true);
+        return !(value instanceof Boolean) || (Boolean) value;
     }
 
     /** Favourite group named after a site category, created on first use. */

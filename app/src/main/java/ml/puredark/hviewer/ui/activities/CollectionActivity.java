@@ -1014,9 +1014,12 @@ public class CollectionActivity extends BaseActivity {
                     });
                     posted = true;
                 } else {
-                    // Auto-classify into a group named after the site category.
-                    String category = FavouriteHolder.siteCategoryTitle(getApplicationContext(), site);
-                    CollectionGroup group = favouriteHolder.getOrCreateGroupByTitle(category);
+                    // Auto-classify into a group named after the site category
+                    // (settings switch, default on); off = pick a group manually.
+                    CollectionGroup group = FavouriteHolder.isAutoClassifyEnabled(getApplicationContext())
+                            ? favouriteHolder.getOrCreateGroupByTitle(
+                                    FavouriteHolder.siteCategoryTitle(getApplicationContext(), site))
+                            : null;
                     if (group != null) {
                         posted = persistFavouriteToGroupOnDb(createFavSnapshot(), checkTarget, group.gid, group.title);
                     } else {

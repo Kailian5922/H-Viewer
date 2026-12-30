@@ -61,6 +61,7 @@ public class SettingFragment extends PreferenceFragment {
     public static final String KEY_PREF_DOWNLOAD_PATH = "pref_download_path";
     public static final String KEY_PREF_DOWNLOAD_IMPORT = "pref_download_import";
 
+    public static final String KEY_PREF_FAVOURITE_AUTO_CLASSIFY = "pref_favourite_auto_classify";
     public static final String KEY_PREF_FAVOURITE_EXPORT = "pref_favourite_export";
     public static final String KEY_PREF_FAVOURITE_IMPORT = "pref_favourite_import";
 
