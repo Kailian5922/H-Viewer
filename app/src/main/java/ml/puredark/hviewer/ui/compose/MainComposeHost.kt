@@ -165,6 +165,7 @@ object MainComposeHost {
         fun onLoadMore()
         fun onJumpToPage(page: Int)
         fun onSearch(keyword: String)
+        fun onOpenSiteSearch()
         fun onOpenMultiSearch()
         fun onToggleGrid()
         fun onOpenFavourite()
@@ -679,13 +680,13 @@ private fun MainScreen(
             floatingActionButton = {
                 FloatingActionButton(
                     modifier = Modifier.popEnter(),
-                    onClick = { callbacks.onOpenMultiSearch() },
+                    onClick = { callbacks.onOpenSiteSearch() },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ) {
                     Icon(
                         imageVector = HViewerIcons.Search,
-                        contentDescription = "聚合搜索",
+                        contentDescription = "本站搜索",
                     )
                 }
             },

@@ -12,8 +12,10 @@ import androidx.core.util.Pair;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,6 +41,10 @@ public class MultiSearchActivity extends BaseActivity {
 
     public static final String EXTRA_KEYWORD = "keyword";
     public static final String EXTRA_SID = "sid";
+    /** FAB entry: default-select only the current site. */
+    public static final String EXTRA_SINGLE = "single";
+    /** Overflow-menu entry: default-select every searchable site in the current site's group. */
+    public static final String EXTRA_GROUP = "group";
     private static final String PREF_SELECTED = "pica_search_selected_sids";
     private static final String PREF_SORT = "pica_search_sort";
     private static final String[][] SORTS = {
@@ -57,7 +63,9 @@ public class MultiSearchActivity extends BaseActivity {
     private final ExecutorService parseExecutor = Executors.newFixedThreadPool(4);
 
     private final List<Site> allSites = new ArrayList<>();
+    private final Map<Integer, String> groupTitleBySid = new HashMap<>();
     private final Set<Integer> selectedSids = new HashSet<>();
+    private boolean singleMode = false;
     private int selectedSort = 0;
     private boolean sitesLoaded = false;
     private String pendingKeyword = null;
@@ -94,7 +102,8 @@ public class MultiSearchActivity extends BaseActivity {
             public void onToggleSite(int sid) {
                 if (selectedSids.contains(sid)) selectedSids.remove(sid);
                 else selectedSids.add(sid);
-                saveSelection();
+                // Single-site entry must not overwrite the saved multi-source selection.
+                if (!singleMode) saveSelection();
                 composeController.setSelectedSids(selectedSids);
                 syncSortUi();
             }
@@ -152,6 +161,8 @@ public class MultiSearchActivity extends BaseActivity {
     private void initFilterPanel() {
         final String saved = (String) SharedPreferencesUtil.getData(this, PREF_SELECTED, "");
         final int extraSid = getIntent().getIntExtra(EXTRA_SID, -1);
+        singleMode = getIntent().getBooleanExtra(EXTRA_SINGLE, false);
+        final boolean groupMode = getIntent().getBooleanExtra(EXTRA_GROUP, false);
         int sort = 0;
         Object sortObj = SharedPreferencesUtil.getData(this, PREF_SORT, 0);
         if (sortObj instanceof Integer) {
@@ -171,7 +182,31 @@ public class MultiSearchActivity extends BaseActivity {
                 skippedJsSites = skipped[0];
 
                 selectedSids.clear();
-                if (saved != null && !saved.isEmpty()) {
+                Site current = null;
+                for (Site site : allSites) {
+                    if (site.sid == extraSid) {
+                        current = site;
+                        break;
+                    }
+                }
+                if (singleMode && current != null) {
+                    // FAB: single-source search on the current site.
+                    selectedSids.add(current.sid);
+                } else if (groupMode && current != null) {
+                    // Overflow menu: multi-source over the current site's whole group.
+                    String groupTitle = groupTitleBySid.get(current.sid);
+                    if (groupTitle != null && !groupTitle.trim().isEmpty()
+                            && !"未分类".equals(groupTitle.trim())) {
+                        for (Site site : allSites) {
+                            if (site.gid == current.gid
+                                    && groupTitle.equals(groupTitleBySid.get(site.sid))) {
+                                selectedSids.add(site.sid);
+                            }
+                        }
+                    }
+                    if (selectedSids.isEmpty()) selectedSids.add(current.sid);
+                }
+                if (selectedSids.isEmpty() && saved != null && !saved.isEmpty()) {
                     for (String part : saved.split(",")) {
                         try {
                             selectedSids.add(Integer.parseInt(part.trim()));
@@ -273,6 +308,9 @@ public class MultiSearchActivity extends BaseActivity {
                     if (!seen.add(site.title + "|" + site.searchUrl)) continue;
                     if (site.flag != null)
                         site.flag = site.flag.replace(Site.FLAG_PRELOAD_GALLERY, "");
+                    if (group.first != null) {
+                        groupTitleBySid.put(site.sid, group.first.title);
+                    }
                     sites.add(site);
                 }
             }

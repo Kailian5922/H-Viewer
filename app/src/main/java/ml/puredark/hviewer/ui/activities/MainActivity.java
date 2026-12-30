@@ -692,9 +692,18 @@ public class MainActivity extends BaseActivity {
             }
 
             @Override
+            public void onOpenSiteSearch() {
+                Intent intent = new Intent(MainActivity.this, MultiSearchActivity.class);
+                if (currSite != null) intent.putExtra(MultiSearchActivity.EXTRA_SID, currSite.sid);
+                intent.putExtra(MultiSearchActivity.EXTRA_SINGLE, true);
+                startActivity(intent);
+            }
+
+            @Override
             public void onOpenMultiSearch() {
                 Intent intent = new Intent(MainActivity.this, MultiSearchActivity.class);
                 if (currSite != null) intent.putExtra(MultiSearchActivity.EXTRA_SID, currSite.sid);
+                intent.putExtra(MultiSearchActivity.EXTRA_GROUP, true);
                 startActivity(intent);
             }
 
