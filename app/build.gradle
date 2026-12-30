@@ -49,8 +49,8 @@ android {
     }
 
     defaultConfig {
-        applicationId "ml.puredark.hviewer.embed"
-        resValue "string", "app_name", "H-Viewer Embed"
+        applicationId "io.github.kailian5922.hviewer"
+        resValue "string", "app_name", "H-Viewer"
         minSdk 24
         targetSdk 36
         versionCode 107
