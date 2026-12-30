@@ -539,7 +539,7 @@ public class CollectionActivity extends BaseActivity {
                             mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
                                     + quotedUrl + ", " + page + ", " + generation + ");");
                         };
-                        mainHandler.postDelayed(jsFinishRunnable, 1000);
+                        mainHandler.postDelayed(jsFinishRunnable, 2500); // rule js may fetch video source async
                     } else {
                         delivered[0] = true;
                         mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
