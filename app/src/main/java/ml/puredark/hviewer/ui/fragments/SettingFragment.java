@@ -350,7 +350,7 @@ public class SettingFragment extends PreferenceFragment {
         info.addView(metaTv, metaLp);
         root.addView(info);
 
-        TextView nodeRow = makeSheetRow("选择节点", "按地区分组，点按切换");
+        TextView nodeRow = makeSheetRow("选择节点", "按地区折叠分组，点按切换");
         root.addView((View) nodeRow.getTag());
         ((View) nodeRow.getTag()).setOnClickListener(v -> {
             sheet.dismiss();
@@ -433,17 +433,9 @@ public class SettingFragment extends PreferenceFragment {
             return;
         }
         ioExecutor.execute(() -> {
-            org.json.JSONArray allNodes = vless.nodes();
-            java.util.Map<String, Integer> countMap = new java.util.HashMap<>();
-            for (int i = 0; i < allNodes.length(); i++) {
-                org.json.JSONObject n = allNodes.optJSONObject(i);
-                if (n == null) continue;
-                String sub = n.optString("sub", "");
-                if (!sub.isEmpty()) {
-                    Integer c = countMap.get(sub);
-                    countMap.put(sub, c == null ? 1 : c + 1);
-                }
-            }
+            // Nodes carry a hashed source tag, not the subscription URL,
+            // so count through VlessManager (it maps URL -> tag, and
+            // attributes untagged legacy nodes to the legacy subscription).
             final CharSequence[] entries = new CharSequence[urls.size() + 1];
             entries[0] = "更新全部订阅（" + urls.size() + " 个）";
             for (int i = 0; i < urls.size(); i++) {
@@ -454,8 +446,7 @@ public class SettingFragment extends PreferenceFragment {
                 } catch (Exception e) {
                     host = "订阅";
                 }
-                Integer cnt = countMap.get(u);
-                entries[i + 1] = host + " · " + (cnt != null ? cnt : 0) + " 个节点";
+                entries[i + 1] = host + " · " + vless.nodeCountForSub(u) + " 个节点";
             }
             if (activity == null) return;
             activity.runOnUiThread(() -> {
@@ -535,7 +526,8 @@ public class SettingFragment extends PreferenceFragment {
 
     /**
      * Node picker: list shows immediately (tap to select, no waiting for
-     * speed test), grouped by region parsed from node names; latencies
+     * speed test), grouped by region parsed from node names (collapsible, only the
+     * selected node's region starts expanded); latencies
      * refresh asynchronously in place.
      */
     private void showVlessNodePicker() {
@@ -604,16 +596,32 @@ public class SettingFragment extends PreferenceFragment {
         final java.util.List<TextView> groupFastest = new ArrayList<>();
         final java.util.List<java.util.List<Integer>> groupIdx = new ArrayList<>();
 
-        int gi = 0;
+        // Region groups are collapsible so hundreds of nodes stay
+        // scannable: only the group holding the selected node starts
+        // expanded, rows are built lazily on first expand.
+        final int selectedIdx = vless.selectedIndex();
+        int nonEmptyGroups = 0;
+        for (java.util.List<Integer> v : groups.values())
+            if (!v.isEmpty()) nonEmptyGroups++;
         for (java.util.Map.Entry<String, java.util.List<Integer>> e : groups.entrySet()) {
-            if (e.getValue().isEmpty()) { gi++; continue; }
-            groupIdx.add(e.getValue());
+            final java.util.List<Integer> idxs = e.getValue();
+            if (idxs.isEmpty()) continue;
+            groupIdx.add(idxs);
+            final boolean startExpanded = nonEmptyGroups == 1 || idxs.contains(selectedIdx);
             android.widget.LinearLayout gh = new android.widget.LinearLayout(activity);
             gh.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             gh.setGravity(android.view.Gravity.CENTER_VERTICAL);
             gh.setPadding((int) (4 * d), (int) (14 * d), (int) (4 * d), (int) (6 * d));
+            gh.setClickable(true);
+            gh.setFocusable(true);
+            PreferenceCardHelper.attachPressFeedback(gh);
+            final TextView arrow = new TextView(activity);
+            arrow.setText(startExpanded ? "\u25be " : "\u25b8 ");
+            arrow.setTextSize(13);
+            arrow.setTextColor(variant);
+            gh.addView(arrow);
             TextView gt = new TextView(activity);
-            gt.setText(e.getKey() + "节点 · " + e.getValue().size());
+            gt.setText(e.getKey() + "节点 · " + idxs.size());
             gt.setTextSize(13);
             gt.setTextColor(variant);
             gt.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
@@ -627,57 +635,73 @@ public class SettingFragment extends PreferenceFragment {
             groupFastest.add(gf);
             list.addView(gh);
 
-            for (final int idx : e.getValue()) {
-                org.json.JSONObject node = nodes.optJSONObject(idx);
-                boolean selected = idx == vless.selectedIndex();
-                android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
-                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                row.setBackgroundResource(selected
-                        ? R.drawable.bg_openui_row_selected : R.drawable.bg_openui_row);
-                row.setPadding((int) (16 * d), (int) (13 * d), (int) (16 * d), (int) (13 * d));
-                row.setClickable(true);
-                row.setFocusable(true);
-                PreferenceCardHelper.attachPressFeedback(row);
-                TextView nameTv = new TextView(activity);
-                String nm = node.optString("name", "节点" + idx);
-                if (node.optBoolean("reality")) nm += " · REALITY";
-                nameTv.setText(nm);
-                nameTv.setTextSize(15);
-                nameTv.setTextColor(selected ? selectedColor : onSurface);
-                nameTv.setSingleLine(true);
-                nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                row.addView(nameTv, new android.widget.LinearLayout.LayoutParams(
-                        0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView latTv = new TextView(activity);
-                latTv.setTextSize(13);
-                latTv.setTextColor(variant);
-                latTv.setText(lat[idx] >= 0 ? lat[idx] + " ms" : "—");
-                row.addView(latTv);
-                latViews[idx] = latTv;
-                if (selected) {
-                    android.widget.ImageView check = new android.widget.ImageView(activity);
-                    check.setImageResource(R.drawable.ic_m3_check);
-                    android.widget.LinearLayout.LayoutParams clp =
+            final android.widget.LinearLayout rowsBox =
+                    new android.widget.LinearLayout(activity);
+            rowsBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+            list.addView(rowsBox);
+            final boolean[] built = {false};
+            final Runnable buildRows = () -> {
+                if (built[0]) return;
+                built[0] = true;
+                for (final int idx : idxs) {
+                    org.json.JSONObject node = nodes.optJSONObject(idx);
+                    boolean selected = idx == selectedIdx;
+                    android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
+                    row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                    row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    row.setBackgroundResource(selected
+                            ? R.drawable.bg_openui_row_selected : R.drawable.bg_openui_row);
+                    row.setPadding((int) (16 * d), (int) (13 * d), (int) (16 * d), (int) (13 * d));
+                    row.setClickable(true);
+                    row.setFocusable(true);
+                    PreferenceCardHelper.attachPressFeedback(row);
+                    TextView nameTv = new TextView(activity);
+                    String nm = node.optString("name", "节点" + idx);
+                    if (node.optBoolean("reality")) nm += " · REALITY";
+                    nameTv.setText(nm);
+                    nameTv.setTextSize(15);
+                    nameTv.setTextColor(selected ? selectedColor : onSurface);
+                    nameTv.setSingleLine(true);
+                    nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(nameTv, new android.widget.LinearLayout.LayoutParams(
+                            0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    TextView latTv = new TextView(activity);
+                    latTv.setTextSize(13);
+                    latTv.setTextColor(variant);
+                    latTv.setText(lat[idx] >= 0 ? lat[idx] + " ms" : "—");
+                    row.addView(latTv);
+                    latViews[idx] = latTv;
+                    if (selected) {
+                        android.widget.ImageView check = new android.widget.ImageView(activity);
+                        check.setImageResource(R.drawable.ic_m3_check);
+                        android.widget.LinearLayout.LayoutParams clp =
+                                new android.widget.LinearLayout.LayoutParams(
+                                        (int) (20 * d), (int) (20 * d));
+                        clp.leftMargin = (int) (8 * d);
+                        row.addView(check, clp);
+                    }
+                    row.setOnClickListener(v -> {
+                        dialog.dismiss();
+                        vless.selectNode(idx);
+                        if (!vless.isEnabledPref()) vless.setEnabled(true);
+                        refreshWarpPrefs();
+                    });
+                    android.widget.LinearLayout.LayoutParams lp =
                             new android.widget.LinearLayout.LayoutParams(
-                                    (int) (20 * d), (int) (20 * d));
-                    clp.leftMargin = (int) (8 * d);
-                    row.addView(check, clp);
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.bottomMargin = (int) (6 * d);
+                    rowsBox.addView(row, lp);
                 }
-                row.setOnClickListener(v -> {
-                    dialog.dismiss();
-                    vless.selectNode(idx);
-                    if (!vless.isEnabledPref()) vless.setEnabled(true);
-                    refreshWarpPrefs();
-                });
-                android.widget.LinearLayout.LayoutParams lp =
-                        new android.widget.LinearLayout.LayoutParams(
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.bottomMargin = (int) (6 * d);
-                list.addView(row, lp);
-            }
-            gi++;
+            };
+            if (startExpanded) buildRows.run();
+            else rowsBox.setVisibility(View.GONE);
+            gh.setOnClickListener(v -> {
+                boolean expand = rowsBox.getVisibility() != View.VISIBLE;
+                if (expand) buildRows.run();
+                rowsBox.setVisibility(expand ? View.VISIBLE : View.GONE);
+                arrow.setText(expand ? "\u25be " : "\u25b8 ");
+            });
         }
 
         final Runnable updateGroupFastest = () -> {
