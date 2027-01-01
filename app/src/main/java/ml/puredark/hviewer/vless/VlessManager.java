@@ -256,19 +256,40 @@ public final class VlessManager {
         return c;
     }
 
+    /** Count nodes for each subscription URL in a single pass over the node list. */
+    public synchronized java.util.Map<String, Integer> nodeCountsBySub(List<String> urls) {
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        if (urls == null || urls.isEmpty()) return counts;
+        java.util.Map<String, String> idToUrl = new java.util.HashMap<>();
+        for (String u : urls) {
+            if (u == null) continue;
+            counts.put(u, 0);
+            idToUrl.put(sourceId(u), u);
+        }
+        JSONArray all = nodes();
+        for (int i = 0; i < all.length(); i++) {
+            String src = effectiveSource(all.optJSONObject(i));
+            String url = idToUrl.get(src);
+            if (url != null) {
+                counts.put(url, counts.get(url) + 1);
+            }
+        }
+        return counts;
+    }
+
     /**
      * Parse subscription text (clash YAML / base64 / share links) and merge
      * it into the node list: nodes from other subscriptions (or pasted
      * nodes) are kept, this source's old nodes are replaced, duplicates
      * across sources are dropped, and the current selection is preserved
      * when its node survives. Returns the number of nodes this source
-     * contributed.
+     * contributed (>= 0 on parse success), or -1 if no nodes were parsed.
      */
     public synchronized int importNodes(String text, String subUrl) {
         JSONArray parsed = parseNodes(text);
         if (parsed.length() == 0) {
             log("import failed parsed=0");
-            return 0;
+            return -1;
         }
         String source = subUrl != null ? sourceId(subUrl) : SOURCE_PASTE;
         String selectedIdentity = nodeIdentity(selectedNode());
@@ -278,7 +299,13 @@ public final class VlessManager {
         JSONArray existing = nodes();
         for (int i = 0; i < existing.length(); i++) {
             JSONObject n = existing.optJSONObject(i);
-            if (n == null || source.equals(effectiveSource(n))) continue;
+            if (n == null) continue;
+            String eff = effectiveSource(n);
+            if (source.equals(eff)) continue;
+            // Stamp explicit source onto untagged legacy nodes before KEY_SUB_URL changes.
+            if (n.optString(NODE_SOURCE, "").isEmpty() && !eff.isEmpty()) {
+                try { n.put(NODE_SOURCE, eff); } catch (Exception ignored) {}
+            }
             if (seen.add(nodeIdentity(n))) merged.put(n);
         }
         int contributed = 0;
@@ -325,8 +352,16 @@ public final class VlessManager {
         for (int i = 0; i < existing.length(); i++) {
             JSONObject n = existing.optJSONObject(i);
             if (n == null) continue;
-            if (id.equals(effectiveSource(n))) removed++;
-            else kept.put(n);
+            String eff = effectiveSource(n);
+            if (id.equals(eff)) {
+                removed++;
+            } else {
+                // Stamp explicit source onto untagged legacy nodes before KEY_SUB_URL changes.
+                if (n.optString(NODE_SOURCE, "").isEmpty() && !eff.isEmpty()) {
+                    try { n.put(NODE_SOURCE, eff); } catch (Exception ignored) {}
+                }
+                kept.put(n);
+            }
         }
         List<String> urls = getSubUrls();
         urls.remove(url.trim());
@@ -337,16 +372,20 @@ public final class VlessManager {
                 break;
             }
         }
-        prefs().edit()
+        boolean wasEnabled = isEnabledPref();
+        SharedPreferences.Editor ed = prefs().edit()
                 .putString(KEY_NODES, kept.toString())
                 .putInt(KEY_SELECTED, newSelected)
                 .putString(KEY_SUB_URLS, new JSONArray(urls).toString())
                 .putString(KEY_SUB_URL, urls.isEmpty() ? "" : urls.get(urls.size() - 1))
-                .putString("latencies", "[]")
-                .apply();
+                .putString("latencies", "[]");
+        if (kept.length() == 0) {
+            ed.putBoolean(KEY_ENABLED, false);
+        }
+        ed.apply();
         log("subscription removed nodes=" + removed + " total=" + kept.length()
                 + " subs=" + urls.size());
-        if (isEnabledPref()) {
+        if (wasEnabled) {
             stopInternal();
             if (kept.length() > 0) start();
         }
@@ -441,9 +480,8 @@ public final class VlessManager {
                     msg = "订阅拉取失败：HTTP " + code;
                 } else {
                     int count = importNodes(body, url);
-                    // count==0 can still mean success when every node was
-                    // already provided by another subscription.
-                    msg = (count > 0 || getSubUrls().contains(url.trim())) ? null
+                    // count >= 0 means nodes were parsed (0 if all were duplicates of existing subs).
+                    msg = (count >= 0) ? null
                             : "订阅里没解析到节点（" + sniffFormat(body) + "）";
                 }
             } catch (Exception e) {
@@ -516,10 +554,10 @@ public final class VlessManager {
 
         for (String raw : blocks) {
             String b = raw;
-            // flow style: {name: x, type: vless, ...} -> one key per line
+            // flow style: {name: x, type: vless, ws-opts: {path: "/a,b"}} -> one key per line
             String trimmed = b.trim();
             if (trimmed.startsWith("{")) {
-                b = trimmed.replaceAll("^\\{|\\}$", "").replace(", ", "\n");
+                b = flattenFlowYaml(trimmed);
             }
             String type = yamlVal(b, "type");
             if (!"vless".equals(type) && !"trojan".equals(type)) continue;
@@ -556,6 +594,40 @@ public final class VlessManager {
                 out.put(n);
             } catch (Exception ignored) {}
         }
+    }
+
+    /** Flatten inline Clash flow YAML into newline-separated key/value lines without breaking quoted values. */
+    private static String flattenFlowYaml(String raw) {
+        StringBuilder sb = new StringBuilder(raw.length() + 16);
+        char quote = 0;
+        boolean escape = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (escape) {
+                sb.append(c);
+                escape = false;
+                continue;
+            }
+            if (quote != 0) {
+                if (c == '\\' && quote == '"') {
+                    sb.append(c);
+                    escape = true;
+                } else {
+                    if (c == quote) quote = 0;
+                    sb.append(c);
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+                sb.append(c);
+            } else if (c == '{' || c == '}' || c == ',') {
+                sb.append('\n');
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /** Region label parsed from node name, for grouped picker display. */
@@ -631,6 +703,9 @@ public final class VlessManager {
             String hostPort = rest.substring(at + 1);
             int colon = hostPort.lastIndexOf(':');
             String server = hostPort.substring(0, colon);
+            if (server.startsWith("[") && server.endsWith("]") && server.length() > 2) {
+                server = server.substring(1, server.length() - 1);
+            }
             int port = Integer.parseInt(hostPort.substring(colon + 1).replace("/", ""));
             java.util.Map<String, String> p = new java.util.HashMap<>();
             for (String kv : query.split("&")) {
@@ -697,8 +772,21 @@ public final class VlessManager {
         }
     }
 
+    public void cancelPing() {
+        pingBatchSeq.incrementAndGet();
+        ExecutorService prev = activePingPool;
+        activePingPool = null;
+        if (prev != null) {
+            try { prev.shutdownNow(); } catch (Throwable ignored) {}
+        }
+    }
+
     public void pingAll(final LatencyCallback cb) {
-        final JSONArray nodes = nodes();
+        pingAll(nodes(), cb);
+    }
+
+    public void pingAll(final JSONArray snapshot, final LatencyCallback cb) {
+        final JSONArray nodes = snapshot != null ? snapshot : nodes();
         final int total = nodes.length();
         final int batch = pingBatchSeq.incrementAndGet();
         ExecutorService prev = activePingPool;
@@ -751,7 +839,9 @@ public final class VlessManager {
                     if (pingBatchSeq.get() == batch) {
                         final long measured = ms;
                         if (pingDone.incrementAndGet() == total) {
-                            saveLatencies(batchResults);
+                            if (nodes().length() == total) {
+                                saveLatencies(batchResults);
+                            }
                             log("ping done nodes=" + total
                                     + " responded=" + pingOk.get()
                                     + (pingOk.get() > 0
@@ -838,14 +928,20 @@ public final class VlessManager {
 
     // ---------- process ----------
 
-    public synchronized void setEnabled(boolean enabled) {
-        prefs().edit().putBoolean(KEY_ENABLED, enabled)
-                .putString(KEY_MODE, "vless").apply();
+    public void setEnabled(boolean enabled) {
         if (enabled) {
+            // Disable peer proxy outside synchronized(this) to avoid AB-BA lock inversion
+            // with WarpManager.setEnabled(true).
             WarpManager.get(context).setEnabled(false);
-            start();
-        } else {
-            stopInternal();
+        }
+        synchronized (this) {
+            prefs().edit().putBoolean(KEY_ENABLED, enabled)
+                    .putString(KEY_MODE, "vless").apply();
+            if (enabled) {
+                start();
+            } else {
+                stopInternal();
+            }
         }
     }
 
@@ -1196,16 +1292,30 @@ public final class VlessManager {
                 }
             }
             WebViewProxy.apply(resolvedPort);
+            boolean stale = false;
+            int replacementPort = -1;
             synchronized (this) {
                 if (gen != generation) {
+                    stale = true;
                     try { p.getOutputStream().close(); } catch (Exception ignored) {}
                     try { p.destroy(); } catch (Exception ignored) {}
-                    return;
+                    if (isRunning() && socksPort > 0) {
+                        replacementPort = socksPort;
+                    }
+                } else {
+                    connectedAtMs = System.currentTimeMillis();
+                    HViewerHttpClient.evictConnections();
+                    log("connected node=" + node.optString("name") + " socks=127.0.0.1:" + resolvedPort);
+                    setState(State.ON, "已连接 · " + node.optString("name"));
                 }
-                connectedAtMs = System.currentTimeMillis();
-                HViewerHttpClient.evictConnections();
-                log("connected node=" + node.optString("name") + " socks=127.0.0.1:" + resolvedPort);
-                setState(State.ON, "已连接 · " + node.optString("name"));
+            }
+            if (stale) {
+                if (replacementPort > 0) {
+                    WebViewProxy.apply(replacementPort);
+                } else if (!WarpManager.get(context).isRunning()) {
+                    WebViewProxy.clear();
+                }
+                return;
             }
             refreshExitIp(gen);
             long ms = pingNode(node);

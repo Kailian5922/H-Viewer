@@ -96,12 +96,15 @@ public class FileType {
 
     //获取文件头信息
     public static String getFileHeader(byte[] src, int length) {
-        String value;
-        byte[] b = new byte[length];
-        System.arraycopy(src, 0, b, 0, length);
-        value = bytesToHexString(b);
-        Log.d("FileType", value);
-        return value;
+        if (src == null || src.length == 0 || length <= 0) {
+            return "";
+        }
+        int copyLen = Math.min(src.length, length);
+        byte[] b = new byte[copyLen];
+        System.arraycopy(src, 0, b, 0, copyLen);
+        String value = bytesToHexString(b);
+        Log.d("FileType", value != null ? value : "");
+        return value != null ? value : "";
     }
 
     //获取文件头信息

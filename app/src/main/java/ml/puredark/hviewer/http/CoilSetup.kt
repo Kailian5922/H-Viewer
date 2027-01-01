@@ -81,19 +81,29 @@ object CoilSetup {
         }
     }
 
+    /** 从 Coil 磁盘缓存直接读取已缓存图片字节（命中时避免保存/分享重复走网络）。 */
+    @JvmStatic
+    fun readDiskCachedBytes(context: Context, url: String): ByteArray? {
+        return try {
+            val diskCache = SingletonImageLoader.get(context).diskCache ?: return null
+            diskCache.openSnapshot(url)?.use { snapshot ->
+                val file = snapshot.data.toFile()
+                if (file.isFile && file.length() > 0L) file.readBytes() else null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun build(context: Context): ImageLoader {
-        // Coil-only wrapper sharing the exact same Dispatcher/ConnectionPool/Dns/ProxySelector,
-        // normalizing restrictive image cache headers so 200 image responses hit disk cache cleanly.
-        val coilClient = getImageClient(context).newBuilder()
-            .addNetworkInterceptor(coilCacheHeaderNormalizer())
-            .build()
+        val imageClient = getImageClient(context)
 
         val cacheMb = (SharedPreferencesUtil.getData(
             context, SettingFragment.KEY_PREF_CACHE_SIZE, 300
         ) as? Int) ?: 300
         val cacheDir = File(getDiskCacheDir(context), "coil_image_cache")
 
-        return ImageLoader.Builder(context)
+        val builder = ImageLoader.Builder(context)
             .eventListener(object : EventListener() {
                 override fun onError(request: ImageRequest, result: ErrorResult) {
                     val data = request.data
@@ -115,7 +125,7 @@ object CoilSetup {
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
-                        callFactory = { coilClient },
+                        callFactory = { imageClient },
                         cacheStrategy = { imageDiskCacheStrategy },
                     )
                 )
@@ -126,20 +136,30 @@ object CoilSetup {
                     .maxSizePercent(context, 0.25)
                     .build()
             }
-            .diskCache {
+        if (cacheMb <= 0) {
+            builder.diskCache(null)
+        } else {
+            builder.diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.toOkioPath())
                     .maxSizeBytes(cacheMb.toLong() * 1024L * 1024L)
                     .build()
             }
-            .build()
+        }
+        return builder.build()
     }
+
+    private fun isNonImageContentType(contentType: String): Boolean =
+        contentType.startsWith("text/") ||
+            contentType.startsWith("application/json") ||
+            contentType.startsWith("application/xml") ||
+            contentType.startsWith("application/xhtml")
 
     /**
      * Strong disk-cache strategy for gallery/reader images:
      * - Always serve valid cached 2xx image responses immediately without revalidation, even if
      *   the origin returned `Cache-Control: no-store`, `max-age=0`, `private`, or `Pragma: no-cache`.
-     * - Persist 200 image responses (ignoring non-2xx errors and HTML error/challenge pages) with
+     * - Persist 200 image responses (ignoring non-2xx errors and text/HTML/JSON/XML error pages) with
      *   normalized long-lived cache headers.
      */
     private val imageDiskCacheStrategy: CacheStrategy = object : CacheStrategy {
@@ -149,7 +169,7 @@ object CoilSetup {
             options: Options,
         ): CacheStrategy.ReadResult {
             val contentType = cacheResponse.headers.get("Content-Type")?.lowercase().orEmpty()
-            return if (cacheResponse.code in 200..299 && !contentType.startsWith("text/html")) {
+            return if (cacheResponse.code in 200..299 && !isNonImageContentType(contentType)) {
                 CacheStrategy.ReadResult(cacheResponse)
             } else {
                 CacheStrategy.ReadResult(networkRequest)
@@ -170,7 +190,7 @@ object CoilSetup {
                 return CacheStrategy.WriteResult.DISABLED
             }
             val contentType = networkResponse.headers.get("Content-Type")?.lowercase().orEmpty()
-            if (contentType.startsWith("text/html")) {
+            if (isNonImageContentType(contentType)) {
                 return CacheStrategy.WriteResult.DISABLED
             }
             val normalized = normalizeHeaders(networkResponse.headers)
@@ -209,22 +229,6 @@ object CoilSetup {
         name.equals("Cache-Control", ignoreCase = true) ||
             name.equals("Pragma", ignoreCase = true) ||
             name.equals("Expires", ignoreCase = true)
-
-    /** Coil-only response normalizer: rewrites short-lived/no-store cache headers on 200 image responses. */
-    private fun coilCacheHeaderNormalizer(): Interceptor = Interceptor { chain ->
-        val response = chain.proceed(chain.request())
-        if (response.code == 200) {
-            val contentType = response.header("Content-Type")?.lowercase().orEmpty()
-            if (!contentType.startsWith("text/html")) {
-                return@Interceptor response.newBuilder()
-                    .removeHeader("Pragma")
-                    .removeHeader("Expires")
-                    .header("Cache-Control", IMAGE_CACHE_CONTROL)
-                    .build()
-            }
-        }
-        response
-    }
 
     /** 应用层注入默认 UA（先于 BridgeInterceptor 防止被 OkHttp 默认 UA 抢占）。 */
     private fun initialHeaderInterceptor(defaultUa: String): Interceptor = Interceptor { chain ->
@@ -276,13 +280,14 @@ object CoilSetup {
         }
         if (!cookieHeader.isNullOrEmpty()) {
             builder.header("Cookie", cookieHeader)
-            // Same rule as HViewerHttpClient.cookieSyncInterceptor: cf_clearance
-            // is bound to the UA that solved the challenge in the login WebView.
-            // Replaying it with the desktop rule UA gets challenged again (403).
-            if (cookieHeader.contains("cf_clearance=")) {
-                val webUa = WebViewHelper.browserUserAgent(context)
-                if (!webUa.isNullOrEmpty()) builder.header("User-Agent", webUa)
-            }
+        }
+        // Same rule as HViewerHttpClient.cookieSyncInterceptor: cf_clearance and
+        // challenged-origin cookies are bound to the WebView UA that solved them.
+        if ((!cookieHeader.isNullOrEmpty() && cookieHeader.contains("cf_clearance="))
+            || HViewerHttpClient.isChallengedOrigin(request.url.toString())
+        ) {
+            val webUa = WebViewHelper.browserUserAgent(context)
+            if (!webUa.isNullOrEmpty()) builder.header("User-Agent", webUa)
         }
         chain.proceed(builder.build())
     }

@@ -67,34 +67,51 @@ public class ImageLoader {
                 callback.onFailure(e);
                 return;
             }
-            client.newCall(request).enqueue(new Callback() {
-                @Override
-                public void onFailure(Call call, IOException e) {
-                    callback.onFailure(e);
+            client.dispatcher().executorService().execute(() -> {
+                byte[] cached = CoilSetup.readDiskCachedBytes(appCtx, url);
+                if (cached != null && cached.length > 0) {
+                    callback.onSuccess(cached);
+                    return;
                 }
-
-                @Override
-                public void onResponse(Call call, Response response) {
-                    try (Response res = response) {
-                        if (!res.isSuccessful()) {
-                            callback.onFailure(new IOException("Unexpected HTTP code " + res.code()));
-                            return;
-                        }
-                        ResponseBody body = res.body();
-                        if (body == null) {
-                            callback.onFailure(new IOException("Empty response body"));
-                            return;
-                        }
-                        byte[] bytes = body.bytes();
-                        if (bytes.length == 0) {
-                            callback.onFailure(new IOException("Empty image bytes"));
-                            return;
-                        }
-                        callback.onSuccess(bytes);
-                    } catch (Throwable t) {
-                        callback.onFailure(t);
+                client.newCall(request).enqueue(new Callback() {
+                    @Override
+                    public void onFailure(Call call, IOException e) {
+                        callback.onFailure(e);
                     }
-                }
+
+                    @Override
+                    public void onResponse(Call call, Response response) {
+                        try (Response res = response) {
+                            if (!res.isSuccessful()) {
+                                callback.onFailure(new IOException("Unexpected HTTP code " + res.code()));
+                                return;
+                            }
+                            String ct = res.header("Content-Type");
+                            if (ct != null) {
+                                String lower = ct.toLowerCase(java.util.Locale.ROOT);
+                                if (lower.startsWith("text/") || lower.startsWith("application/json")
+                                        || lower.startsWith("application/xml")
+                                        || lower.startsWith("application/xhtml")) {
+                                    callback.onFailure(new IOException("Non-image Content-Type: " + ct));
+                                    return;
+                                }
+                            }
+                            ResponseBody body = res.body();
+                            if (body == null) {
+                                callback.onFailure(new IOException("Empty response body"));
+                                return;
+                            }
+                            byte[] bytes = body.bytes();
+                            if (bytes.length == 0) {
+                                callback.onFailure(new IOException("Empty image bytes"));
+                                return;
+                            }
+                            callback.onSuccess(bytes);
+                        } catch (Throwable t) {
+                            callback.onFailure(t);
+                        }
+                    }
+                });
             });
             return;
         }

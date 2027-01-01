@@ -177,7 +177,11 @@ private fun LiquidPageIndicator(
             valueAnimation.snapTo(target)
         }
     }
-    LaunchedEffect(kotlin.math.abs(velocity) > 0.01f) {
+    val hasVelocity by remember {
+        androidx.compose.runtime.derivedStateOf { kotlin.math.abs(velocity) > 0.01f }
+    }
+    LaunchedEffect(hasVelocity) {
+        if (!hasVelocity) return@LaunchedEffect
         while (kotlin.math.abs(velocity) > 0.01f) {
             withFrameMillis { }
             velocity *= 0.82f

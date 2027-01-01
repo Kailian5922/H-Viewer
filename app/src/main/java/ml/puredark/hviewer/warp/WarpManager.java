@@ -215,13 +215,31 @@ public final class WarpManager {
         return prefs().getBoolean(KEY_PREF_WARP_PREFERRED, true);
     }
 
+    private long getLongPref(String key, long defValue) {
+        SharedPreferences p = prefs();
+        try {
+            return p.getLong(key, defValue);
+        } catch (ClassCastException e) {
+            try {
+                long v = p.getInt(key, (int) defValue);
+                p.edit().putLong(key, v).apply();
+                return v;
+            } catch (Throwable ignored) {
+                return defValue;
+            }
+        }
+    }
+
     public String getBestEndpoint() {
         return prefs().getString("best_endpoint", null);
     }
 
     public long getBestRttMs() {
-        return prefs().getLong("best_rtt_ms", -1);
+        return getLongPref("best_rtt_ms", -1L);
     }
+
+    public String getConnectedEndpoint() { return connectedEndpoint; }
+    public long getConnectedRttMs() { return connectedRttMs; }
 
     public State getState() { return state; }
     public String getDetail() { return detail; }
@@ -262,10 +280,9 @@ public final class WarpManager {
         }
     }
 
-    public synchronized void setEnabled(boolean enabled) {
-        prefs().edit().putBoolean(KEY_PREF_WARP_ENABLED, enabled).apply();
+    public void setEnabled(boolean enabled) {
         if (enabled) {
-            // Mutually exclusive with built-in VLESS.
+            // Disable peer outside synchronized(this) to avoid AB-BA lock inversion with VlessManager.
             try {
                 ml.puredark.hviewer.vless.VlessManager v =
                         ml.puredark.hviewer.vless.VlessManager.get(context);
@@ -275,8 +292,12 @@ public final class WarpManager {
                                 ml.puredark.hviewer.vless.VlessManager.KEY_MODE, "warp")
                         .apply();
             } catch (Throwable ignored) {}
-            start();
-        } else stop();
+        }
+        synchronized (this) {
+            prefs().edit().putBoolean(KEY_PREF_WARP_ENABLED, enabled).apply();
+            if (enabled) start();
+            else stop();
+        }
     }
 
     /**
@@ -512,8 +533,8 @@ public final class WarpManager {
             String cachedFailed = null;
             if (probe && !manualReprobe && !networkChangedSinceProbe) {
                 String cachedBest = prefs().getString("best_endpoint", null);
-                long cachedTs = prefs().getLong("best_endpoint_ts", 0L);
-                long cachedRtt = prefs().getLong("best_rtt_ms", -1L);
+                long cachedTs = getLongPref("best_endpoint_ts", 0L);
+                long cachedRtt = getLongPref("best_rtt_ms", -1L);
                 long age = System.currentTimeMillis() - cachedTs;
                 if (cachedBest != null && !cachedBest.isEmpty()
                         && cachedTs > 0L && age >= 0L && age < BEST_ENDPOINT_TTL_MS) {
@@ -528,7 +549,16 @@ public final class WarpManager {
                         connectedEndpoint = cachedBest;
                         connectedRttMs = cachedRtt;
                         connectedAtMs = System.currentTimeMillis();
-                        webViewProxied = WebViewProxy.apply(socksPort);
+                        boolean proxied = WebViewProxy.apply(socksPort);
+                        if (!isCurrent(gen)) {
+                            killProcessIf(current);
+                            if (proxied && !isRunning()
+                                    && !ml.puredark.hviewer.vless.VlessManager.get(context).isRunning()) {
+                                WebViewProxy.clear();
+                            }
+                            return;
+                        }
+                        webViewProxied = proxied;
                         HViewerHttpClient.evictConnections();
                         String stageNote = "nodns".equals(fastRes.stage)
                                 ? "握手成功但隧道 DNS 未通" : null;
@@ -592,7 +622,16 @@ public final class WarpManager {
                         ed.apply();
                         networkChangedSinceProbe = false;
                     }
-                    webViewProxied = WebViewProxy.apply(socksPort);
+                    boolean proxied = WebViewProxy.apply(socksPort);
+                    if (!isCurrent(gen)) {
+                        killProcessIf(current);
+                        if (proxied && !isRunning()
+                                && !ml.puredark.hviewer.vless.VlessManager.get(context).isRunning()) {
+                            WebViewProxy.clear();
+                        }
+                        return;
+                    }
+                    webViewProxied = proxied;
                     HViewerHttpClient.evictConnections();
                     String stageNote = "nodns".equals(result.stage)
                             ? "握手成功但隧道 DNS 未通" : null;

@@ -68,7 +68,10 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           for variant in full lite; do
             DIR="app/build/outputs/apk/github${variant^}/release"
-            APK=$(find "$DIR" -name "*.apk" | head -n 1)
+            APK="$DIR/app-github-${variant}-release.apk"
+            if [ ! -f "$APK" ]; then
+              APK=$(find "$DIR" -maxdepth 1 -name "app-github-${variant}-*.apk" | head -n 1)
+            fi
             echo "APK ($variant): $APK"
             "$APKSIGNER" verify --print-certs --verbose "$APK" | head -n 20
             OUT_APK="$DIR/H-Viewer-${variant}.apk"

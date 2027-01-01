@@ -55,7 +55,8 @@ object SettingsMainHost {
         private val directionValues = activity.resources.getStringArray(R.array.settings_view_direction_values).toList()
         private val playerEntries = activity.resources.getStringArray(R.array.settings_view_video_player_option).toList()
         private val playerValues = activity.resources.getStringArray(R.array.settings_view_video_player_values).toList()
-        private var currentHeroPage = if (VlessManager.get(activity).isEnabledPref) 1 else 0
+        private var currentHeroPage = if (ml.puredark.hviewer.BuildConfig.HAS_PROXY
+            && VlessManager.get(activity).isEnabledPref) 1 else 0
         private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
         @Volatile private var frescoCacheBytes = -1L
@@ -130,29 +131,41 @@ object SettingsMainHost {
         @JvmOverloads
         fun refresh(recheckStorage: Boolean = false) {
             if (destroyed) return
-            val warp = WarpManager.get(activity)
-            val vless = VlessManager.get(activity)
-            if (vless.isEnabledPref) currentHeroPage = 1
-            else if (warp.isEnabledPref) currentHeroPage = 0
+            val warpEnabled: Boolean
+            val warpStatus: String
+            val vlessEnabled: Boolean
+            val vlessStatus: String
+            if (ml.puredark.hviewer.BuildConfig.HAS_PROXY) {
+                val warp = WarpManager.get(activity)
+                val vless = VlessManager.get(activity)
+                if (vless.isEnabledPref) currentHeroPage = 1
+                else if (warp.isEnabledPref) currentHeroPage = 0
 
-            val warpStatus = when (warp.state) {
-                WarpManager.State.ON -> {
-                    val ep = warp.bestEndpoint
-                    val rtt = warp.bestRttMs
-                    if (!ep.isNullOrEmpty()) {
-                        val host = ep.substringBefore(':')
-                        "已连接 · $host" + if (rtt >= 0) " · ${rtt}ms" else ""
-                    } else "已连接 · 点按管理节点"
+                warpEnabled = warp.isEnabledPref
+                warpStatus = when (warp.state) {
+                    WarpManager.State.ON -> {
+                        val ep = warp.connectedEndpoint?.takeIf { it.isNotEmpty() } ?: warp.bestEndpoint
+                        val rtt = if (warp.connectedRttMs >= 0) warp.connectedRttMs else warp.bestRttMs
+                        if (!ep.isNullOrEmpty()) {
+                            val host = ep.substringBefore(':')
+                            "已连接 · $host" + if (rtt >= 0) " · ${rtt}ms" else ""
+                        } else "已连接 · 点按管理节点"
+                    }
+                    WarpManager.State.STARTING -> warp.detail ?: "正在连接..."
+                    else -> if (warp.detail == "未开启" || warp.detail.isNullOrEmpty()) {
+                        "未开启 · 点按管理节点与账号"
+                    } else warp.detail
                 }
-                WarpManager.State.STARTING -> warp.detail ?: "正在连接..."
-                else -> if (warp.detail == "未开启" || warp.detail.isNullOrEmpty()) {
-                    "未开启 · 点按管理节点与账号"
-                } else warp.detail
+                vlessEnabled = vless.isEnabledPref
+                vlessStatus = if (vless.state == VlessManager.State.OFF) {
+                    "未开启 · 点按管理节点与订阅"
+                } else vless.detail ?: "正在运行"
+            } else {
+                warpEnabled = false
+                warpStatus = ""
+                vlessEnabled = false
+                vlessStatus = ""
             }
-
-            val vlessStatus = if (vless.state == VlessManager.State.OFF) {
-                "未开启 · 点按管理节点与订阅"
-            } else vless.detail ?: "正在运行"
 
             val dirVal = prefs.getString(SettingFragment.KEY_PREF_VIEW_DIRECTION, directionValues.firstOrNull() ?: "0")
             val dirIdx = directionValues.indexOf(dirVal).coerceAtLeast(0)
@@ -175,9 +188,9 @@ object SettingsMainHost {
 
             uiState.value = SettingsMainUiState(
                 heroPage = currentHeroPage,
-                warpEnabled = warp.isEnabledPref,
+                warpEnabled = warpEnabled,
                 warpStatus = warpStatus,
-                vlessEnabled = vless.isEnabledPref,
+                vlessEnabled = vlessEnabled,
                 vlessStatus = vlessStatus,
                 rememberLastSite = prefs.getBoolean(SettingFragment.KEY_PRER_VIEW_REMLASTSITE, false),
                 viewHighRes = prefs.getBoolean(SettingFragment.KEY_PREF_VIEW_HIGH_RES, false),

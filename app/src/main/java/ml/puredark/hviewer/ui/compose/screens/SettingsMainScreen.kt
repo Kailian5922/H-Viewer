@@ -384,8 +384,8 @@ fun SettingsMainScreen(
         NumberStepperSheetDialog(
             title = "图片缓存上限",
             unit = "MB",
-            current = state.cacheSizeMb,
-            min = 0,
+            current = state.cacheSizeMb.coerceAtLeast(50),
+            min = 50,
             max = 600,
             step = 50,
             presets = listOf(100, 200, 300, 500),

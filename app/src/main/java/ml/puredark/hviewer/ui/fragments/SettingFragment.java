@@ -414,9 +414,10 @@ public class SettingFragment extends PreferenceFragment {
                             if (activity == null) return;
                             activity.runOnUiThread(() -> {
                                 if (activity.isFinishing() || activity.isDestroyed()) return;
-                                activity.showSnackBar(count > 0
+                                String snack = count > 0
                                         ? "已导入 " + count + " 个节点（共 " + total + "）"
-                                        : "没解析到节点");
+                                        : (count == 0 ? "节点已存在（共 " + total + "）" : "没解析到节点");
+                                activity.showSnackBar(snack);
                                 refreshWarpPrefs();
                             });
                         });
@@ -433,9 +434,8 @@ public class SettingFragment extends PreferenceFragment {
             return;
         }
         ioExecutor.execute(() -> {
-            // Nodes carry a hashed source tag, not the subscription URL,
-            // so count through VlessManager (it maps URL -> tag, and
-            // attributes untagged legacy nodes to the legacy subscription).
+            // Single-pass count across all subscriptions via VlessManager.
+            final java.util.Map<String, Integer> counts = vless.nodeCountsBySub(urls);
             final CharSequence[] entries = new CharSequence[urls.size() + 1];
             entries[0] = "更新全部订阅（" + urls.size() + " 个）";
             for (int i = 0; i < urls.size(); i++) {
@@ -446,7 +446,8 @@ public class SettingFragment extends PreferenceFragment {
                 } catch (Exception e) {
                     host = "订阅";
                 }
-                entries[i + 1] = host + " · " + vless.nodeCountForSub(u) + " 个节点";
+                Integer cnt = counts.get(u);
+                entries[i + 1] = host + " · " + (cnt != null ? cnt : 0) + " 个节点";
             }
             if (activity == null) return;
             activity.runOnUiThread(() -> {
@@ -474,10 +475,16 @@ public class SettingFragment extends PreferenceFragment {
                                         OpenUiSheet.showConfirm(activity, "删除订阅",
                                                 "这个订阅的节点会一起删掉，其他订阅不受影响。",
                                                 "删除", true, () -> {
-                                                    int removed = vless.removeSubscription(url);
-                                                    activity.showSnackBar("已删除订阅（"
-                                                            + removed + " 个节点）");
-                                                    refreshWarpPrefs();
+                                                    ioExecutor.execute(() -> {
+                                                        int removed = vless.removeSubscription(url);
+                                                        if (activity == null) return;
+                                                        activity.runOnUiThread(() -> {
+                                                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                                                            activity.showSnackBar("已删除订阅（"
+                                                                    + removed + " 个节点）");
+                                                            refreshWarpPrefs();
+                                                        });
+                                                    });
                                                 });
                                     }
                                 });
@@ -549,7 +556,9 @@ public class SettingFragment extends PreferenceFragment {
                 new java.util.LinkedHashMap<>();
         for (String r : regionOrder) groups.put(r, new ArrayList<>());
         for (int i = 0; i < nodes.length(); i++) {
-            String name = nodes.optJSONObject(i).optString("name", "");
+            org.json.JSONObject obj = nodes.optJSONObject(i);
+            if (obj == null) continue;
+            String name = obj.optString("name", "");
             String region = VlessManager.regionOf(name);
             if (!groups.containsKey(region)) groups.put(region, new ArrayList<>());
             groups.get(region).add(i);
@@ -591,7 +600,12 @@ public class SettingFragment extends PreferenceFragment {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, maxH));
 
         final Dialog dialog = OpenUiSheet.createFloatingDialog(activity, root);
-        final long[] lat = vless.cachedLatencies();
+        // -1L = untested, -2L = timed out, >= 0 = latency ms
+        final long[] lat = new long[nodes.length()];
+        long[] cached = vless.cachedLatencies();
+        for (int i = 0; i < lat.length; i++) {
+            lat[i] = (i < cached.length) ? cached[i] : -1L;
+        }
         final TextView[] latViews = new TextView[nodes.length()];
         final java.util.List<TextView> groupFastest = new ArrayList<>();
         final java.util.List<java.util.List<Integer>> groupIdx = new ArrayList<>();
@@ -645,6 +659,7 @@ public class SettingFragment extends PreferenceFragment {
                 built[0] = true;
                 for (final int idx : idxs) {
                     org.json.JSONObject node = nodes.optJSONObject(idx);
+                    if (node == null) continue;
                     boolean selected = idx == selectedIdx;
                     android.widget.LinearLayout row = new android.widget.LinearLayout(activity);
                     row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -668,7 +683,8 @@ public class SettingFragment extends PreferenceFragment {
                     TextView latTv = new TextView(activity);
                     latTv.setTextSize(13);
                     latTv.setTextColor(variant);
-                    latTv.setText(lat[idx] >= 0 ? lat[idx] + " ms" : "—");
+                    long v = idx < lat.length ? lat[idx] : -1L;
+                    latTv.setText(v >= 0 ? v + " ms" : (v == -2L ? "超时" : "—"));
                     row.addView(latTv);
                     latViews[idx] = latTv;
                     if (selected) {
@@ -680,7 +696,7 @@ public class SettingFragment extends PreferenceFragment {
                         clp.leftMargin = (int) (8 * d);
                         row.addView(check, clp);
                     }
-                    row.setOnClickListener(v -> {
+                    row.setOnClickListener(v2 -> {
                         dialog.dismiss();
                         vless.selectNode(idx);
                         if (!vless.isEnabledPref()) vless.setEnabled(true);
@@ -706,10 +722,9 @@ public class SettingFragment extends PreferenceFragment {
 
         final Runnable updateGroupFastest = () -> {
             for (int g = 0; g < groupIdx.size(); g++) {
-
                 long best = Long.MAX_VALUE;
                 for (int idx : groupIdx.get(g)) {
-                    if (lat[idx] >= 0 && lat[idx] < best) best = lat[idx];
+                    if (idx < lat.length && lat[idx] >= 0 && lat[idx] < best) best = lat[idx];
                 }
                 groupFastest.get(g).setText(best == Long.MAX_VALUE ? "" : "最快 " + best + " ms");
             }
@@ -717,15 +732,20 @@ public class SettingFragment extends PreferenceFragment {
         updateGroupFastest.run();
 
         final boolean[] pinging = {false};
+        dialog.setOnDismissListener(d2 -> {
+            pinging[0] = false;
+            vless.cancelPing();
+        });
         final Runnable startPing = () -> {
             if (pinging[0]) return;
             pinging[0] = true;
             pingBtn.setText("测速中…");
             final int[] done = {0};
-            vless.pingAll((index, ms) -> {
+            vless.pingAll(nodes, (index, ms) -> {
                 if (!dialog.isShowing() || activity == null
                         || activity.isFinishing() || activity.isDestroyed()) return;
-                lat[index] = ms;
+                if (index < 0 || index >= lat.length) return;
+                lat[index] = ms >= 0 ? ms : -2L;
                 if (latViews[index] != null) {
                     latViews[index].setText(ms >= 0 ? ms + " ms" : "超时");
                 }
@@ -834,7 +854,7 @@ public class SettingFragment extends PreferenceFragment {
     @Override
     public void onPause() {
         super.onPause();
-        if (activity != null) {
+        if (activity != null && ml.puredark.hviewer.BuildConfig.HAS_PROXY) {
             WarpManager.get(activity).removeListener(warpListener);
             VlessManager.get(activity).removeListener(vlessListener);
         }
@@ -843,7 +863,7 @@ public class SettingFragment extends PreferenceFragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (activity != null) {
+        if (activity != null && ml.puredark.hviewer.BuildConfig.HAS_PROXY) {
             WarpManager.get(activity).addListener(warpListener);
             VlessManager.get(activity).addListener(vlessListener);
         }
