@@ -122,7 +122,7 @@ object UpdateDialogHost {
     @JvmStatic
     fun showDownload(activity: Activity, state: ProgressState, onCancel: Runnable): Dialog {
         val (dialog, view) = hostDialog(activity)
-        dialog.setOnCancelListener { onCancel.run() }
+        dialog.setCanceledOnTouchOutside(false)
         view.setContent {
             HViewerTheme {
                 FloatingSheetContent(

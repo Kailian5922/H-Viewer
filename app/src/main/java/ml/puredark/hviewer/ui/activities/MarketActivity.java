@@ -52,11 +52,14 @@ public class MarketActivity extends BaseActivity {
     private int sourceGeneration = 0;
     private Call currentSourceCall = null;
 
+    private void ensureHoldersOnBg() {
+        if (siteHolder == null) siteHolder = new SiteHolder(this);
+        if (marketSourceHolder == null) marketSourceHolder = new MarketSourceHolder(this);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        siteHolder = new SiteHolder(this);
-        marketSourceHolder = new MarketSourceHolder(this);
 
         MarketComposeHost.attach(
                 this,
@@ -70,9 +73,12 @@ public class MarketActivity extends BaseActivity {
                     }
                 },
                 (name, url) -> {
+                    if (bgExecutor.isShutdown()) return;
                     final String normalized = url.startsWith("http") ? url : "http://" + url;
                     bgExecutor.execute(() -> {
-                        if (marketSourceHolder == null || isFinishing() || isDestroyed()) return;
+                        if (isFinishing() || isDestroyed()) return;
+                        ensureHoldersOnBg();
+                        if (marketSourceHolder == null) return;
                         MarketSource newSource = new MarketSource(0, name, normalized);
                         newSource.msid = marketSourceHolder.addSource(newSource);
                         runOnUiThread(() -> {
@@ -82,15 +88,20 @@ public class MarketActivity extends BaseActivity {
                         });
                     });
                 },
-                source -> bgExecutor.execute(() -> {
-                    if (marketSourceHolder == null || isFinishing() || isDestroyed()) return;
-                    marketSourceHolder.deleteSource(source);
-                    runOnUiThread(() -> {
-                        if (!isFinishing() && !isDestroyed()) {
-                            loadSources(0);
-                        }
+                source -> {
+                    if (bgExecutor.isShutdown()) return;
+                    bgExecutor.execute(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        ensureHoldersOnBg();
+                        if (marketSourceHolder == null) return;
+                        marketSourceHolder.deleteSource(source);
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                loadSources(0);
+                            }
+                        });
                     });
-                }),
+                },
                 (marketSite, categoryTitle) -> {
                     if (marketSite != null && !getting) {
                         updateSite(marketSite, categoryTitle, false, 0);
@@ -117,6 +128,7 @@ public class MarketActivity extends BaseActivity {
     }
 
     private void loadInstalledVersionsSync() {
+        ensureHoldersOnBg();
         if (siteHolder == null) return;
         Map<String, Integer> map = new HashMap<>();
         List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
@@ -140,7 +152,9 @@ public class MarketActivity extends BaseActivity {
         if (bgExecutor.isShutdown()) return;
         marketState.setLoading(true);
         bgExecutor.execute(() -> {
-            if (isFinishing() || isDestroyed() || marketSourceHolder == null) return;
+            if (isFinishing() || isDestroyed()) return;
+            ensureHoldersOnBg();
+            if (marketSourceHolder == null) return;
             loadInstalledVersionsSync();
             final List<MarketSource> loaded = new ArrayList<>();
             List<MarketSource> custom = marketSourceHolder.getMarketSources();
@@ -168,15 +182,17 @@ public class MarketActivity extends BaseActivity {
             LinkedHashMap<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> map,
             boolean modeR18Enabled) {
         List<MarketSiteCategory> filtered = new ArrayList<>();
-        for (MarketSiteCategory category : map.keySet()) {
-            if (category.r18 && !modeR18Enabled) continue;
+        for (Map.Entry<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> entry : map.entrySet()) {
+            MarketSiteCategory category = entry.getKey();
+            if (category == null || (category.r18 && !modeR18Enabled)) continue;
             MarketSiteCategory copy = new MarketSiteCategory();
             copy.cid = category.cid;
             copy.title = category.title;
             copy.sites = new ArrayList<>();
-            if (category.sites != null) {
-                for (MarketSiteCategory.MarketSite s : category.sites) {
-                    if (!s.r18 || modeR18Enabled) copy.sites.add(s);
+            List<MarketSiteCategory.MarketSite> sites = entry.getValue();
+            if (sites != null) {
+                for (MarketSiteCategory.MarketSite s : sites) {
+                    if (s != null && (!s.r18 || modeR18Enabled)) copy.sites.add(s);
                 }
             }
             filtered.add(copy);
@@ -191,6 +207,7 @@ public class MarketActivity extends BaseActivity {
             currentSourceCall = null;
         }
         siteCategories.clear();
+        marketState.setUpdatableCount(0);
         marketState.updateCategories(new ArrayList<>());
         marketState.setLoading(true);
         Logger.d("MarketActivity", "getSitesFromSource: " + source.jsonUrl);
@@ -374,50 +391,61 @@ public class MarketActivity extends BaseActivity {
                         "选「添加为新站点」则保留旧站点，另加一个。",
                         "直接覆盖",
                         "添加为新站点",
-                        () -> bgExecutor.execute(() -> {
-                            if (siteHolder == null || isFinishing() || isDestroyed()) return;
-                            String savedCookie = currSite.cookie;
-                            currSite.replace(newSite);
-                            if (savedCookie != null && !savedCookie.isEmpty()) {
-                                currSite.cookie = savedCookie;
-                            }
-                            currSite.versionCode = versionCode;
-                            siteHolder.updateSite(currSite);
-                            if (currSite.title != null) {
-                                installedVersions.put(currSite.title, versionCode);
-                            }
-                            runOnUiThread(() -> {
+                        () -> {
+                            if (bgExecutor.isShutdown()) return;
+                            bgExecutor.execute(() -> {
                                 if (isFinishing() || isDestroyed()) return;
-                                toast("站点更新成功！");
-                                setResult(RESULT_OK, new Intent());
-                                refreshUpdatableCount();
-                                marketState.notifySitesChanged();
-                            });
-                        }),
-                        () -> bgExecutor.execute(() -> {
-                            if (siteHolder == null || isFinishing() || isDestroyed()) return;
-                            newSite.gid = currSite.gid;
-                            int sid = siteHolder.addSite(newSite);
-                            if (sid < 0) {
-                                toast("插入数据库失败");
-                                return;
-                            }
-                            newSite.sid = sid;
-                            newSite.index = sid;
-                            siteHolder.updateSiteIndex(newSite);
-                            if (newSite.title != null) {
-                                Integer cur = installedVersions.get(newSite.title);
-                                if (cur == null || versionCode > cur) {
-                                    installedVersions.put(newSite.title, versionCode);
+                                ensureHoldersOnBg();
+                                if (siteHolder == null) return;
+                                String savedCookie = currSite.cookie;
+                                currSite.replace(newSite);
+                                if (savedCookie != null && !savedCookie.isEmpty()) {
+                                    currSite.cookie = savedCookie;
                                 }
-                            }
-                            runOnUiThread(() -> {
-                                if (isFinishing() || isDestroyed()) return;
-                                toast("站点添加成功！");
-                                setResult(RESULT_OK, new Intent());
-                                marketState.notifySitesChanged();
+                                currSite.versionCode = versionCode;
+                                siteHolder.updateSite(currSite);
+                                if (currSite.title != null) {
+                                    installedVersions.put(currSite.title, versionCode);
+                                }
+                                runOnUiThread(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    toast("站点更新成功！");
+                                    setResult(RESULT_OK, new Intent());
+                                    refreshUpdatableCount();
+                                    marketState.notifySitesChanged();
+                                });
                             });
-                        })));
+                        },
+                        () -> {
+                            if (bgExecutor.isShutdown()) return;
+                            bgExecutor.execute(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                ensureHoldersOnBg();
+                                if (siteHolder == null) return;
+                                newSite.gid = currSite.gid;
+                                newSite.versionCode = versionCode;
+                                int sid = siteHolder.addSite(newSite);
+                                if (sid < 0) {
+                                    toast("插入数据库失败");
+                                    return;
+                                }
+                                newSite.sid = sid;
+                                newSite.index = sid;
+                                siteHolder.updateSiteIndex(newSite);
+                                if (newSite.title != null) {
+                                    Integer cur = installedVersions.get(newSite.title);
+                                    if (cur == null || versionCode > cur) {
+                                        installedVersions.put(newSite.title, versionCode);
+                                    }
+                                }
+                                runOnUiThread(() -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    toast("站点添加成功！");
+                                    setResult(RESULT_OK, new Intent());
+                                    marketState.notifySitesChanged();
+                                });
+                            });
+                        }));
         });
     }
 
@@ -429,18 +457,19 @@ public class MarketActivity extends BaseActivity {
                 int cPos = -1, sPos = -1, size = 0;
                 MarketSiteCategory.MarketSite candidate = null;
                 String candidateCat = null;
-                Set<MarketSiteCategory> cats = siteCategories.keySet();
                 int i = 0;
-                for (MarketSiteCategory category : cats) {
-                    if (category.sites != null) {
-                        if (size + category.sites.size() > currentPos) {
+                for (Map.Entry<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> entry : siteCategories.entrySet()) {
+                    MarketSiteCategory category = entry.getKey();
+                    List<MarketSiteCategory.MarketSite> sites = entry.getValue();
+                    if (category != null && sites != null) {
+                        if (size + sites.size() > currentPos) {
                             cPos = i;
                             sPos = currentPos - size;
                             candidateCat = category.title;
-                            candidate = category.sites.get(sPos);
+                            candidate = sites.get(sPos);
                             break;
                         } else {
-                            size += category.sites.size();
+                            size += sites.size();
                         }
                     }
                     i++;
@@ -487,7 +516,12 @@ public class MarketActivity extends BaseActivity {
                     return;
                 }
                 bgExecutor.execute(() -> {
-                    if (isFinishing() || isDestroyed() || siteHolder == null) {
+                    if (isFinishing() || isDestroyed()) {
+                        runOnUiThread(() -> getting = false);
+                        return;
+                    }
+                    ensureHoldersOnBg();
+                    if (siteHolder == null) {
                         runOnUiThread(() -> getting = false);
                         return;
                     }
@@ -508,7 +542,12 @@ public class MarketActivity extends BaseActivity {
                             SiteGroup group = siteHolder.getGroupByTitle(title);
                             newSite.gid = group == null ? siteHolder.addSiteGroup(new SiteGroup(1, title)) : group.gid;
                             newSite.versionCode = versionCode;
-                            siteHolder.addSite(newSite);
+                            int sid = siteHolder.addSite(newSite);
+                            if (sid >= 0) {
+                                newSite.sid = sid;
+                                newSite.index = sid;
+                                siteHolder.updateSiteIndex(newSite);
+                            }
                             installedVersions.put(newSite.title, versionCode);
                             runOnUiThread(() -> {
                                 getting = false;
@@ -582,9 +621,11 @@ public class MarketActivity extends BaseActivity {
     private List<Pair<MarketSiteCategory.MarketSite, String>> collectUpdatableSites() {
         List<Pair<MarketSiteCategory.MarketSite, String>> list = new ArrayList<>();
         java.util.Set<String> seenTitles = new java.util.HashSet<>();
-        for (MarketSiteCategory category : siteCategories.keySet()) {
-            if (category == null || category.sites == null) continue;
-            for (MarketSiteCategory.MarketSite s : category.sites) {
+        for (Map.Entry<MarketSiteCategory, List<MarketSiteCategory.MarketSite>> entry : siteCategories.entrySet()) {
+            MarketSiteCategory category = entry.getKey();
+            List<MarketSiteCategory.MarketSite> sites = entry.getValue();
+            if (category == null || sites == null) continue;
+            for (MarketSiteCategory.MarketSite s : sites) {
                 if (s == null || s.title == null || s.json == null) continue;
                 Integer installedVer = installedVersions.get(s.title);
                 if (installedVer != null && installedVer < s.versionCode && seenTitles.add(s.title)) {
@@ -624,11 +665,12 @@ public class MarketActivity extends BaseActivity {
     }
 
     private void runBatchUpdate(final List<Pair<MarketSiteCategory.MarketSite, String>> targets) {
-        if (getting || targets == null || targets.isEmpty()) return;
+        if (getting || targets == null || targets.isEmpty() || bgExecutor.isShutdown()) return;
         getting = true;
         final int total = targets.size();
         marketState.setBatchProgress("正在更新 0/" + total + "…");
         bgExecutor.execute(() -> {
+            ensureHoldersOnBg();
             int ok = 0;
             int fail = 0;
             for (int i = 0; i < total; i++) {
@@ -644,11 +686,13 @@ public class MarketActivity extends BaseActivity {
                 try {
                     Object resp = HViewerHttpClient.get(ms.json, null);
                     if (!(resp instanceof String) || ((String) resp).isEmpty()) {
+                        AppLog.append("market", "batch update empty resp site=" + ms.title);
                         fail++;
                         continue;
                     }
                     Site newSite = gson.fromJson((String) resp, Site.class);
                     if (newSite == null || newSite.title == null) {
+                        AppLog.append("market", "batch update invalid site json site=" + ms.title);
                         fail++;
                         continue;
                     }
@@ -667,6 +711,7 @@ public class MarketActivity extends BaseActivity {
                         fail++;
                     }
                 } catch (Throwable t) {
+                    AppLog.append("market", "batch update fail site=" + ms.title + " " + t.getMessage());
                     fail++;
                 }
             }

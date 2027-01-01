@@ -521,6 +521,13 @@ object SiteEditorComposeHost {
             copy.searchRule = src.searchRule
             copy.extraRule = src.extraRule
             copy.categoryRule = src.categoryRule
+            copy.favoriteAction = src.favoriteAction?.let { fa ->
+                ml.puredark.hviewer.beans.FavoriteAction().apply {
+                    addUrl = fa.addUrl
+                    removeUrl = fa.removeUrl
+                    listUrl = fa.listUrl
+                }
+            }
             return copy
         }
     }

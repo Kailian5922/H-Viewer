@@ -118,10 +118,26 @@ public class WebDavBackup {
         bundle.put("cookies", collectCookies(sites));
         Map<String, Object> prefs = new LinkedHashMap<>();
         for (String name : PREF_FILES) {
-            prefs.put(name, mContext.getSharedPreferences(name, Context.MODE_PRIVATE).getAll());
+            if ("webdav_backup".equals(name)) continue;
+            Map<String, ?> all = mContext.getSharedPreferences(name, Context.MODE_PRIVATE).getAll();
+            if ("warp_account".equals(name)) {
+                Map<String, Object> filtered = new LinkedHashMap<>(all);
+                filtered.remove("best_rtt_ms");
+                filtered.remove("best_endpoint_ts");
+                prefs.put(name, filtered);
+            } else {
+                prefs.put(name, all);
+            }
         }
         bundle.put("prefs", prefs);
         return HViewerApplication.getGson().toJson(bundle);
+    }
+
+    private static boolean isLongPrefKey(String prefFile, String key) {
+        if ("warp_account".equals(prefFile)) {
+            return "best_rtt_ms".equals(key) || "best_endpoint_ts".equals(key);
+        }
+        return key.endsWith("_ts") || key.endsWith("_at") || key.endsWith("_ms");
     }
 
     private static List<SiteTags> collectSiteTags(List<Pair<SiteGroup, List<Site>>> sites) {
@@ -217,6 +233,8 @@ public class WebDavBackup {
                         String name = fileEntry.getKey();
                         Map<String, Object> values = fileEntry.getValue();
                         if (name == null || name.isEmpty() || values == null) continue;
+                        // Never overwrite active WebDAV credentials from an older backup bundle.
+                        if ("webdav_backup".equals(name)) continue;
                         if (!values.isEmpty()
                                 && ("warp_account".equals(name) || "vless_nodes".equals(name))) {
                             hasProxyPrefs = true;
@@ -227,6 +245,14 @@ public class WebDavBackup {
                         for (Map.Entry<String, Object> e : values.entrySet()) {
                             String key = e.getKey();
                             if (key == null || key.equals(SettingFragment.KEY_PREF_DOWNLOAD_PATH)) continue;
+                            // SearchHistory is merged/restored cleanly by restoreSearchHistory() below.
+                            if (!overwrite && SharedPreferencesUtil.FILE_NAME.equals(name) && "SearchHistory".equals(key)) {
+                                continue;
+                            }
+                            if ("warp_account".equals(name)
+                                    && ("best_rtt_ms".equals(key) || "best_endpoint_ts".equals(key))) {
+                                continue;
+                            }
                             Object v = e.getValue();
                             if (v instanceof Boolean) editor.putBoolean(key, (Boolean) v);
                             else if (v instanceof String) editor.putString(key, (String) v);
@@ -234,8 +260,11 @@ public class WebDavBackup {
                                 double d = (Double) v;
                                 if (d == Math.floor(d) && !Double.isInfinite(d)) {
                                     long l = (long) d;
-                                    if (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) editor.putInt(key, (int) l);
-                                    else editor.putLong(key, l);
+                                    if (!isLongPrefKey(name, key) && l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
+                                        editor.putInt(key, (int) l);
+                                    } else {
+                                        editor.putLong(key, l);
+                                    }
                                 } else editor.putFloat(key, (float) d);
                             } else if (v instanceof List) {
                                 java.util.Set<String> set = new java.util.HashSet<>();
@@ -468,14 +497,25 @@ public class WebDavBackup {
         SiteHolder siteHolder = new SiteHolder(mContext);
         SiteTagHolder tagHolder = new SiteTagHolder(mContext);
         try {
+            Map<String, Integer> titleToSid = new LinkedHashMap<>();
+            List<Pair<SiteGroup, List<Site>>> groups = siteHolder.getSites();
+            if (groups != null) {
+                for (Pair<SiteGroup, List<Site>> pair : groups) {
+                    if (pair == null || pair.second == null) continue;
+                    for (Site s : pair.second) {
+                        if (s != null && s.title != null && !titleToSid.containsKey(s.title)) {
+                            titleToSid.put(s.title, s.sid);
+                        }
+                    }
+                }
+            }
             Set<Integer> cleared = new HashSet<>();
             for (SiteTags entry : entries) {
-                if (entry == null || entry.tags == null || entry.tags.isEmpty()) continue;
-                Site site = entry.siteTitle != null
-                        ? siteHolder.getSiteByTitle(entry.siteTitle) : null;
-                if (site == null) continue;
-                if (overwrite && cleared.add(site.sid)) tagHolder.clear(site.sid);
-                tagHolder.addTags(site.sid, entry.tags);
+                if (entry == null || entry.tags == null || entry.tags.isEmpty() || entry.siteTitle == null) continue;
+                Integer sid = titleToSid.get(entry.siteTitle);
+                if (sid == null) continue;
+                if (overwrite && cleared.add(sid)) tagHolder.clear(sid);
+                tagHolder.addTags(sid, entry.tags);
             }
         } finally {
             tagHolder.onDestroy();

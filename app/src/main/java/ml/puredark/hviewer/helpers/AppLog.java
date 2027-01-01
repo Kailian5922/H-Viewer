@@ -112,12 +112,10 @@ public final class AppLog {
                             }
                         }
                     }
-                    if (evict != null) queue.remove(evict);
-                }
-                if (evict != null) {
-                    try {
-                        executor.execute(r);
-                    } catch (Throwable ignored) {}
+                    if (evict != null) {
+                        queue.remove(evict);
+                        queue.offer(r);
+                    }
                 }
                 // else: drop the incoming non-error line, keep queued errors
             });
@@ -131,6 +129,8 @@ public final class AppLog {
             return size() > MAX_FAILURE_HOSTS;
         }
     };
+    private static final java.util.concurrent.atomic.AtomicBoolean UPLOADING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private static volatile OkHttpClient uploadClient;
 
     private static final ThreadLocal<SimpleDateFormat> LINE_DATE_FORMAT = new ThreadLocal<SimpleDateFormat>() {
@@ -153,15 +153,16 @@ public final class AppLog {
             Pattern.compile("(?i)\\b(vless|vmess|trojan|ssr|ss|hysteria2|hysteria|tuic)://\\S+"),
             // Authorization: Bearer/Basic <value> (value is the 2nd word)
             Pattern.compile("(?i)\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{8,}"),
+            // unquoted Cookie/Set-Cookie header MUST run before SENSITIVE_KEY so
+            // multi-pair headers (`Cookie: a=1; cf_clearance=...`) are redacted to EOL,
+            // while JSON `"cookie": "..."` (leading quote) falls through to the quoted rule.
+            Pattern.compile("(?i)(?<![A-Za-z0-9_-])((?:set-)?cookie\\s*[:=]\\s*)(?!\\\\?[\"'])(?!\\*\\*\\*)[^\\r\\n]+"),
             // JSON ("cookie": "...", 'token':'...', \"key\": \"...\") and
             // plain key=value / key: value forms; quoted values consumed whole
             Pattern.compile("(?i)(?<![A-Za-z0-9_-])(\\\\?[\"']?" + SENSITIVE_KEY
                     + "\\\\?[\"']?\\s*[:=]\\s*)"
                     + "(?:\\\\?\"(?:\\\\.|[^\"\\\\])*\\\\?\"|\\\\?'(?:\\\\.|[^'\\\\])*\\\\?'"
                     + "|[^\\s,;}&\\]]+)"),
-            // unquoted Cookie/Set-Cookie header: pairs continue past ';'
-            // (guarded so an already-redacted JSON value keeps the rest of line)
-            Pattern.compile("(?i)(?<![A-Za-z0-9_-])((?:set-)?cookie\\s*[:=]\\s*)(?!\\*\\*\\*)[^\\r\\n]+"),
             // JWT
             Pattern.compile("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"),
             // UUID (VLESS uuid, device/request ids)
@@ -709,21 +710,26 @@ public final class AppLog {
 
     private static void appendSection(StringBuilder sb, String name, File f, int maxBytes) {
         sb.append("\n=== ").append(name).append(" ===\n");
-        if (f == null || !f.exists()) { sb.append("(none)\n"); return; }
+        if (f == null) { sb.append("(none)\n"); return; }
+        byte[] buf;
+        int off = 0;
         try {
-            long skip = Math.max(0, f.length() - maxBytes);
-            byte[] buf = new byte[(int) Math.min(f.length(), maxBytes)];
-            try (FileInputStream fis = new FileInputStream(f)) {
-                //noinspection ResultOfMethodCallIgnored
-                fis.skip(skip);
-                int off = 0;
-                while (off < buf.length) {
-                    int n = fis.read(buf, off, buf.length - off);
-                    if (n < 0) break;
-                    off += n;
+            synchronized (LOCK) {
+                if (!f.exists()) { sb.append("(none)\n"); return; }
+                long len = f.length();
+                long skip = Math.max(0, len - maxBytes);
+                buf = new byte[(int) Math.min(len, maxBytes)];
+                try (FileInputStream fis = new FileInputStream(f)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    fis.skip(skip);
+                    while (off < buf.length) {
+                        int n = fis.read(buf, off, buf.length - off);
+                        if (n < 0) break;
+                        off += n;
+                    }
                 }
-                sb.append(sanitize(new String(buf, 0, off, StandardCharsets.UTF_8)));
             }
+            sb.append(sanitize(new String(buf, 0, off, StandardCharsets.UTF_8)));
         } catch (Throwable e) {
             sb.append("(read failed: ").append(e.getMessage()).append(")\n");
         }
@@ -760,6 +766,10 @@ public final class AppLog {
     public static void upload(Context ctx, UploadCallback cb) {
         if (ctx == null) return;
         final Context app = ctx.getApplicationContext();
+        if (!UPLOADING.compareAndSet(false, true)) {
+            MAIN.post(() -> toast(app, "日志正在发送中，请稍候…"));
+            return;
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             toast(app, "正在发送日志…");
         } else {
@@ -811,6 +821,8 @@ public final class AppLog {
             } catch (Throwable e) {
                 msg = "发送失败：" + e.getMessage();
                 append("upload", "fail " + e);
+            } finally {
+                UPLOADING.set(false);
             }
             final boolean fok = ok;
             final String fmsg = msg;

@@ -37,7 +37,8 @@ public class UpdateManager {
     // recreation, manual + auto) must not stack undismissable dialogs.
     private static final java.util.concurrent.atomic.AtomicBoolean NOTICE_SHOWING =
             new java.util.concurrent.atomic.AtomicBoolean(false);
-    private static final Pattern MD_LINK_PATTERN = Pattern.compile("\\[.*?\\]\\((.*?)\\)");
+    private static final java.util.concurrent.atomic.AtomicBoolean DOWNLOADING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private Context mContext;
     private String title = "新版本";
@@ -49,7 +50,7 @@ public class UpdateManager {
     private volatile boolean interceptFlag = false;
 
     private String getCacheDirPath() {
-        return CoilSetup.getDiskCacheDir(mContext).getAbsolutePath();
+        return CoilSetup.getDiskCacheDir(mContext.getApplicationContext()).getAbsolutePath();
     }
 
     public UpdateManager(Context context, String apkUrl, String title, String updateMsg) {
@@ -108,34 +109,37 @@ public class UpdateManager {
                         }
                         String newVersion = (tagName.startsWith("v") || tagName.startsWith("V"))
                                 ? tagName.substring(1) : tagName;
-                        // full/lite share one release: pick the asset for
-                        // this flavor so lite never updates into full.
+                        // full/lite share one release: pick the matching flavor APK so lite never updates into full.
                         String want = ml.puredark.hviewer.BuildConfig.HAS_PROXY ? "full" : "lite";
-                        JsonObject firstAsset = assets.get(0).getAsJsonObject();
+                        JsonObject matchedAsset = null;
+                        JsonObject singleApkFallback = null;
+                        int apkCount = 0;
                         for (int i = 0; i < assets.size(); i++) {
+                            if (!assets.get(i).isJsonObject()) continue;
                             JsonObject a = assets.get(i).getAsJsonObject();
                             String name = (a.has("name") && !a.get("name").isJsonNull())
-                                    ? a.get("name").getAsString().toLowerCase() : "";
-                            if (name.contains(want) && name.endsWith(".apk")) {
-                                firstAsset = a;
-                                break;
+                                    ? a.get("name").getAsString().toLowerCase(java.util.Locale.ROOT) : "";
+                            if (name.endsWith(".apk")) {
+                                apkCount++;
+                                singleApkFallback = a;
+                                if (name.contains(want)) {
+                                    matchedAsset = a;
+                                    break;
+                                }
                             }
                         }
-                        if (!firstAsset.has("browser_download_url") || firstAsset.get("browser_download_url").isJsonNull()) {
-                            AppLog.append("update", "check parse failed: no browser_download_url tag="
-                                    + tagName + " url=" + AppLog.safeUrl(url));
+                        JsonObject targetAsset = matchedAsset != null ? matchedAsset
+                                : (apkCount == 1 ? singleApkFallback : null);
+                        if (targetAsset == null
+                                || !targetAsset.has("browser_download_url")
+                                || targetAsset.get("browser_download_url").isJsonNull()) {
+                            AppLog.append("update", "check parse failed: no matching apk asset want="
+                                    + want + " tag=" + tagName + " url=" + AppLog.safeUrl(url));
                             return;
                         }
-                        String dlUrl = firstAsset.get("browser_download_url").getAsString();
+                        String dlUrl = targetAsset.get("browser_download_url").getAsString();
                         String detail = (version.has("body") && !version.get("body").isJsonNull())
                                 ? version.get("body").getAsString() : "";
-                        Matcher matcher = MD_LINK_PATTERN.matcher(detail);
-                        Logger.d("UpdateManager", detail.length() > 500
-                                ? detail.substring(0, 500) : detail);
-                        if (matcher.find() && matcher.groupCount() > 0) {
-                            dlUrl = matcher.group(1);
-                            detail = matcher.replaceAll("");
-                        }
                         new UpdateManager(context, dlUrl, newVersion + "版本更新", detail)
                                 .checkUpdateInfo(oldVersion, newVersion);
                     }
@@ -215,10 +219,17 @@ public class UpdateManager {
 
     private void showDownloadDialog() {
         if (!(mContext instanceof Activity) || isActivityDead()) return;
+        if (!DOWNLOADING.compareAndSet(false, true)) {
+            Toast.makeText(mContext.getApplicationContext(), "正在下载更新，请稍候", Toast.LENGTH_SHORT).show();
+            return;
+        }
         interceptFlag = false;
         progressState.update(0, "");
         downloadDialog = UpdateDialogHost.showDownload(
-                (Activity) mContext, progressState, () -> interceptFlag = true);
+                (Activity) mContext, progressState, () -> {
+                    interceptFlag = true;
+                    DOWNLOADING.set(false);
+                });
         downloadApk();
     }
 
@@ -227,20 +238,21 @@ public class UpdateManager {
      */
 
     private void downloadApk() {
+        final Context appCtx = mContext.getApplicationContext();
         HViewerHttpClient.getDownloadUtil().download(apkUrl, getCacheDirPath(), new DownloadUtil.OnDownloadListener() {
             private int lastProgress = -1;
             private long lastUiUpdateMs = 0L;
 
             @Override
             public void onDownloadSuccess(File file) {
+                DOWNLOADING.set(false);
+                if (interceptFlag) return;
                 Logger.d("UpdateManager", "file.getAbsolutePath():" + file.getAbsolutePath());
                 MAIN.post(() -> {
                     if (downloadDialog != null && downloadDialog.isShowing()) {
                         try { downloadDialog.dismiss(); } catch (Exception ignored) {}
                     }
-                    if (!isActivityDead()) {
-                        installApk(file);
-                    }
+                    installApk(isActivityDead() ? appCtx : mContext, file);
                 });
             }
 
@@ -250,7 +262,9 @@ public class UpdateManager {
                 if (progress != lastProgress && (progress >= 100 || now - lastUiUpdateMs >= 80)) {
                     lastProgress = progress;
                     lastUiUpdateMs = now;
-                    final String downloadedSize = (downloadedBytes / 1024) + "KB/" + (totalBytes / 1024) + "KB";
+                    final String downloadedSize = totalBytes > 0
+                            ? (downloadedBytes / 1024) + "KB/" + (totalBytes / 1024) + "KB"
+                            : (downloadedBytes / 1024) + "KB";
                     MAIN.post(() -> {
                         if (!isActivityDead()) {
                             progressState.update(progress, downloadedSize);
@@ -262,6 +276,8 @@ public class UpdateManager {
 
             @Override
             public void onDownloadFailed(Exception e) {
+                DOWNLOADING.set(false);
+                if (interceptFlag) return;
                 AppLog.append("update", "apk download failed url=" + AppLog.safeUrl(apkUrl)
                         + " " + (e != null
                                 ? e.getClass().getSimpleName() + ": " + e.getMessage() : "unknown"));
@@ -269,8 +285,11 @@ public class UpdateManager {
                     if (downloadDialog != null && downloadDialog.isShowing()) {
                         try { downloadDialog.dismiss(); } catch (Exception ignored) {}
                     }
-                    if (!isActivityDead() && mContext instanceof BaseActivity)
+                    if (!isActivityDead() && mContext instanceof BaseActivity) {
                         ((BaseActivity) mContext).alert("下载失败", "网络错误");
+                    } else {
+                        Toast.makeText(appCtx, "更新下载失败", Toast.LENGTH_SHORT).show();
+                    }
                 });
             }
         });
@@ -279,22 +298,22 @@ public class UpdateManager {
     /**
      * 安装apk
      */
-    private void installApk(File apkfile) {
-        if (mContext == null || apkfile == null || !apkfile.exists()) {
+    private void installApk(Context ctx, File apkfile) {
+        if (ctx == null || apkfile == null || !apkfile.exists()) {
             return;
         }
         try {
             Logger.d("UpdateManager", apkfile.toString());
             Uri apkUri = FileProvider.getUriForFile(
-                    mContext, mContext.getPackageName() + ".fileprovider", apkfile);
+                    ctx, ctx.getPackageName() + ".fileprovider", apkfile);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            mContext.startActivity(intent);
+            ctx.startActivity(intent);
         } catch (Exception e) {
             AppLog.append("update", "install apk failed "
                     + e.getClass().getSimpleName() + ": " + e.getMessage());
-            Toast.makeText(mContext.getApplicationContext(),
+            Toast.makeText(ctx.getApplicationContext(),
                     "无法调起安装程序，请手动安装更新包", Toast.LENGTH_LONG).show();
         }
     }

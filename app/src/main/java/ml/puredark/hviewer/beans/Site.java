@@ -183,54 +183,39 @@ public class Site {
     public void replace(Site site) {
         if (site == null)
             return;
-        Field[] fs = Site.class.getDeclaredFields();
-        try {
-            for (Field f : fs) {
-                if ("sid".equals(f.getName()) || "gid".equals(f.getName()) || "index".equals(f.getName()))
-                    continue;
-                f.setAccessible(true);
-                if (f.getType() == String.class) {
-                    String value = (String) f.get(site);
-                    f.set(this, value);
-                } else if (f.getType() == Integer.class) {
-                    int value = (int) f.get(site);
-                    if (value != 0)
-                        f.set(this, value);
-                } else if ("categories".equals(f.getName())) {
-                    List<Category> categories = (List<Category>) f.get(site);
-                    if (this.categories != null) {
-                        if (categories == null)
-                            categories = new ArrayList<>();
-                        for (Category category : this.categories) {
-                            if (!categories.contains(category))
-                                categories.add(category);
-                        }
-                    }
-                    f.set(this, categories);
-                } else if (f.getType() == Selector.class) {
-                    Selector oldProp = (Selector) f.get(this);
-                    Selector newProp = (Selector) f.get(site);
-                    /*if (oldProp == null)
-                        oldProp = newProp;
-                    else
-                        oldProp.replace(newProp);*/
-                    oldProp = newProp;
-                    f.set(this, oldProp);
-                } else if (f.getType() == Rule.class) {
-                    Rule oldProp = (Rule) f.get(this);
-                    Rule newProp = (Rule) f.get(site);
-                    /*if (oldProp == null)
-                        oldProp = newProp;
-                    else
-                        oldProp.replace(newProp);*/
-                    oldProp = newProp;
-                    f.set(this, oldProp);
-                } else {
-                    f.set(this, f.get(site));
+        this.title = site.title;
+        this.indexUrl = site.indexUrl;
+        this.galleryUrl = site.galleryUrl;
+        this.searchUrl = site.searchUrl;
+        this.loginUrl = site.loginUrl;
+        if (site.versionCode != 0) {
+            this.versionCode = site.versionCode;
+        }
+        this.picUrlSelector = site.picUrlSelector;
+        this.cookie = site.cookie;
+        this.header = site.header;
+        this.flag = site.flag;
+        this.isGrid = site.isGrid;
+        if (site.categories != null || this.categories != null) {
+            List<Category> merged = new ArrayList<>();
+            if (site.categories != null) {
+                for (Category c : site.categories) {
+                    if (c != null) merged.add(c);
                 }
             }
-        } catch (IllegalAccessException e) {
-            AppLog.error("Site", "replace", e);
+            if (this.categories != null) {
+                for (Category c : this.categories) {
+                    if (c != null && !merged.contains(c)) merged.add(c);
+                }
+            }
+            this.categories = merged;
         }
+        this.categoryRule = site.categoryRule;
+        this.favoriteAction = site.favoriteAction;
+        this.indexRule = site.indexRule;
+        this.galleryRule = site.galleryRule;
+        this.searchRule = site.searchRule;
+        this.extraRule = site.extraRule;
     }
+
 }

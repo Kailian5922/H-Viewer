@@ -27,80 +27,114 @@ public class DownloadUtil {
      * @param listener 下载监听
      */
     public void download(final String url, final String saveDir, final OnDownloadListener listener) {
-        Request request = new Request.Builder().url(url).build();
+        if (url == null || !url.startsWith("http")) {
+            if (listener != null) {
+                listener.onDownloadFailed(new IllegalArgumentException("Invalid download URL"));
+            }
+            return;
+        }
+        Request request;
+        try {
+            request = new Request.Builder().url(url).build();
+        } catch (IllegalArgumentException e) {
+            if (listener != null) listener.onDownloadFailed(e);
+            return;
+        }
         okHttpClient.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
-                // 下载失败
-                listener.onDownloadFailed(e);
+                if (listener != null) listener.onDownloadFailed(e);
             }
+
             @Override
             public void onResponse(Call call, Response response) throws IOException {
                 InputStream is = null;
-                byte[] buf = new byte[2048];
-                int len = 0;
+                byte[] buf = new byte[16 * 1024];
+                int len;
                 FileOutputStream fos = null;
-                // 储存下载文件的目录
-                String savePath = isExistDir(saveDir);
+                File file = null;
+                boolean cancelled = false;
                 try {
+                    if (!response.isSuccessful() || response.body() == null) {
+                        if (listener != null) {
+                            listener.onDownloadFailed(new IOException("HTTP " + response.code()));
+                        }
+                        return;
+                    }
+                    String savePath = isExistDir(saveDir);
                     is = response.body().byteStream();
                     long total = response.body().contentLength();
-                    File file = new File(savePath, getNameFromUrl(url));
+                    file = new File(savePath, getNameFromUrl(url));
                     fos = new FileOutputStream(file);
                     long sum = 0;
                     while ((len = is.read(buf)) != -1) {
                         fos.write(buf, 0, len);
                         sum += len;
-                        int progress = (int) (sum * 1.0f / total * 100);
-                        // 下载中
-                        if(!listener.onDownloading(progress, sum, total))
+                        int progress = total > 0
+                                ? (int) Math.min(100, (sum * 100L) / total)
+                                : 0;
+                        if (listener != null && !listener.onDownloading(progress, sum, total)) {
+                            cancelled = true;
                             break;
+                        }
                     }
                     fos.flush();
-                    // 下载完成
-                    listener.onDownloadSuccess(file);
+                    fos.close();
+                    fos = null;
+                    if (cancelled) {
+                        if (file.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            file.delete();
+                        }
+                        return;
+                    }
+                    if (listener != null) listener.onDownloadSuccess(file);
                 } catch (Exception e) {
-                    listener.onDownloadFailed(e);
+                    if (fos != null) {
+                        try { fos.close(); } catch (IOException ignored) {}
+                        fos = null;
+                    }
+                    if (file != null && file.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        file.delete();
+                    }
+                    if (listener != null) listener.onDownloadFailed(e);
                 } finally {
                     try {
-                        if (is != null)
-                            is.close();
-                    } catch (IOException e) {
-                    }
+                        if (is != null) is.close();
+                    } catch (IOException ignored) {}
                     try {
-                        if (fos != null)
-                            fos.close();
-                    } catch (IOException e) {
-                    }
+                        if (fos != null) fos.close();
+                    } catch (IOException ignored) {}
+                    try {
+                        response.close();
+                    } catch (Exception ignored) {}
                 }
             }
         });
     }
 
     /**
-     * @param saveDir
-     * @return
-     * @throws IOException
      * 判断下载目录是否存在
      */
     private String isExistDir(String saveDir) throws IOException {
-        // 下载位置
         File downloadFile = new File(saveDir);
-        if (!downloadFile.mkdirs()) {
-            downloadFile.createNewFile();
+        if (!downloadFile.exists() && !downloadFile.mkdirs() && !downloadFile.isDirectory()) {
+            throw new IOException("Cannot create dir: " + saveDir);
         }
-        String savePath = downloadFile.getAbsolutePath();
-        return savePath;
+        return downloadFile.getAbsolutePath();
     }
 
     /**
-     * @param url
-     * @return
      * 从下载连接中解析出文件名
      */
     @NonNull
     private String getNameFromUrl(String url) {
-        return url.substring(url.lastIndexOf("/") + 1);
+        int q = url.indexOf('?');
+        String clean = q > 0 ? url.substring(0, q) : url;
+        int slash = clean.lastIndexOf('/');
+        String name = (slash >= 0 && slash + 1 < clean.length()) ? clean.substring(slash + 1) : "update.apk";
+        return name.isEmpty() ? "update.apk" : name;
     }
 
     public interface OnDownloadListener {
