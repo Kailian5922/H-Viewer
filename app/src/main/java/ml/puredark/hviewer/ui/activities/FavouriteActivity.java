@@ -30,7 +30,11 @@ public class FavouriteActivity extends BaseActivity {
     private FavouriteHolder favouriteHolder;
     private FavouriteComposeHost.Controller composeController;
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean syncCancelled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private boolean skipNextResumeReload = false;
+    private boolean didInitialAutoClassify = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,7 +66,12 @@ public class FavouriteActivity extends BaseActivity {
                 title -> runDbAndReload(() -> addFavGroupNormalized(title)),
                 (group, newName) -> runDbAndReload(() -> renameFavGroupPreservingOrder(group, newName)),
                 group -> runDbAndReload(() -> favouriteHolder.deleteFavGroup(group)),
-                item -> runDbAndReload(() -> favouriteHolder.deleteFavourite(item)),
+                item -> runDbAndReload(() -> {
+                    if (item != null) {
+                        favouriteHolder.deleteFavourite(item);
+                        FavoriteSync.syncRemove(item.site, item.idCode);
+                    }
+                }),
                 () -> runDbAndReload(() -> favouriteHolder.clear()),
                 (item, targetGroup) -> runDbAndReloadWithExpand(() -> moveFavouriteToGroup(item, targetGroup)),
                 (item, title) -> runDbAndReloadWithExpand(() -> createGroupAndMoveFavourite(item, title)),
@@ -80,24 +89,25 @@ public class FavouriteActivity extends BaseActivity {
 
     /**
      * Merge cloud favourites (sites declaring favoriteAction.listUrl) into
-     * the local favourites in the background; the list shows first and
-     * refreshes only if something new arrived. Failures stay silent.
+     * the local favourites on a dedicated background thread so local DB
+     * mutations on dbExecutor never stall behind network crawling.
      */
     private void pullCloudFavourites() {
-        if (dbExecutor.isShutdown()) return;
-        dbExecutor.execute(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (favouriteHolder == null) {
-                favouriteHolder = new FavouriteHolder(getApplicationContext());
+        if (syncExecutor.isShutdown()) return;
+        final android.content.Context appCtx = getApplicationContext();
+        syncExecutor.execute(() -> {
+            if (syncCancelled.get()) return;
+            FavouriteHolder syncHolder = new FavouriteHolder(appCtx);
+            int added = 0;
+            try {
+                added = FavoriteSync.pullCloudFavourites(appCtx, syncHolder, syncCancelled);
+            } finally {
+                syncHolder.onDestroy();
             }
-            int added = FavoriteSync.pullCloudFavourites(
-                    getApplicationContext(), favouriteHolder);
-            if (added <= 0 || isFinishing() || isDestroyed()) return;
-            final List<Pair<CollectionGroup, List<LocalCollection>>> groups =
-                    favouriteHolder.getFavourites();
+            if (added <= 0 || syncCancelled.get()) return;
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed() && composeController != null) {
-                    composeController.updateGroups(groups);
+                if (!isFinishing() && !isDestroyed()) {
+                    runDbAndReload(null);
                 }
             });
         });
@@ -227,16 +237,28 @@ public class FavouriteActivity extends BaseActivity {
     private void deleteFavourites(List<? extends LocalCollection> items) {
         if (items == null || items.isEmpty()) return;
         Set<Integer> seen = new HashSet<>();
+        List<LocalCollection> deleted = new ArrayList<>();
         favouriteHolder.beginTransaction();
         try {
             for (LocalCollection item : items) {
                 if (item == null || !seen.add(item.cid)) continue;
                 favouriteHolder.deleteFavourite(item);
+                deleted.add(item);
             }
             favouriteHolder.setTransactionSuccessful();
         } finally {
             favouriteHolder.endTransaction();
         }
+        for (LocalCollection item : deleted) {
+            FavoriteSync.syncRemove(item.site, item.idCode);
+        }
+    }
+
+    private static String siteGroupKey(LocalCollection item) {
+        int sid = (item != null && item.site != null) ? item.site.sid : 0;
+        if (sid > 0) return "sid_" + sid;
+        String title = (item != null && item.site != null && item.site.title != null) ? item.site.title : "";
+        return "title_" + title;
     }
 
     private void reorderFavouriteInGroup(CollectionGroup group, LocalCollection item, boolean moveUp) {
@@ -250,16 +272,20 @@ public class FavouriteActivity extends BaseActivity {
             }
         }
         if (items == null || items.size() < 2) return;
-        int pos = -1;
+        String targetSiteKey = siteGroupKey(item);
+        List<Integer> sameSiteIndices = new ArrayList<>();
+        int subPos = -1;
         for (int i = 0; i < items.size(); i++) {
-            if (items.get(i) != null && items.get(i).cid == item.cid) {
-                pos = i;
-                break;
+            LocalCollection col = items.get(i);
+            if (col == null) continue;
+            if (targetSiteKey.equals(siteGroupKey(col))) {
+                if (col.cid == item.cid) subPos = sameSiteIndices.size();
+                sameSiteIndices.add(i);
             }
         }
-        int targetPos = moveUp ? pos - 1 : pos + 1;
-        if (pos < 0 || targetPos < 0 || targetPos >= items.size()) return;
-        Collections.swap(items, pos, targetPos);
+        int targetSubPos = moveUp ? subPos - 1 : subPos + 1;
+        if (subPos < 0 || targetSubPos < 0 || targetSubPos >= sameSiteIndices.size()) return;
+        Collections.swap(items, sameSiteIndices.get(subPos), sameSiteIndices.get(targetSubPos));
         favouriteHolder.beginTransaction();
         try {
             for (int i = 0; i < items.size(); i++) {
@@ -320,10 +346,13 @@ public class FavouriteActivity extends BaseActivity {
             if (mutation != null) {
                 expandGid = mutation.run();
             }
-            // Old favourites in "未分类" join their site-category group
-            // (only while the auto-classify switch is on).
-            if (FavouriteHolder.isAutoClassifyEnabled(getApplicationContext())) {
-                favouriteHolder.autoClassifyUncategorized(getApplicationContext());
+            // Backfill old uncategorized favourites once on initial open so manual
+            // moves back into "未分类" are respected.
+            if (!didInitialAutoClassify) {
+                didInitialAutoClassify = true;
+                if (FavouriteHolder.isAutoClassifyEnabled(getApplicationContext())) {
+                    favouriteHolder.autoClassifyUncategorized(getApplicationContext());
+                }
             }
             final List<Pair<CollectionGroup, List<LocalCollection>>> groups = favouriteHolder.getFavourites();
             final int gidToExpand = expandGid;
@@ -350,6 +379,8 @@ public class FavouriteActivity extends BaseActivity {
 
     @Override
     public void onDestroy() {
+        syncCancelled.set(true);
+        syncExecutor.shutdownNow();
         if (!dbExecutor.isShutdown()) {
             dbExecutor.execute(() -> {
                 if (favouriteHolder != null) {

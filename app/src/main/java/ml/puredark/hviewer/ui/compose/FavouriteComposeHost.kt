@@ -260,11 +260,13 @@ object FavouriteComposeHost {
 
         val supportsBatchOps = onMoveItems != null || onDeleteItems != null ||
             onMoveItem != null || onCreateGroupAndMoveItems != null
-        val allItems = groups.flatMap { it.second ?: emptyList() }
-        val selectedItems = if (selectionMode) {
-            allItems.filter { it.cid in selectedIds }
-        } else {
-            emptyList()
+        val allItems = remember(groups) { groups.flatMap { it.second ?: emptyList() } }
+        val selectedItems = remember(allItems, selectionMode, selectedIds) {
+            if (selectionMode) {
+                allItems.filter { it.cid in selectedIds }
+            } else {
+                emptyList()
+            }
         }
 
         fun exitSelectionMode() {
@@ -839,7 +841,12 @@ object FavouriteComposeHost {
             val groupPair = groups.firstOrNull { it.first?.gid == target.gid }
                 ?: groups.firstOrNull { p -> p.second?.any { it.cid == target.cid } == true }
             val group = groupPair?.first
-            val siblings = groupPair?.second ?: emptyList()
+            fun siteKeyOf(item: LocalCollection): String {
+                val sid = item.site?.sid ?: 0
+                return if (sid > 0) "sid_$sid" else "title_${item.site?.title ?: ""}"
+            }
+            val targetSiteKey = siteKeyOf(target)
+            val siblings = (groupPair?.second ?: emptyList()).filter { siteKeyOf(it) == targetSiteKey }
             val itemIndex = siblings.indexOfFirst { it.cid == target.cid }
             val actions = buildList {
                 if (onMoveItem != null || onCreateGroupAndMoveItem != null) {

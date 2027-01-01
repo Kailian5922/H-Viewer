@@ -84,6 +84,11 @@ public final class FavoriteSync {
      * Failures are logged and skipped. Returns how many items were added.
      */
     public static int pullCloudFavourites(Context context, FavouriteHolder holder) {
+        return pullCloudFavourites(context, holder, null);
+    }
+
+    public static int pullCloudFavourites(Context context, FavouriteHolder holder,
+                                          java.util.concurrent.atomic.AtomicBoolean cancelled) {
         if (context == null || holder == null) return 0;
         List<Site> sites = cloudSites(context);
         if (sites.isEmpty()) {
@@ -109,8 +114,9 @@ public final class FavoriteSync {
         boolean autoClassify = FavouriteHolder.isAutoClassifyEnabled(context);
         int added = 0;
         for (Site site : sites) {
+            if (cancelled != null && cancelled.get()) break;
             try {
-                added += pullSite(context, holder, site, existing, nextIndexByGid, autoClassify);
+                added += pullSite(context, holder, site, existing, nextIndexByGid, autoClassify, cancelled);
             } catch (Exception e) {
                 AppLog.append("favsync", "pull failed site=" + site.title + " error=" + e);
             }
@@ -142,20 +148,39 @@ public final class FavoriteSync {
         return result;
     }
 
+    private static int parseStartPage(String template) {
+        try {
+            Map<String, String> matchResult = RuleParser.parseUrl(template);
+            String pageStr = matchResult.get("page");
+            if (pageStr != null && !pageStr.isEmpty()) {
+                String[] parts = pageStr.split(":");
+                if (parts.length >= 1 && !parts[0].isEmpty()) {
+                    return Integer.parseInt(parts[0]);
+                }
+            }
+        } catch (Exception ignored) {}
+        return 1;
+    }
+
     private static int pullSite(Context context, FavouriteHolder holder, Site site,
                                 Set<String> existing, Map<Integer, Integer> nextIndexByGid,
-                                boolean autoClassify) {
+                                boolean autoClassify,
+                                java.util.concurrent.atomic.AtomicBoolean cancelled) {
         String template = site.favoriteAction.listUrl;
         boolean paged = template.contains("{page");
+        int startPage = paged ? parseStartPage(template) : 1;
         CollectionGroup target = null;
         Set<String> seenThisPull = new HashSet<>();
         int added = 0;
         int fetched = 0;
 
-        for (int page = 1; page <= MAX_PAGES && fetched < MAX_ITEMS; page++) {
+        for (int pageOffset = 0; pageOffset < MAX_PAGES && fetched < MAX_ITEMS; pageOffset++) {
+            if (cancelled != null && cancelled.get()) break;
+            int page = startPage + pageOffset;
             String url = RuleParser.parseUrl(template, page, "", "", null);
             if (TextUtils.isEmpty(url) || !url.startsWith("http")) break;
             Object result = HViewerHttpClient.get(url, site.getHeaders());
+            if (cancelled != null && cancelled.get()) break;
             if (!(result instanceof String) || TextUtils.isEmpty((String) result)) {
                 AppLog.append("favsync", "pull empty site=" + site.title + " page=" + page);
                 break;
@@ -165,32 +190,43 @@ public final class FavoriteSync {
             if (items == null || items.isEmpty()) {
                 AppLog.append("favsync", "pull parsed 0 items site=" + site.title
                         + " page=" + page + " bodyLen=" + ((String) result).length()
-                        + (page == 1 ? " (empty list or indexRule mismatch)" : " (end of list)"));
+                        + (pageOffset == 0 ? " (empty list or indexRule mismatch)" : " (end of list)"));
                 break;
             }
 
             int freshOnPage = 0;
+            List<LocalCollection> toInsert = new ArrayList<>();
             for (Collection item : items) {
                 if (item == null || TextUtils.isEmpty(item.idCode)) continue;
                 fetched++;
                 if (!seenThisPull.add(item.idCode)) continue;
                 freshOnPage++;
                 if (existing.contains(key(site.title, item.idCode))) continue;
+                toInsert.add(new LocalCollection(item, site));
+            }
+            if (!toInsert.isEmpty()) {
                 if (target == null) {
                     target = holder.getOrCreateGroupByTitle(autoClassify
                             ? FavouriteHolder.siteCategoryTitle(context, site)
                             : "未分类");
                     if (target == null) return added;
                 }
-                LocalCollection local = new LocalCollection(item, site);
-                local.gid = target.gid;
-                int next = nextIndexByGid.containsKey(target.gid)
-                        ? nextIndexByGid.get(target.gid) : 1;
-                local.index = next;
-                if (holder.addFavourite(local) >= 0) {
-                    nextIndexByGid.put(target.gid, next + 1);
-                    existing.add(key(site.title, item.idCode));
-                    added++;
+                holder.beginTransaction();
+                try {
+                    for (LocalCollection local : toInsert) {
+                        local.gid = target.gid;
+                        int next = nextIndexByGid.containsKey(target.gid)
+                                ? nextIndexByGid.get(target.gid) : 1;
+                        local.index = next;
+                        if (holder.addFavourite(local) >= 0) {
+                            nextIndexByGid.put(target.gid, next + 1);
+                            existing.add(key(site.title, local.idCode));
+                            added++;
+                        }
+                    }
+                    holder.setTransactionSuccessful();
+                } finally {
+                    holder.endTransaction();
                 }
             }
             // A page with no new ids means the list is exhausted (or the

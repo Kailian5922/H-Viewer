@@ -67,12 +67,16 @@ public class FavouriteHolder {
             where.append("`title` = ?");
             args.add(item.title);
         }
-        where.append(" AND ");
-        if (item.referer == null) {
-            where.append("`referer` IS NULL");
-        } else {
-            where.append("`referer` = ?");
-            args.add(item.referer);
+        // Only require referer match when idCode is missing; cloud-pulled and
+        // index/search items carry different referers for the same collection.
+        if (item.idCode == null || item.idCode.isEmpty()) {
+            where.append(" AND ");
+            if (item.referer == null) {
+                where.append("`referer` IS NULL");
+            } else {
+                where.append("`referer` = ?");
+                args.add(item.referer);
+            }
         }
         return where.toString();
     }
@@ -155,17 +159,20 @@ public class FavouriteHolder {
         try {
             Gson gson = gson();
             int i = groupCursor.getColumnIndex("title");
+            int groupIdxCol = groupCursor.getColumnIndex("index");
             while (groupCursor.moveToNext()) {
                 if (i >= 0) {
                     int gid = groupCursor.getInt(0);
                     String title = groupCursor.getString(i);
                     CollectionGroup group = new CollectionGroup(gid, title);
+                    if (groupIdxCol >= 0) group.index = groupCursor.getInt(groupIdxCol);
                     List<LocalCollection> favourites = new ArrayList<>();
                     Cursor cursor = dbHelper.query("SELECT * FROM " + dbName + " WHERE `gid` = ? ORDER BY `index` ASC",
                             String.valueOf(group.gid));
                     if (cursor != null) {
                         try {
                             int j = cursor.getColumnIndex("json");
+                            int itemIdxCol = cursor.getColumnIndex("index");
                             while (cursor.moveToNext()) {
                                 int id = cursor.getInt(0);
                                 if (j >= 0) {
@@ -174,6 +181,7 @@ public class FavouriteHolder {
                                     if (collection != null) {
                                         collection.cid = id;
                                         collection.gid = group.gid;
+                                        if (itemIdxCol >= 0) collection.index = cursor.getInt(itemIdxCol);
                                         favourites.add(collection);
                                     }
                                 }
@@ -200,11 +208,13 @@ public class FavouriteHolder {
 
         try {
             int i = groupCursor.getColumnIndex("title");
+            int idxCol = groupCursor.getColumnIndex("index");
             while (groupCursor.moveToNext()) {
                 if (i >= 0) {
                     int gid = groupCursor.getInt(0);
                     String title = groupCursor.getString(i);
                     CollectionGroup group = new CollectionGroup(gid, title);
+                    if (idxCol >= 0) group.index = groupCursor.getInt(idxCol);
                     collectionGroups.add(group);
                 }
             }
@@ -314,18 +324,55 @@ public class FavouriteHolder {
         if (uncategorized == null) return;
         List<LocalCollection> pending = null;
         Map<Integer, Integer> nextIndexByGid = new HashMap<>();
+        Map<String, CollectionGroup> favGroupCache = new HashMap<>();
         for (Pair<CollectionGroup, List<LocalCollection>> pair : getFavourites()) {
             if (pair == null || pair.first == null || pair.second == null) continue;
             nextIndexByGid.put(pair.first.gid, pair.second.size() + 1);
+            if (pair.first.title != null) favGroupCache.put(pair.first.title.trim(), pair.first);
             if (pair.first.gid == uncategorized.gid) pending = pair.second;
         }
         if (pending == null || pending.isEmpty()) return;
+
+        // Preload site group maps once instead of opening SiteHolder + deserializing all sites per item.
+        Map<Integer, String> gidToCategory = new HashMap<>();
+        Map<String, String> titleToCategory = new HashMap<>();
+        SiteHolder siteHolder = new SiteHolder(context);
+        try {
+            for (Pair<SiteGroup, List<Site>> pair : siteHolder.getSites()) {
+                if (pair == null || pair.first == null) continue;
+                String gTitle = pair.first.title != null ? pair.first.title.trim() : "";
+                if (gTitle.isEmpty() || "未分类".equals(gTitle)) continue;
+                gidToCategory.put(pair.first.gid, gTitle);
+                if (pair.second != null) {
+                    for (Site s : pair.second) {
+                        if (s != null && s.title != null && !titleToCategory.containsKey(s.title)) {
+                            titleToCategory.put(s.title, gTitle);
+                        }
+                    }
+                }
+            }
+        } finally {
+            siteHolder.onDestroy();
+        }
+
         beginTransaction();
         try {
             for (LocalCollection item : pending) {
                 if (item == null) continue;
-                String category = siteCategoryTitle(context, item.site);
-                CollectionGroup target = getOrCreateGroupByTitle(category);
+                String category = "其他";
+                if (item.site != null) {
+                    String byGid = gidToCategory.get(item.site.gid);
+                    if (byGid != null) {
+                        category = byGid;
+                    } else if (item.site.title != null && titleToCategory.containsKey(item.site.title)) {
+                        category = titleToCategory.get(item.site.title);
+                    }
+                }
+                CollectionGroup target = favGroupCache.get(category);
+                if (target == null) {
+                    target = getOrCreateGroupByTitle(category);
+                    if (target != null) favGroupCache.put(category, target);
+                }
                 if (target == null || target.gid == uncategorized.gid) continue;
                 int next = nextIndexByGid.containsKey(target.gid)
                         ? nextIndexByGid.get(target.gid) : 1;
