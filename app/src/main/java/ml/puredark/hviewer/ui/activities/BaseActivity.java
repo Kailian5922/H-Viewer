@@ -322,7 +322,7 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
             if (backCount == 1)
                 showSnackBar("再按一次退出");
             else if (backCount >= 2) {
-                if (btnReturnIcon != null)
+                if (btnReturn != null && btnReturnIcon != null)
                     AnimationOnActivity.reverse(btnReturnIcon, new Animator.AnimatorListener() {
                         @Override
                         public void onAnimationStart(Animator animation) {

@@ -59,6 +59,7 @@ public final class PrivacyGuard {
     private static boolean wentBackground = false;
     private static boolean installed = false;
     private static long suppressRelockUntil = 0;
+    private static boolean relockInFlight = false;
 
     // Overlay state tracking: an activity that lost window focus but is
     // still resumed has an in-app overlay on top (our own AlertDialog /
@@ -91,6 +92,10 @@ public final class PrivacyGuard {
      */
     public static void suppressNextRelock() {
         suppressRelockUntil = System.currentTimeMillis() + 5 * 60 * 1000;
+    }
+
+    public static void clearRelockSuppression() {
+        suppressRelockUntil = 0;
     }
 
     private PrivacyGuard() {
@@ -161,7 +166,12 @@ public final class PrivacyGuard {
                 resumedActivities.add(activity);
                 overlayActivities.remove(activity);
                 cancelPendingCoverCheck(activity);
-                hideBlurOverlay(activity);
+                if (activity instanceof LockActivity) {
+                    relockInFlight = false;
+                    hideBlurOverlay(activity);
+                } else if (!relockInFlight) {
+                    hideBlurOverlay(activity);
+                }
                 // Re-apply so toggling the switch takes effect on pages
                 // already sitting in the back stack.
                 applySecureFlag(activity);
@@ -184,6 +194,7 @@ public final class PrivacyGuard {
                     // is not leaving the app.
                     if (!activity.isChangingConfigurations()) {
                         wentBackground = true;
+                        relockInFlight = false;
                         // Whole app is background now (internal navigation
                         // would have started its target already, keeping
                         // startedCount > 0): cover immediately, no
@@ -201,6 +212,9 @@ public final class PrivacyGuard {
 
             @Override
             public void onActivityDestroyed(Activity activity) {
+                if (activity instanceof LockActivity) {
+                    relockInFlight = false;
+                }
                 resumedActivities.remove(activity);
                 overlayActivities.remove(activity);
                 taskDescriptionApplied.remove(activity);
@@ -344,7 +358,9 @@ public final class PrivacyGuard {
 
     /** Remove the blur cover (window focus regained / resumed). */
     public static void uncover(Activity activity) {
-        if (activity != null) hideBlurOverlay(activity);
+        if (activity != null && (!relockInFlight || activity instanceof LockActivity)) {
+            hideBlurOverlay(activity);
+        }
     }
 
     /**
@@ -447,6 +463,7 @@ public final class PrivacyGuard {
         }
         if (!isRelockEnabled(activity)) return;
         if (!LockActivity.isSetLockMethod(activity)) return;
+        relockInFlight = true;
         Intent intent = new Intent(activity, LockActivity.class);
         intent.putExtra(LockActivity.EXTRA_RELOCK, true);
         activity.startActivity(intent);

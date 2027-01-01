@@ -119,6 +119,9 @@ public class CollectionActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         fromCoverExpand = getIntent() != null
                 && getIntent().getBooleanExtra(EXTRA_FROM_COVER_EXPAND, false);
+        if (fromCoverExpand) {
+            setSwipeBackEnable(false);
+        }
 
         if (HViewerApplication.temp instanceof Site)
             site = (Site) HViewerApplication.temp;
@@ -457,6 +460,17 @@ public class CollectionActivity extends BaseActivity {
                         ? data.getStringExtra(CloudflareChallengeActivity.RESULT_COOKIES) : null;
                 if (site != null && !TextUtils.isEmpty(freshCookies)) {
                     site.cookie = HViewerHttpClient.mergeCookies(site.cookie, freshCookies);
+                    final Site siteToSave = site;
+                    dbExecutor.execute(() -> {
+                        if (activityDestroyed) return;
+                        ml.puredark.hviewer.dataholders.SiteHolder sh =
+                                new ml.puredark.hviewer.dataholders.SiteHolder(getApplicationContext());
+                        try {
+                            sh.updateSite(siteToSave);
+                        } finally {
+                            sh.onDestroy();
+                        }
+                    });
                 }
                 refreshing = true;
                 composeController.getLoading().setValue(true);
@@ -465,6 +479,34 @@ public class CollectionActivity extends BaseActivity {
                 lastCfCancelAt = System.currentTimeMillis();
             }
         }
+    }
+
+    private static java.util.Map<String, String> buildWebViewHeaders(Site site, String targetUrl) {
+        java.util.Map<String, String> map = new java.util.HashMap<>();
+        if (site == null) return map;
+        List<androidx.core.util.Pair<String, String>> headers = site.getHeaders();
+        if (headers != null) {
+            for (androidx.core.util.Pair<String, String> h : headers) {
+                if (h == null || h.first == null || h.second == null) continue;
+                String name = h.first.trim();
+                String value = h.second.trim();
+                if (name.isEmpty()) continue;
+                if ("cookie".equalsIgnoreCase(name)) {
+                    try {
+                        if (!TextUtils.isEmpty(targetUrl)) {
+                            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                            for (String pair : value.split(";")) {
+                                String p = pair.trim();
+                                if (!p.isEmpty()) cm.setCookie(targetUrl, p);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                } else {
+                    map.put(name, value);
+                }
+            }
+        }
+        return map;
     }
 
     private void getCollectionDetail(final int page) {
@@ -519,31 +561,37 @@ public class CollectionActivity extends BaseActivity {
                     }
                     pageFinishedDispatched = true;
                     if (site.hasFlag(Site.FLAG_IFRAME_GALLERY)) {
-                        String js = "javascript:" +
-                                "var iframes =document.querySelectorAll(\"iframe\");" +
+                        String js = "var iframes =document.querySelectorAll(\"iframe\");" +
                                 "var host = window.location.protocol + \"//\" + window.location.host;" +
-                                "for (i = 0; i < iframes.length; i++) {" +
+                                "for (var i = 0; i < iframes.length; i++) {" +
                                 "var iframe = iframes[i];" +
-                                "if(iframe.src.startsWith(host))" +
+                                "if(iframe.src && iframe.src.startsWith(host))" +
                                 "iframe.outerHTML = iframe.contentWindow.document.body.innerHTML;" +
-                                "} ";
-                        mWebView.loadUrl(js);
+                                "}";
+                        mWebView.evaluateJavascript(js, null);
                     }
                     final String quotedUrl = JSONObject.quote(loadedUrl != null ? loadedUrl : "");
-                    if (!TextUtils.isEmpty(site.galleryRule.js)) {
-                        mWebView.loadUrl("javascript:" + site.galleryRule.js);
+                    final String ruleJs = (activeRule != null && !TextUtils.isEmpty(activeRule.js))
+                            ? activeRule.js
+                            : (site.galleryRule != null ? site.galleryRule.js : null);
+                    if (!TextUtils.isEmpty(ruleJs)) {
+                        mWebView.evaluateJavascript(ruleJs, null);
                         jsFinishRunnable = () -> {
                             if (activityDestroyed || isFinishing() || isDestroyed()) return;
                             if (generation != fetchGeneration || delivered[0] || mWebView == null) return;
                             delivered[0] = true;
-                            mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
-                                    + quotedUrl + ", " + page + ", " + generation + ");");
+                            mWebView.evaluateJavascript(
+                                    "window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                                            + quotedUrl + ", " + page + ", " + generation + ");",
+                                    null);
                         };
                         mainHandler.postDelayed(jsFinishRunnable, 2500); // rule js may fetch video source async
                     } else {
                         delivered[0] = true;
-                        mWebView.loadUrl("javascript:window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
-                                + quotedUrl + ", " + page + ", " + generation + ");");
+                        mWebView.evaluateJavascript(
+                                "window.HtmlParser.onResultGotForGen(document.documentElement.outerHTML, "
+                                        + quotedUrl + ", " + page + ", " + generation + ");",
+                                null);
                     }
                 }
 
@@ -601,7 +649,12 @@ public class CollectionActivity extends BaseActivity {
                     return super.onConsoleMessage(consoleMessage);
                 }
             });
-            mWebView.loadUrl(url);
+            java.util.Map<String, String> webHeaders = buildWebViewHeaders(site, url);
+            if (!webHeaders.isEmpty()) {
+                mWebView.loadUrl(url, webHeaders);
+            } else {
+                mWebView.loadUrl(url);
+            }
         } else {
             boolean post = site.hasFlag(Site.FLAG_POST_GALLERY) || site.hasFlag(Site.FLAG_POST_ALL);
             HViewerHttpClient.get(url, site.getHeaders(), post,
@@ -615,8 +668,6 @@ public class CollectionActivity extends BaseActivity {
                                 return;
                             }
                             processResultOnUi((String) result, url, page, generation);
-                            if (flagSetNull)
-                                mainHandler.postDelayed(() -> pictureViewerActivity = null, 500);
                         }
 
                         @Override
@@ -631,8 +682,10 @@ public class CollectionActivity extends BaseActivity {
                             } else if (error != null) {
                                 showSnackBar(error.getErrorString());
                             }
-                            if (flagSetNull)
+                            if (flagSetNull) {
+                                flagSetNull = false;
                                 mainHandler.postDelayed(() -> pictureViewerActivity = null, 500);
+                            }
                         }
                     });
         }
@@ -690,6 +743,10 @@ public class CollectionActivity extends BaseActivity {
                             ? extractedNext : null;
                 }
                 applyParsedResult(parsed, page);
+                if (flagSetNull) {
+                    flagSetNull = false;
+                    mainHandler.postDelayed(() -> pictureViewerActivity = null, 500);
+                }
             });
         });
     }
@@ -756,6 +813,9 @@ public class CollectionActivity extends BaseActivity {
                 emptyVideo = true;
             }
         } else {
+            if (page == startPage) {
+                videoList.clear();
+            }
             emptyVideo = true;
         }
 
@@ -763,6 +823,9 @@ public class CollectionActivity extends BaseActivity {
         composeController.updateVideos(videoList);
         composeController.getShowVideoTab().setValue(!videoList.isEmpty());
 
+        if (page == startPage) {
+            commentList.clear();
+        }
         if (parsed.comments != null && !parsed.comments.isEmpty()) {
             final Comment firstComment = parsed.comments.get(0);
             if (!commentList.contains(firstComment)) {

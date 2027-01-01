@@ -42,11 +42,15 @@ suspend fun PointerInputScope.inspectDragGestures(
                 break
             }
             if (change.changedToUpIgnoreConsumed()) {
-                // Always consume the up, tap included, so the click does
-                // not bubble to the card/row underneath (tapping the
-                // WARP switch also opened its management panel).
-                change.consume()
-                onDragEnd(change)
+                if (!claimed && change.isConsumed) {
+                    onDragAbort()
+                } else {
+                    // Always consume the up, tap included, so the click does
+                    // not bubble to the card/row underneath (tapping the
+                    // WARP switch also opened its management panel).
+                    change.consume()
+                    onDragEnd(change)
+                }
                 break
             }
             if (!claimed && change.isConsumed) {

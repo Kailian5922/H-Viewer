@@ -93,7 +93,11 @@ class DampedDragAnimation(
         }
     }
 
+    private var releaseJob: kotlinx.coroutines.Job? = null
+
     fun press() {
+        releaseJob?.cancel()
+        releaseJob = null
         velocityTracker.resetTracking()
         animationScope.launch {
             launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
@@ -103,7 +107,8 @@ class DampedDragAnimation(
     }
 
     fun release() {
-        animationScope.launch {
+        releaseJob?.cancel()
+        releaseJob = animationScope.launch {
             withFrameNanos {}
             if (value != targetValue) {
                 val threshold = (valueRange.endInclusive - valueRange.start) * 0.025f
@@ -114,6 +119,13 @@ class DampedDragAnimation(
             launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(initialScale, scaleXAnimationSpec) }
             launch { scaleYAnimation.animateTo(initialScale, scaleYAnimationSpec) }
+        }
+    }
+
+    fun resetVelocity() {
+        velocityTracker.resetTracking()
+        animationScope.launch {
+            velocityAnimation.animateTo(0f, velocityAnimationSpec)
         }
     }
 

@@ -122,6 +122,8 @@ public class MainActivity extends BaseActivity {
         int currPage;
         boolean onePage;
         boolean endReached;
+        String nextPageUrl;
+        String jsLoadedUrl;
         List<Collection> collections;
         // Non-null: this entry is a collection detail page that was
         // cleared when its tag search jumped back to MainActivity
@@ -214,6 +216,26 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    private void syncWebViewForSite(Site site) {
+        if (site != null && (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX))) {
+            if (mWebView == null) {
+                mWebView = new WebView(this);
+                WebSettings settings = mWebView.getSettings();
+                settings.setJavaScriptEnabled(true);
+                settings.setBlockNetworkImage(true);
+                settings.setDomStorageEnabled(true);
+                settings.setUseWideViewPort(true);
+                settings.setLoadWithOverviewMode(true);
+                settings.setUserAgentString(getResources().getString(R.string.UA));
+                settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+                mWebView.addJavascriptInterface(this, "HtmlParser");
+                composeController.getHeadlessWebView().setValue(mWebView);
+            }
+        } else {
+            destroyWebView();
+        }
+    }
+
     private void pushCurrentNavState() {
         if (currSite == null || TextUtils.isEmpty(currUrl)) return;
         NavState st = new NavState();
@@ -227,6 +249,8 @@ public class MainActivity extends BaseActivity {
         st.currPage = currPage;
         st.onePage = onePage;
         st.endReached = isEndReached;
+        st.nextPageUrl = nextPageUrl;
+        st.jsLoadedUrl = jsLoadedUrl;
         st.collections = new ArrayList<>(collectionList);
         navStack.push(st);
         while (navStack.size() > 30) navStack.removeLast();
@@ -266,6 +290,7 @@ public class MainActivity extends BaseActivity {
         fetchGeneration++; // drop in-flight results for the page we leave
         cancelJsPending();
         coverRequests.clear();
+        composeController.clearCoverExpand();
         currSite = st.site;
         currCategory = st.category;
         currUrl = st.url;
@@ -275,6 +300,9 @@ public class MainActivity extends BaseActivity {
         currPage = st.currPage;
         onePage = st.onePage;
         isEndReached = st.endReached;
+        nextPageUrl = st.nextPageUrl;
+        jsLoadedUrl = st.jsLoadedUrl;
+        syncWebViewForSite(currSite);
         setLoadingMore(false);
         composeController.getLoadMoreFailed().setValue(false);
         composeController.getCurrentPage().setValue(currPage);
@@ -811,6 +839,9 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (composeController != null) {
+            composeController.clearCoverExpand();
+        }
         if (intent != null && "search".equals(intent.getAction())) {
             if (currSite == null) {
                 pendingTagIntent = intent;
@@ -836,27 +867,35 @@ public class MainActivity extends BaseActivity {
 
     private void handleTagIntent(Intent intent) {
         Object obj = intent.getSerializableExtra("tag");
-        if (obj instanceof Tag && currSite != null) {
+        Site targetSite = (HViewerApplication.temp instanceof Site)
+                ? (Site) HViewerApplication.temp : currSite;
+        if (obj instanceof Tag && targetSite != null) {
             Tag tag = (Tag) obj;
-            if (!TextUtils.isEmpty(tag.url)) {
-                pushTagReturnStates(intent);
-                currCategory = null;
-                composeController.getSelectedCategoryKey().setValue(null);
+            boolean hasTagUrl = !TextUtils.isEmpty(tag.url);
+            boolean hasKeywordSearch = !TextUtils.isEmpty(tag.title) && !TextUtils.isEmpty(targetSite.searchUrl);
+            if (!hasTagUrl && !hasKeywordSearch) {
+                return;
+            }
+            pushTagReturnStates(intent);
+            if (currSite == null || currSite.sid != targetSite.sid) {
+                currSite = targetSite;
+                composeController.getCurrentSiteId().setValue(currSite.sid);
+                composeController.setCategories(currSite.categories);
+                syncWebViewForSite(currSite);
+            }
+            currCategory = null;
+            composeController.getSelectedCategoryKey().setValue(null);
+            if (hasTagUrl) {
                 isSearchMode = false;
                 currKeyword = null;
                 currUrl = tag.url;
-                composeController.getCurrentTitle().setValue(currSite.title + " · " + tag.title);
-                resetAndFetch();
-            } else if (!TextUtils.isEmpty(tag.title) && !TextUtils.isEmpty(currSite.searchUrl)) {
-                pushTagReturnStates(intent);
-                currCategory = null;
-                composeController.getSelectedCategoryKey().setValue(null);
+            } else {
                 isSearchMode = true;
                 currKeyword = tag.title;
                 currUrl = currSite.searchUrl;
-                composeController.getCurrentTitle().setValue(currSite.title + " · " + tag.title);
-                resetAndFetch();
             }
+            composeController.getCurrentTitle().setValue(currSite.title + " · " + tag.title);
+            resetAndFetch();
         }
     }
 
@@ -975,23 +1014,7 @@ public class MainActivity extends BaseActivity {
         composeController.getSelectedCategoryKey().setValue(
                 currCategory != null ? currCategory.title + "\n" + currCategory.url : null);
 
-        if (site.hasFlag(Site.FLAG_JS_NEEDED_ALL) || site.hasFlag(Site.FLAG_JS_NEEDED_INDEX)) {
-            if (mWebView == null) {
-                mWebView = new WebView(this);
-                WebSettings settings = mWebView.getSettings();
-                settings.setJavaScriptEnabled(true);
-                settings.setBlockNetworkImage(true);
-                settings.setDomStorageEnabled(true);
-                settings.setUseWideViewPort(true);
-                settings.setLoadWithOverviewMode(true);
-                settings.setUserAgentString(getResources().getString(R.string.UA));
-                settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-                mWebView.addJavascriptInterface(this, "HtmlParser");
-                composeController.getHeadlessWebView().setValue(mWebView);
-            }
-        } else {
-            destroyWebView();
-        }
+        syncWebViewForSite(site);
 
         resetAndFetch();
 
@@ -1450,8 +1473,20 @@ public class MainActivity extends BaseActivity {
             }
             final List<Collection> deduped = new ArrayList<>();
             if (parsed != null) {
+                java.util.Set<String> seenKeys = new java.util.HashSet<>(
+                        existingSnapshot.size() + parsed.size());
+                for (Collection existing : existingSnapshot) {
+                    if (existing != null) {
+                        String k = !TextUtils.isEmpty(existing.idCode)
+                                ? "id:" + existing.idCode : "t:" + existing.title;
+                        seenKeys.add(k);
+                    }
+                }
                 for (Collection c : parsed) {
-                    if (c != null && !existingSnapshot.contains(c) && !deduped.contains(c)) {
+                    if (c == null) continue;
+                    String k = !TextUtils.isEmpty(c.idCode)
+                            ? "id:" + c.idCode : "t:" + c.title;
+                    if (seenKeys.add(k)) {
                         deduped.add(c);
                     }
                 }

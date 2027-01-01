@@ -332,13 +332,17 @@ private fun HeroHeader(
                 LocalConfiguration.current.screenWidthDp.dp.roundToPx()
             }
             val heroHeightPx = with(heroDensity) { 210.dp.roundToPx() }
-            val heroRequest = remember(coverUrl, heroWidthPx) {
-                ImageRequest.Builder(heroContext)
+            val heroReferer = controller.collectionReferer.value
+            val heroRequest = remember(coverUrl, heroWidthPx, heroReferer) {
+                val builder = ImageRequest.Builder(heroContext)
                     .data(coverUrl)
                     .size(heroWidthPx, heroHeightPx)
                     .memoryCacheKey("${coverUrl}#hero")
                     .placeholderMemoryCacheKey(coverUrl)
-                    .build()
+                if (!heroReferer.isNullOrBlank()) {
+                    builder.httpHeaders(NetworkHeaders.Builder().set("Referer", heroReferer).build())
+                }
+                builder.build()
             }
             AsyncImage(
                 model = heroRequest,
@@ -495,7 +499,8 @@ private fun CapsuleTabBar(
                 pendingTarget = null
                 didDrag = false
                 downX = position.x
-                dragValue = value
+                dragValue = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .fastCoerceIn(0f, (tabCount - 1).toFloat())
             },
             onDragStopped = {
                 dragging = false
@@ -574,6 +579,7 @@ private fun CapsuleTabBar(
                 ) {
                     pendingTarget = null
                     dampedDragAnimation.snapToValue(pending.toFloat())
+                    dampedDragAnimation.resetVelocity()
                 }
                 // Otherwise the pager is still catching up; leave the
                 // indicator settled on the chosen tab.
@@ -581,6 +587,9 @@ private fun CapsuleTabBar(
                 dampedDragAnimation.snapToValue(
                     pos.fastCoerceIn(0f, (tabCount - 1).toFloat()),
                 )
+                if (!scrolling) {
+                    dampedDragAnimation.resetVelocity()
+                }
             }
         }
     }
@@ -600,6 +609,7 @@ private fun CapsuleTabBar(
                 kotlin.math.abs(pos - pending) <= 0.001f -> {
                     pendingTarget = null
                     dampedDragAnimation.snapToValue(pending.toFloat())
+                    dampedDragAnimation.resetVelocity()
                 }
                 pagerState.currentPage == pending -> currentOnTabClick(pending)
                 else -> {
@@ -607,6 +617,7 @@ private fun CapsuleTabBar(
                     dampedDragAnimation.snapToValue(
                         pos.fastCoerceIn(0f, (tabCount - 1).toFloat()),
                     )
+                    dampedDragAnimation.resetVelocity()
                 }
             }
         }
@@ -650,9 +661,9 @@ private fun CapsuleTabBar(
                 .graphicsLayer {
                     scaleX = dampedDragAnimation.scaleX
                     scaleY = dampedDragAnimation.scaleY
-                    val velocity = dampedDragAnimation.velocity / 50f
-                    scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                    scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                    val speed = kotlin.math.abs(dampedDragAnimation.velocity) / 50f
+                    scaleX /= 1f - (speed * 0.75f).fastCoerceIn(0f, 0.2f)
+                    scaleY *= 1f - (speed * 0.25f).fastCoerceIn(0f, 0.2f)
                 }
                 .clip(RoundedCornerShape(percent = 50))
                 .background(indicatorColor),

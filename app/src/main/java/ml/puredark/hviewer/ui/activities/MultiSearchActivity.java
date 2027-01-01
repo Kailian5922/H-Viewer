@@ -118,7 +118,9 @@ public class MultiSearchActivity extends BaseActivity {
 
             @Override
             public void onClearHistory() {
-                HViewerApplication.searchHistoryHolder.clear();
+                if (HViewerApplication.searchHistoryHolder != null) {
+                    HViewerApplication.searchHistoryHolder.clear();
+                }
                 syncHistoryUi();
             }
 
@@ -182,17 +184,23 @@ public class MultiSearchActivity extends BaseActivity {
                 allSites.addAll(loaded);
                 skippedJsSites = skipped[0];
 
-                selectedSids.clear();
+                java.util.Set<Integer> validSids = new java.util.HashSet<>();
                 Site current = null;
                 for (Site site : allSites) {
+                    validSids.add(site.sid);
                     if (site.sid == extraSid) {
                         current = site;
-                        break;
                     }
                 }
-                if (singleMode && current != null) {
-                    // FAB: single-source search on the current site.
-                    selectedSids.add(current.sid);
+
+                selectedSids.clear();
+                if (singleMode) {
+                    if (current != null) {
+                        // FAB: single-source search on the current site.
+                        selectedSids.add(current.sid);
+                    } else if (extraSid >= 0) {
+                        showSnackBar("当前站点不支持快速搜索（或需要JS渲染），已切换为已选站点");
+                    }
                 } else if (groupMode && current != null) {
                     // Overflow menu: multi-source over the current site's whole group.
                     String groupTitle = groupTitleBySid.get(current.sid);
@@ -210,12 +218,17 @@ public class MultiSearchActivity extends BaseActivity {
                 if (selectedSids.isEmpty() && saved != null && !saved.isEmpty()) {
                     for (String part : saved.split(",")) {
                         try {
-                            selectedSids.add(Integer.parseInt(part.trim()));
+                            int sid = Integer.parseInt(part.trim());
+                            if (validSids.contains(sid)) {
+                                selectedSids.add(sid);
+                            }
                         } catch (NumberFormatException ignored) {
                         }
                     }
                 }
-                if (selectedSids.isEmpty() && extraSid >= 0) selectedSids.add(extraSid);
+                if (selectedSids.isEmpty() && current != null) {
+                    selectedSids.add(current.sid);
+                }
                 if (selectedSids.isEmpty()) {
                     for (Site site : allSites) selectedSids.add(site.sid);
                 }
@@ -262,7 +275,8 @@ public class MultiSearchActivity extends BaseActivity {
     }
 
     private void syncHistoryUi() {
-        List<String> histories = HViewerApplication.searchHistoryHolder.getSearchHistory();
+        List<String> histories = HViewerApplication.searchHistoryHolder != null
+                ? HViewerApplication.searchHistoryHolder.getSearchHistory() : null;
         List<String> trimmed = new ArrayList<>();
         if (histories != null) {
             for (String kw : histories) {
@@ -375,7 +389,9 @@ public class MultiSearchActivity extends BaseActivity {
             composeController.getEmptyText().setValue("回上一页在「搜索目标」里选至少一个站点");
             return;
         }
-        HViewerApplication.searchHistoryHolder.addSearchHistory(keyword);
+        if (HViewerApplication.searchHistoryHolder != null) {
+            HViewerApplication.searchHistoryHolder.addSearchHistory(keyword);
+        }
 
         String encoded = keyword;
         try {

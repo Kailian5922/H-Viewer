@@ -73,6 +73,7 @@ fun LiquidSwitch(
     val currentIsLtr by rememberUpdatedState(isLtr)
     var didDrag by remember { mutableStateOf(false) }
     var fraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+    var reconcileToken by remember { mutableStateOf(0) }
     val interactive = enabled && onCheckedChange != null
 
     val dampedDragAnimation = remember(animationScope) {
@@ -94,8 +95,14 @@ fun LiquidSwitch(
                 settleToValue(fraction)
                 val target = fraction == 1f
                 if (target != currentChecked) currentOnCheckedChange?.invoke(target)
+                reconcileToken++
             },
-            onDragAborted = { didDrag = false },
+            onDragAborted = {
+                didDrag = false
+                val target = if (currentChecked) 1f else 0f
+                fraction = target
+                settleToValue(target)
+            },
             onDrag = { _, dragAmount ->
                 if (!didDrag) {
                     didDrag = dragAmount.x != 0f
@@ -111,9 +118,8 @@ fun LiquidSwitch(
         )
     }
 
-    // External state changes only; our own drag/tap already settled the
-    // thumb, so this no-ops then instead of replaying a swell/flash.
-    LaunchedEffect(checked) {
+    // External state changes and rejected/deferred toggles: reconcile thumb back to checked.
+    LaunchedEffect(checked, reconcileToken) {
         val target = if (checked) 1f else 0f
         if (target != fraction) {
             fraction = target

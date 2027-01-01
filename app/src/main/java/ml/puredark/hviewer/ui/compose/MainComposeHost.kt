@@ -130,6 +130,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -212,7 +214,12 @@ object MainComposeHost {
         val coverOverrides = mutableStateMapOf<Int, String>()
         val headlessWebView = mutableStateOf<WebView?>(null)
         val expandGroupEvent = mutableStateOf<ExpandGroupEvent?>(null)
+        val coverExpandResetSeq = mutableStateOf(0L)
         private var expandGroupSeq = 0L
+
+        fun clearCoverExpand() {
+            coverExpandResetSeq.value++
+        }
 
         fun requestExpandGroup(gid: Int) {
             if (gid <= 0) return
@@ -348,11 +355,17 @@ private fun Modifier.siteDrawerDrag(
             var velocity = 0f
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null) {
+                    if (claimed) {
+                        scope.launch { state.settle(0f) }
+                    }
+                    break
+                }
                 if (!change.pressed) {
                     if (claimed) {
                         change.consume()
-                        val v = velocity
+                        val v = if (change.uptimeMillis - lastTime > 100L) 0f else velocity
                         scope.launch { state.settle(v) }
                     }
                     break
@@ -408,28 +421,42 @@ private fun MainScreen(
     // Cards animate only the first time they load for this site; scrolling
     // back to already-loaded cards must not replay the entrance.
     val seenCardKeys = remember(controller.currentSiteId.value) { mutableSetOf<String>() }
-    // Shared-element style cover expand: remember each card's window
-    // bounds so a tap can grow its cover from that exact spot to the
-    // detail hero geometry, and shrink it back on return. This is
-    // separate from page navigation: other pages keep the WeChat-style
-    // push transition, only tapping a cover uses the expand.
-    val cardBounds = remember { mutableMapOf<String, Rect>() }
-    // Already-decoded cover painters from the cards, reused as the
-    // expand overlay's placeholder: the overlay/hero request decodes
-    // at hero size under its own cache key, so on first open it has
-    // nothing to draw until that decode lands (the one-frame flash;
-    // second open hits the memory cache and does not flash).
-    val cardPainters = remember { mutableMapOf<String, Painter>() }
+    // Shared-element style cover expand: remember each visible card's window
+    // bounds & decoded painter scoped to the active site (and evicted on item
+    // dispose) so scrolled-off bitmaps are never retained across pages/sites.
+    val cardBounds = remember(controller.currentSiteId.value) { mutableMapOf<String, Rect>() }
+    val cardPainters = remember(controller.currentSiteId.value) { mutableMapOf<String, Painter>() }
     var expandingItem by remember { mutableStateOf<Collection?>(null) }
     var expandingRect by remember { mutableStateOf<Rect?>(null) }
     var expandingPainter by remember { mutableStateOf<Painter?>(null) }
     var expandingCoverUrl by remember { mutableStateOf<String?>(null) }
+    var expandingReferer by remember { mutableStateOf<String?>(null) }
     val coverProgress = remember { Animatable(0f) }
     // True once the expand has handed over to the detail activity;
     // the overlay stays at full hero geometry underneath it, so the
     // next ON_RESUME (detail closed, no window transition) can play
     // the reverse shrink back into the card.
     var coverDetailOpen by remember { mutableStateOf(false) }
+    val clearExpandOverlay: () -> Unit = {
+        coverDetailOpen = false
+        expandingItem = null
+        expandingRect = null
+        expandingPainter = null
+        expandingCoverUrl = null
+        expandingReferer = null
+    }
+    LaunchedEffect(controller.coverExpandResetSeq.value) {
+        if (controller.coverExpandResetSeq.value > 0L) {
+            coverProgress.snapTo(0f)
+            clearExpandOverlay()
+        }
+    }
+    BackHandler(enabled = expandingItem != null) {
+        scope.launch {
+            coverProgress.snapTo(0f)
+            clearExpandOverlay()
+        }
+    }
     val openCollection: (Collection, String?, String) -> Unit = { item, coverUrl, key ->
         if (expandingItem == null) {
             val rect = cardBounds[key]
@@ -440,6 +467,7 @@ private fun MainScreen(
                 expandingRect = rect
                 expandingPainter = cardPainters[key]
                 expandingCoverUrl = coverUrl
+                expandingReferer = item.referer
                 scope.launch {
                     coverProgress.snapTo(0f)
                     // 420ms expo-out (cubic-bezier(0.16, 1, 0.3, 1)):
@@ -473,10 +501,7 @@ private fun MainScreen(
                             easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f),
                         ),
                     )
-                    expandingItem = null
-                    expandingRect = null
-                    expandingPainter = null
-                    expandingCoverUrl = null
+                    clearExpandOverlay()
                 }
             }
         }
@@ -852,6 +877,21 @@ private fun MainScreen(
                             }
                         }
                     }
+                    val showSkeletons = loadingMore && controller.collections.isNotEmpty()
+                    val skeletonAlpha = if (showSkeletons) {
+                        val transition = rememberInfiniteTransition(label = "skeleton")
+                        transition.animateFloat(
+                            initialValue = 0.35f,
+                            targetValue = 0.8f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(900),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "skeletonAlpha",
+                        )
+                    } else {
+                        null
+                    }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(columns),
@@ -877,6 +917,12 @@ private fun MainScreen(
                                 }
                             }
                             val cardKey = "${idx}_${item.idCode}_${item.title}"
+                            DisposableEffect(cardKey) {
+                                onDispose {
+                                    cardBounds.remove(cardKey)
+                                    cardPainters.remove(cardKey)
+                                }
+                            }
                             val onItemClick = remember(System.identityHashCode(item), coverUrl, cardKey) {
                                 { openCollection(item, coverUrl, cardKey) }
                             }
@@ -919,13 +965,13 @@ private fun MainScreen(
                         // the real cards play their entrance. This is
                         // the only bottom loading indicator (the top
                         // progress bar is first-page/refresh only).
-                        if (loadingMore && controller.collections.isNotEmpty()) {
+                        if (showSkeletons && skeletonAlpha != null) {
                             items(
                                 count = columns * 2,
                                 key = { "skeleton_$it" },
                                 contentType = { "skeleton" },
                             ) {
-                                SkeletonCard(columns = columns)
+                                SkeletonCard(columns = columns, alphaState = skeletonAlpha)
                             }
                         }
                         if (loadMoreFailed && controller.collections.isNotEmpty()) {
@@ -976,55 +1022,55 @@ private fun MainScreen(
                     indication = null,
                 ) { scope.launch { drawerState.close() } },
         )
-    }
-    Box(
-        modifier = Modifier
-            .align(Alignment.CenterStart)
-            .fillMaxHeight()
-            .width(300.dp)
-            .offset {
-                IntOffset(
-                    (drawerState.offset.value - drawerState.widthPx).toInt(),
-                    0,
-                )
-            },
-    ) {
-        SiteDrawerContent(
-            siteGroups = controller.siteGroups,
-            currentSiteId = controller.currentSiteId.value,
-            collapsedGroups = collapsedGroups,
-            onToggleGroup = toggleGroupCollapsed,
-            onGroupLongClick = remember {
-                { group ->
-                    lastGroupLongClickAt = System.currentTimeMillis()
-                    groupActionsTarget = group
-                }
-            },
-            canGroupClick = remember { { System.currentTimeMillis() - lastGroupLongClickAt > 800 } },
-            onSelectSite = remember(scope, drawerState, callbacks) {
-                { site ->
-                    if (System.currentTimeMillis() - lastSiteLongClickAt > 800) {
-                        scope.launch { drawerState.close() }
-                        callbacks.onSelectSite(site)
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .width(300.dp)
+                .offset {
+                    IntOffset(
+                        (drawerState.offset.value - drawerState.widthPx).toInt(),
+                        0,
+                    )
+                },
+        ) {
+            SiteDrawerContent(
+                siteGroups = controller.siteGroups,
+                currentSiteId = controller.currentSiteId.value,
+                collapsedGroups = collapsedGroups,
+                onToggleGroup = toggleGroupCollapsed,
+                onGroupLongClick = remember {
+                    { group ->
+                        lastGroupLongClickAt = System.currentTimeMillis()
+                        groupActionsTarget = group
                     }
-                }
-            },
-            onSiteLongClick = remember {
-                { site ->
-                    lastSiteLongClickAt = System.currentTimeMillis()
-                    siteActionsTarget = site
-                }
-            },
-            onOpenAddSite = remember(scope, drawerState, callbacks) {
-                { scope.launch { drawerState.close(); callbacks.onOpenAddSite() } }
-            },
-            onOpenMarket = remember(scope, drawerState, callbacks) {
-                { scope.launch { drawerState.close(); callbacks.onOpenMarket() } }
-            },
-            onOpenSetting = remember(scope, drawerState, callbacks) {
-                { scope.launch { drawerState.close(); callbacks.onOpenSetting() } }
-            },
-        )
+                },
+                canGroupClick = remember { { System.currentTimeMillis() - lastGroupLongClickAt > 800 } },
+                onSelectSite = remember(scope, drawerState, callbacks) {
+                    { site ->
+                        if (System.currentTimeMillis() - lastSiteLongClickAt > 800) {
+                            scope.launch { drawerState.close() }
+                            callbacks.onSelectSite(site)
+                        }
+                    }
+                },
+                onSiteLongClick = remember {
+                    { site ->
+                        lastSiteLongClickAt = System.currentTimeMillis()
+                        siteActionsTarget = site
+                    }
+                },
+                onOpenAddSite = remember(scope, drawerState, callbacks) {
+                    { scope.launch { drawerState.close(); callbacks.onOpenAddSite() } }
+                },
+                onOpenMarket = remember(scope, drawerState, callbacks) {
+                    { scope.launch { drawerState.close(); callbacks.onOpenMarket() } }
+                },
+                onOpenSetting = remember(scope, drawerState, callbacks) {
+                    { scope.launch { drawerState.close(); callbacks.onOpenSetting() } }
+                },
+            )
+        }
     }
     // Site action sheets render above both drawers (outside the RTL
     // scope used for the right-edge category drawer, which mirrored
@@ -1136,6 +1182,7 @@ private fun MainScreen(
         expandingRect?.let { rect ->
             ExpandingCoverOverlay(
                 coverUrl = expandingCoverUrl,
+                referer = expandingReferer,
                 startRect = rect,
                 placeholderPainter = expandingPainter,
                 progressState = coverProgress,
@@ -1158,6 +1205,7 @@ private fun MainScreen(
 @Composable
 private fun ExpandingCoverOverlay(
     coverUrl: String?,
+    referer: String?,
     startRect: Rect,
     placeholderPainter: Painter?,
     // Read inside the overlay so animation frames recompose only
@@ -1194,13 +1242,16 @@ private fun ExpandingCoverOverlay(
         // photo flashing once it landed. Decoding once at hero size
         // here means the hero hits the identical cache entry.
         val context = LocalContext.current
-        val heroRequest = remember(coverUrl, fullW, fullH) {
-            ImageRequest.Builder(context)
+        val heroRequest = remember(coverUrl, referer, fullW, fullH) {
+            val builder = ImageRequest.Builder(context)
                 .data(coverUrl)
                 .size(fullW.toInt(), fullH.toInt())
                 .memoryCacheKey("$coverUrl#hero")
                 .placeholderMemoryCacheKey(coverUrl)
-                .build()
+            if (!referer.isNullOrBlank()) {
+                builder.httpHeaders(NetworkHeaders.Builder().set("Referer", referer).build())
+            }
+            builder.build()
         }
         Box(
             modifier = Modifier
@@ -2223,17 +2274,10 @@ private fun GridCollectionCard(
  * not recompose the card.
  */
 @Composable
-private fun SkeletonCard(columns: Int) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alphaState = transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "skeletonAlpha",
-    )
+private fun SkeletonCard(
+    columns: Int,
+    alphaState: androidx.compose.runtime.State<Float>,
+) {
     val baseColor = MaterialTheme.colorScheme.surfaceContainer
     if (columns <= 1) {
         Surface(

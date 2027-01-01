@@ -246,6 +246,7 @@ public class AddSiteActivity extends BaseActivity {
         scanner.startScan()
                 .addOnSuccessListener(barcode -> {
                     scanLog("google success");
+                    PrivacyGuard.clearRelockSuppression();
                     if (!googlePhase) return; // fallback already took over
                     disarmScanWatchdog();
                     clearResumeGrace();
@@ -261,6 +262,7 @@ public class AddSiteActivity extends BaseActivity {
                 })
                 .addOnCanceledListener(() -> {
                     scanLog("google canceled");
+                    PrivacyGuard.clearRelockSuppression();
                     if (!googlePhase) return;
                     disarmScanWatchdog();
                     clearResumeGrace();
@@ -270,12 +272,14 @@ public class AddSiteActivity extends BaseActivity {
                 })
                 .addOnFailureListener(e -> {
                     scanLog("google failed: " + e);
+                    PrivacyGuard.clearRelockSuppression();
                     clearResumeGrace();
                     if (googlePhase) fallbackScan("Google 扫码失败，改用内置扫码");
                 });
     }
 
     private void fallbackScan(String message) {
+        PrivacyGuard.clearRelockSuppression();
         if (!scanInProgress) return;
         disarmScanWatchdog();
         clearResumeGrace();
@@ -347,6 +351,7 @@ public class AddSiteActivity extends BaseActivity {
 
     @Override
     public void onDestroy() {
+        PrivacyGuard.clearRelockSuppression();
         disarmScanWatchdog();
         clearResumeGrace();
         scanHandler.removeCallbacksAndMessages(null);
