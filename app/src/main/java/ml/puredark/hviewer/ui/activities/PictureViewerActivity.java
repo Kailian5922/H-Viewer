@@ -183,6 +183,7 @@ public class PictureViewerActivity extends BaseActivity {
             @Override
             public void onPageChanged(int index) {
                 currPos = index;
+                cancelOutOfWindowResolutions(index);
                 preloadAdjacentPages(index);
             }
 
@@ -266,6 +267,24 @@ public class PictureViewerActivity extends BaseActivity {
             }
         }
         return true;
+    }
+
+    private void cancelOutOfWindowResolutions(int center) {
+        int minKeep = Math.max(0, center - 1);
+        int maxKeep = center + Math.max(1, preloadPages);
+        java.util.Set<Integer> toCancel = new java.util.HashSet<>();
+        for (Integer idx : resolving) {
+            if (idx < minKeep || idx > maxKeep) toCancel.add(idx);
+        }
+        for (Integer idx : activeWebViews.keySet()) {
+            if (idx < minKeep || idx > maxKeep) toCancel.add(idx);
+        }
+        for (Integer idx : retryRunnables.keySet()) {
+            if (idx < minKeep || idx > maxKeep) toCancel.add(idx);
+        }
+        for (Integer idx : toCancel) {
+            cancelPendingResolution(idx);
+        }
     }
 
     private void preloadAdjacentPages(int center) {
@@ -665,7 +684,7 @@ public class PictureViewerActivity extends BaseActivity {
         settings.setDomStorageEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
         String ua;
-        if (mergedCookies.contains("cf_clearance=")) {
+        if (mergedCookies.contains("cf_clearance=") || HViewerHttpClient.isChallengedOrigin(url)) {
             String browserUa = WebViewHelper.browserUserAgent(this);
             ua = !TextUtils.isEmpty(browserUa) ? browserUa : getResources().getString(R.string.UA);
         } else if (!TextUtils.isEmpty(customUa)) {
@@ -926,8 +945,12 @@ public class PictureViewerActivity extends BaseActivity {
                             String fileName = FileHelper.filenameFilter(collection.title) + "_" + (index + 1) + "." + postfix;
                             DocumentFile doc = FileHelper.createFileIfNotExist(fileName, DownloadManager.getDownloadPath(), "Pictures");
                             if (doc != null) {
-                                FileHelper.writeBytes(bytes, doc);
-                                showSnackBarOnUi("已保存到 " + Uri.decode(doc.getUri().toString()));
+                                boolean ok = FileHelper.writeBytes(bytes, doc);
+                                if (ok) {
+                                    showSnackBarOnUi("已保存到 " + Uri.decode(doc.getUri().toString()));
+                                } else {
+                                    showSnackBarOnUi("保存失败，请检查存储空间或目录权限");
+                                }
                             } else {
                                 showSnackBarOnUi("保存失败，请检查下载目录");
                             }

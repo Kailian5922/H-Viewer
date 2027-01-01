@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.R;
@@ -47,6 +48,7 @@ import ml.puredark.hviewer.dataholders.DownloadTaskHolder;
 import ml.puredark.hviewer.helpers.FileHelper;
 import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.helpers.WebViewHelper;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.http.ImageLoader;
 import ml.puredark.hviewer.ui.fragments.SettingFragment;
@@ -94,6 +96,9 @@ public class DownloadService extends Service {
     private volatile DownloadTask currTask;
     private Call activeVideoCall;
     private File activeVideoTempFile;
+    private volatile HlsVideoDownloader activeHlsDownloader;
+    private volatile EmbedVideoDownloader activeEmbedDownloader;
+    private final AtomicLong videoRunId = new AtomicLong(0L);
     private volatile boolean directVideoCancelled = false;
 
     private String cachePath = mContext.getCacheDir().getAbsolutePath();
@@ -206,11 +211,18 @@ public class DownloadService extends Service {
 
     private void cancelActiveVideoCall(boolean deleteTempFile) {
         Call callToCancel;
+        HlsVideoDownloader hlsToCancel;
+        EmbedVideoDownloader embedToCancel;
         File tempToDelete = null;
         synchronized (taskLock) {
             directVideoCancelled = true;
+            videoRunId.incrementAndGet();
             callToCancel = activeVideoCall;
             activeVideoCall = null;
+            hlsToCancel = activeHlsDownloader;
+            activeHlsDownloader = null;
+            embedToCancel = activeEmbedDownloader;
+            activeEmbedDownloader = null;
             if (deleteTempFile) {
                 tempToDelete = activeVideoTempFile;
                 activeVideoTempFile = null;
@@ -222,9 +234,33 @@ public class DownloadService extends Service {
             } catch (Throwable ignored) {
             }
         }
+        if (hlsToCancel != null) {
+            hlsToCancel.cancelActiveCall();
+        }
+        if (embedToCancel != null) {
+            embedToCancel.cancelActiveCall();
+        }
         if (tempToDelete != null && tempToDelete.exists()) {
             //noinspection ResultOfMethodCallIgnored
             tempToDelete.delete();
+        }
+    }
+
+    private static void resetInFlightItems(DownloadTask task) {
+        if (task == null || task.collection == null) return;
+        if (task.collection.pictures != null) {
+            for (Picture picture : task.collection.pictures) {
+                if (picture.status == STATUS_DOWNLOADING) {
+                    picture.status = STATUS_WAITING;
+                }
+            }
+        }
+        if (task.collection.videos != null) {
+            for (Video video : task.collection.videos) {
+                if (video.status == STATUS_DOWNLOADING) {
+                    video.status = STATUS_WAITING;
+                }
+            }
         }
     }
 
@@ -232,6 +268,7 @@ public class DownloadService extends Service {
         pauseNoBrocast();
         synchronized (taskLock) {
             currTask = task;
+            videoRunId.incrementAndGet();
             embedCancelled = false;
             directVideoCancelled = false;
             embedVideoPhaseStarted = false;
@@ -239,6 +276,7 @@ public class DownloadService extends Service {
             picSessionCount = 0;
             picSessionStartTime = System.currentTimeMillis();
             pictureInQueue.clear();
+            resetInFlightItems(task);
             task.progressDownloadedBytes = 0;
             task.progressTotalBytes = 0;
             task.progressSpeedBps = 0;
@@ -327,10 +365,7 @@ public class DownloadService extends Service {
             pausedTask = currTask;
             if (pausedTask != null && pausedTask.status != STATUS_COMPLETED) {
                 pausedTask.status = STATUS_PAUSED;
-                if (pausedTask.collection != null && pausedTask.collection.videos != null) {
-                    for (Video video : pausedTask.collection.videos)
-                        video.status = STATUS_WAITING;
-                }
+                resetInFlightItems(pausedTask);
                 currTask = null;
             } else {
                 pausedTask = null;
@@ -353,10 +388,7 @@ public class DownloadService extends Service {
             pausedTask = currTask;
             if (pausedTask != null && pausedTask.status != STATUS_COMPLETED) {
                 pausedTask.status = STATUS_PAUSED;
-                if (pausedTask.collection != null && pausedTask.collection.videos != null) {
-                    for (Video video : pausedTask.collection.videos)
-                        video.status = STATUS_WAITING;
-                }
+                resetInFlightItems(pausedTask);
                 currTask = null;
             } else {
                 pausedTask = null;
@@ -432,6 +464,9 @@ public class DownloadService extends Service {
         if (task == null || task.collection == null || task.collection.site == null) {
             if (task != null) {
                 task.status = STATUS_PAUSED;
+                if (video != null && video.status == STATUS_DOWNLOADING) {
+                    video.status = STATUS_WAITING;
+                }
                 updateTaskInDb(task);
             }
             sendFailureBroadcast("视频地址获取失败，请检查网络连接");
@@ -443,12 +478,15 @@ public class DownloadService extends Service {
             loadHlsVideo(video, task, task.collection.referer);
             return;
         }
+        final long myRunId = videoRunId.get();
         new Thread(() -> {
             Response response = HViewerHttpClient.getResponseHeader(video.content, task.collection.site.getHeaders());
+            if (directVideoCancelled || videoRunId.get() != myRunId
+                    || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                return;
+            }
             if (response == null) {
-                task.status = STATUS_PAUSED;
-                updateTaskInDb(task);
-                sendFailureBroadcast("视频地址获取失败，请检查网络连接");
+                failVideoResolve(task, video);
                 return;
             }
             MediaType contentType = null;
@@ -476,6 +514,10 @@ public class DownloadService extends Service {
                 HViewerHttpClient.get(video.content, task.collection.site.getHeaders(), new HViewerHttpClient.OnResponseListener() {
                     @Override
                     public void onSuccess(String contentType, Object result) {
+                        if (directVideoCancelled || videoRunId.get() != myRunId
+                                || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                            return;
+                        }
                         if (result == null || "".equals(result) || !(result instanceof String)) {
                             sniffVideoUrlInWebView(video, task);
                             return;
@@ -488,6 +530,10 @@ public class DownloadService extends Service {
                             return;
                         }
                         new Thread(() -> {
+                            if (directVideoCancelled || videoRunId.get() != myRunId
+                                    || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                                return;
+                            }
                             // Prefer HLS stream directly if present; otherwise pick largest direct video.
                             for (String candidate : videoUrls) {
                                 if (HlsVideoDownloader.isHlsUrl(candidate)) {
@@ -503,6 +549,7 @@ public class DownloadService extends Service {
                             } else {
                                 long maxSize = 0;
                                 for (String videoUrl : videoUrls) {
+                                    if (directVideoCancelled || videoRunId.get() != myRunId) return;
                                     long size = HViewerHttpClient.getContentLength(videoUrl, task.collection.site.getHeaders());
                                     if (size > maxSize) {
                                         maxSize = size;
@@ -513,6 +560,10 @@ public class DownloadService extends Service {
                                     realUrl = videoUrls.get(0);
                                 }
                             }
+                            if (directVideoCancelled || videoRunId.get() != myRunId
+                                    || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                                return;
+                            }
                             video.vlink = realUrl;
                             video.retries = 0;
                             loadVideo(video, task);
@@ -521,6 +572,10 @@ public class DownloadService extends Service {
 
                     @Override
                     public void onFailure(HViewerHttpClient.HttpError error) {
+                        if (directVideoCancelled || videoRunId.get() != myRunId
+                                || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                            return;
+                        }
                         sniffVideoUrlInWebView(video, task);
                     }
                 });
@@ -546,7 +601,7 @@ public class DownloadService extends Service {
             try {
                 sniffer = new WebView(mContext);
             } catch (Throwable t) {
-                failVideoResolve(task);
+                failVideoResolve(task, video);
                 return;
             }
             webViewsInQueue.put(wvKey, sniffer);
@@ -569,7 +624,7 @@ public class DownloadService extends Service {
                 resolved[0] = true;
                 destroyQueuedWebView(wvKey);
                 if (task == currTask && task.status == DownloadTask.STATUS_GETTING && !directVideoCancelled) {
-                    failVideoResolve(task);
+                    failVideoResolve(task, video);
                 }
             };
             mainHandler.postDelayed(timeout, 20000L);
@@ -661,8 +716,14 @@ public class DownloadService extends Service {
         });
     }
 
-    private void failVideoResolve(DownloadTask task) {
+    private void failVideoResolve(DownloadTask task, Video video) {
+        if (directVideoCancelled || task == null || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+            return;
+        }
         task.status = STATUS_PAUSED;
+        if (video != null && video.status == STATUS_DOWNLOADING) {
+            video.status = STATUS_WAITING;
+        }
         updateTaskInDb(task);
         sendFailureBroadcast("视频地址获取失败，请检查网络连接");
     }
@@ -673,14 +734,17 @@ public class DownloadService extends Service {
             return;
         }
         if (TextUtils.isEmpty(video.vlink)) {
-            onDirectVideoError(video, task, "HLS 视频地址为空");
+            onDirectVideoError(video, task, "HLS 视频地址为空", true, referer, videoRunId.get());
             return;
         }
+        cancelActiveVideoCall(false);
+        final long myRunId;
         synchronized (taskLock) {
             if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                 return;
             }
             directVideoCancelled = false;
+            myRunId = videoRunId.incrementAndGet();
         }
         new Thread(() -> {
             File tempFile = getVideoTempFile(task, video);
@@ -695,12 +759,20 @@ public class DownloadService extends Service {
             String effectiveReferer = !TextUtils.isEmpty(referer)
                     ? referer
                     : (task.collection != null ? task.collection.referer : null);
+            HlsVideoDownloader downloader = new HlsVideoDownloader();
+            synchronized (taskLock) {
+                if (directVideoCancelled || videoRunId.get() != myRunId
+                        || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                    return;
+                }
+                activeHlsDownloader = downloader;
+            }
             try {
-                HlsVideoDownloader downloader = new HlsVideoDownloader();
                 downloader.download(video.vlink, effectiveReferer, siteHeaders, tempFile,
                         new HlsVideoDownloader.Listener() {
                             @Override
                             public void onProgress(int percent, long downloadedBytes, long totalBytes, long speedBps) {
+                                if (videoRunId.get() != myRunId) return;
                                 video.percent = percent;
                                 task.progressLabel = "视频(HLS)";
                                 task.progressDownloadedBytes = downloadedBytes;
@@ -711,11 +783,13 @@ public class DownloadService extends Service {
 
                             @Override
                             public boolean isCancelled() {
-                                return directVideoCancelled || task != currTask
+                                return directVideoCancelled || videoRunId.get() != myRunId
+                                        || task != currTask
                                         || task.status != DownloadTask.STATUS_GETTING;
                             }
                         });
-                if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                if (directVideoCancelled || videoRunId.get() != myRunId
+                        || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                     return;
                 }
                 video.percent = 100;
@@ -725,11 +799,15 @@ public class DownloadService extends Service {
                     tempFile.delete();
                 }
                 sendProgressBroadcast(true);
-                if (task == currTask && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
+                if (videoRunId.get() == myRunId && task == currTask
+                        && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
                     downloadNewVideo(task);
                 }
             } catch (HlsVideoDownloader.HlsDownloadException e) {
-                if ("cancelled".equals(e.getMessage()) || directVideoCancelled) return;
+                if ("cancelled".equals(e.getMessage()) || directVideoCancelled
+                        || videoRunId.get() != myRunId || task != currTask) {
+                    return;
+                }
                 AppLog.append("hls", "download final failure vid=" + video.vid
                         + " url=" + AppLog.safeUrl(video.vlink) + " " + e.getMessage());
                 task.status = STATUS_PAUSED;
@@ -737,14 +815,21 @@ public class DownloadService extends Service {
                 updateTaskInDb(task);
                 sendFailureBroadcast(e.getMessage());
             } catch (IOException e) {
-                if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                if (directVideoCancelled || videoRunId.get() != myRunId
+                        || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                     return;
                 }
                 AppLog.append("hls", "download io failure vid=" + video.vid
                         + " retries=" + video.retries
                         + " url=" + AppLog.safeUrl(video.vlink) + " "
                         + e.getClass().getSimpleName() + ": " + e.getMessage());
-                onDirectVideoError(video, task, e.getMessage());
+                onDirectVideoError(video, task, e.getMessage(), true, effectiveReferer, myRunId);
+            } finally {
+                synchronized (taskLock) {
+                    if (activeHlsDownloader == downloader) {
+                        activeHlsDownloader = null;
+                    }
+                }
             }
         }, "hls-video-download").start();
     }
@@ -762,8 +847,10 @@ public class DownloadService extends Service {
         }
     }
 
-    private void onDirectVideoError(final Video video, final DownloadTask task, final String errorMsg) {
-        if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+    private void onDirectVideoError(final Video video, final DownloadTask task, final String errorMsg,
+                                    final boolean isHls, final String hlsReferer, final long myRunId) {
+        if (directVideoCancelled || videoRunId.get() != myRunId
+                || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
             return;
         }
         if (video.retries < 15) {
@@ -771,8 +858,13 @@ public class DownloadService extends Service {
             video.retries++;
             video.status = STATUS_DOWNLOADING;
             mainHandler.postDelayed(() -> {
-                if (!directVideoCancelled && task == currTask && task.status == DownloadTask.STATUS_GETTING) {
-                    loadVideo(video, task);
+                if (!directVideoCancelled && videoRunId.get() == myRunId
+                        && task == currTask && task.status == DownloadTask.STATUS_GETTING) {
+                    if (isHls) {
+                        loadHlsVideo(video, task, hlsReferer);
+                    } else {
+                        loadVideo(video, task);
+                    }
                 }
             }, delay);
         } else {
@@ -793,7 +885,7 @@ public class DownloadService extends Service {
             return;
         }
         if (TextUtils.isEmpty(video.vlink)) {
-            onDirectVideoError(video, task, "视频地址为空");
+            onDirectVideoError(video, task, "视频地址为空", false, null, videoRunId.get());
             return;
         }
         if (HlsVideoDownloader.isHlsUrl(video.vlink)) {
@@ -801,11 +893,13 @@ public class DownloadService extends Service {
             return;
         }
         cancelActiveVideoCall(false);
+        final long myRunId;
         synchronized (taskLock) {
             if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                 return;
             }
             directVideoCancelled = false;
+            myRunId = videoRunId.incrementAndGet();
         }
         new Thread(() -> {
             File tempFile = getVideoTempFile(task, video);
@@ -818,15 +912,17 @@ public class DownloadService extends Service {
             try {
                 boolean retriedRange = false;
                 while (true) {
-                    if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                    if (directVideoCancelled || videoRunId.get() != myRunId
+                            || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                         return;
                     }
                     long existingBytes = tempFile.exists() ? tempFile.length() : 0L;
                     Request.Builder reqBuilder = new Request.Builder().url(video.vlink).get();
+                    String mergedCookie = null;
+                    boolean hasReferer = false;
                     if (task.collection != null && task.collection.site != null) {
                         List<Pair<String, String>> headers = task.collection.site.getHeaders();
                         if (headers != null) {
-                            String mergedCookie = null;
                             for (Pair<String, String> h : headers) {
                                 if (h == null || h.first == null || h.second == null) continue;
                                 String name = h.first.trim();
@@ -835,12 +931,32 @@ public class DownloadService extends Service {
                                 if ("cookie".equalsIgnoreCase(name)) {
                                     mergedCookie = HViewerHttpClient.mergeCookies(mergedCookie, value);
                                 } else {
+                                    if ("referer".equalsIgnoreCase(name)) hasReferer = true;
                                     reqBuilder.header(name, value);
                                 }
                             }
-                            if (!TextUtils.isEmpty(mergedCookie)) {
-                                reqBuilder.header("Cookie", mergedCookie);
-                            }
+                        }
+                    }
+                    String webCookies = HViewerHttpClient.webViewCookies(video.vlink);
+                    if (!TextUtils.isEmpty(webCookies)) {
+                        mergedCookie = HViewerHttpClient.mergeCookies(mergedCookie, webCookies);
+                    }
+                    if (!TextUtils.isEmpty(mergedCookie)) {
+                        reqBuilder.header("Cookie", mergedCookie);
+                    }
+                    if ((mergedCookie != null && mergedCookie.contains("cf_clearance="))
+                            || HViewerHttpClient.isChallengedOrigin(video.vlink)) {
+                        String browserUa = WebViewHelper.browserUserAgent(mContext);
+                        if (!TextUtils.isEmpty(browserUa)) {
+                            reqBuilder.header("User-Agent", browserUa);
+                        }
+                    }
+                    if (!hasReferer) {
+                        String fallbackRef = (task.collection != null && !TextUtils.isEmpty(task.collection.referer))
+                                ? task.collection.referer
+                                : video.content;
+                        if (!TextUtils.isEmpty(fallbackRef) && fallbackRef.startsWith("http")) {
+                            reqBuilder.header("Referer", fallbackRef);
                         }
                     }
                     if (existingBytes > 0L) {
@@ -848,7 +964,8 @@ public class DownloadService extends Service {
                     }
                     Call newCall = DIRECT_VIDEO_CLIENT.newCall(reqBuilder.build());
                     synchronized (taskLock) {
-                        if (directVideoCancelled || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                        if (directVideoCancelled || videoRunId.get() != myRunId
+                                || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                             return;
                         }
                         activeVideoCall = newCall;
@@ -897,7 +1014,8 @@ public class DownloadService extends Service {
                             byte[] buf = new byte[16 * 1024];
                             int read;
                             while ((read = in.read(buf)) != -1) {
-                                if (directVideoCancelled || newCall.isCanceled()
+                                if (directVideoCancelled || videoRunId.get() != myRunId
+                                        || newCall.isCanceled()
                                         || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                                     return;
                                 }
@@ -923,7 +1041,8 @@ public class DownloadService extends Service {
                             fos.flush();
                         }
 
-                        if (directVideoCancelled || newCall.isCanceled()
+                        if (directVideoCancelled || videoRunId.get() != myRunId
+                                || newCall.isCanceled()
                                 || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                             return;
                         }
@@ -940,18 +1059,20 @@ public class DownloadService extends Service {
                             tempFile.delete();
                         }
                         sendProgressBroadcast(true);
-                        if (task == currTask && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
+                        if (videoRunId.get() == myRunId && task == currTask
+                                && task.status != STATUS_PAUSED && task.status != STATUS_COMPLETED) {
                             downloadNewVideo(task);
                         }
                         return;
                     }
                 }
             } catch (IOException | IllegalArgumentException e) {
-                if (directVideoCancelled || (call != null && call.isCanceled())
+                if (directVideoCancelled || videoRunId.get() != myRunId
+                        || (call != null && call.isCanceled())
                         || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                     return;
                 }
-                onDirectVideoError(video, task, e.getMessage());
+                onDirectVideoError(video, task, e.getMessage(), false, null, myRunId);
             } finally {
                 synchronized (taskLock) {
                     if (activeVideoCall == call) {
@@ -1034,81 +1155,109 @@ public class DownloadService extends Service {
     // embed 视频真下载：顺序下每个视频（分片拼接），失败明确报错并暂停，
     // 图片已下完不受影响；重新开始任务可断点续传视频分片。
     private void downloadEmbedVideos(final DownloadTask task) {
+        final long myRunId;
+        synchronized (taskLock) {
+            if (embedCancelled || currTask != task || task.status != DownloadTask.STATUS_GETTING) {
+                return;
+            }
+            myRunId = videoRunId.incrementAndGet();
+        }
         new Thread(() -> {
             EmbedVideoDownloader downloader = new EmbedVideoDownloader();
-            for (Video video : task.collection.videos) {
-                if (embedCancelled || currTask != task)
+            synchronized (taskLock) {
+                if (embedCancelled || videoRunId.get() != myRunId
+                        || currTask != task || task.status != DownloadTask.STATUS_GETTING) {
                     return;
-                if (video.vlink != null && (video.vlink.startsWith("file://")
-                        || video.vlink.startsWith("content://"))) {
-                    video.status = STATUS_DOWNLOADED;
-                    video.percent = 100;
-                    continue;
                 }
-                if (TextUtils.isEmpty(video.content))
-                    continue;
-                video.status = STATUS_DOWNLOADING;
-                updateTaskInDb(task);
-                sendProgressBroadcast(true);
-                File tempFile = new File(cachePath,
-                        "embed_" + Math.abs((task.path + video.content).hashCode())
-                                + "_" + video.vid + ".ts");
-                try {
-                    downloader.download(video.content, galleryUrl(task), tempFile,
-                            new EmbedVideoDownloader.Listener() {
-                                @Override
-                                public void onProgress(int percent, long downloadedBytes,
-                                                       long totalBytes, long speedBps) {
-                                    video.percent = percent;
-                                    task.progressLabel = "视频";
-                                    task.progressDownloadedBytes = downloadedBytes;
-                                    task.progressTotalBytes = totalBytes;
-                                    task.progressSpeedBps = speedBps;
-                                    sendProgressBroadcast(false);
-                                }
+                activeEmbedDownloader = downloader;
+            }
+            try {
+                for (Video video : task.collection.videos) {
+                    if (embedCancelled || videoRunId.get() != myRunId || currTask != task)
+                        return;
+                    if (video.vlink != null && (video.vlink.startsWith("file://")
+                            || video.vlink.startsWith("content://"))) {
+                        video.status = STATUS_DOWNLOADED;
+                        video.percent = 100;
+                        continue;
+                    }
+                    if (TextUtils.isEmpty(video.content))
+                        continue;
+                    video.status = STATUS_DOWNLOADING;
+                    updateTaskInDb(task);
+                    sendProgressBroadcast(true);
+                    File tempFile = new File(cachePath,
+                            "embed_" + Math.abs((task.path + video.content).hashCode())
+                                    + "_" + video.vid + ".ts");
+                    try {
+                        downloader.download(video.content, galleryUrl(task), tempFile,
+                                new EmbedVideoDownloader.Listener() {
+                                    @Override
+                                    public void onProgress(int percent, long downloadedBytes,
+                                                           long totalBytes, long speedBps) {
+                                        if (videoRunId.get() != myRunId) return;
+                                        video.percent = percent;
+                                        task.progressLabel = "视频";
+                                        task.progressDownloadedBytes = downloadedBytes;
+                                        task.progressTotalBytes = totalBytes;
+                                        task.progressSpeedBps = speedBps;
+                                        sendProgressBroadcast(false);
+                                    }
 
-                                @Override
-                                public boolean isCancelled() {
-                                    return embedCancelled || currTask != task;
-                                }
-                            });
-                } catch (EmbedVideoDownloader.EmbedDownloadException e) {
-                    video.status = STATUS_WAITING;
-                    if ("cancelled".equals(e.getMessage())) {
+                                    @Override
+                                    public boolean isCancelled() {
+                                        return embedCancelled || videoRunId.get() != myRunId || currTask != task;
+                                    }
+                                });
+                    } catch (EmbedVideoDownloader.EmbedDownloadException e) {
+                        if (videoRunId.get() != myRunId || currTask != task) return;
+                        video.status = STATUS_WAITING;
+                        if ("cancelled".equals(e.getMessage()) || embedCancelled) {
+                            updateTaskInDb(task);
+                            return;
+                        }
+                        AppLog.append("embed", "download final failure vid=" + video.vid
+                                + " url=" + AppLog.safeUrl(video.content) + " " + e.getMessage());
+                        task.status = STATUS_PAUSED;
                         updateTaskInDb(task);
+                        sendFailureBroadcast(e.getMessage());
+                        return;
+                    } catch (Exception e) {
+                        if (embedCancelled || videoRunId.get() != myRunId || currTask != task) return;
+                        AppLog.append("embed", "download final failure vid=" + video.vid
+                                + " url=" + AppLog.safeUrl(video.content) + " "
+                                + e.getClass().getSimpleName() + ": " + e.getMessage());
+                        video.status = STATUS_WAITING;
+                        task.status = STATUS_PAUSED;
+                        updateTaskInDb(task);
+                        sendFailureBroadcast("视频下载失败，请检查网络连接");
                         return;
                     }
-                    AppLog.append("embed", "download final failure vid=" + video.vid
-                            + " url=" + AppLog.safeUrl(video.content) + " " + e.getMessage());
-                    task.status = STATUS_PAUSED;
-                    updateTaskInDb(task);
-                    sendFailureBroadcast(e.getMessage());
-                    return;
-                } catch (Exception e) {
-                    AppLog.append("embed", "download final failure vid=" + video.vid
-                            + " url=" + AppLog.safeUrl(video.content) + " "
-                            + e.getClass().getSimpleName() + ": " + e.getMessage());
-                    video.status = STATUS_WAITING;
-                    task.status = STATUS_PAUSED;
-                    updateTaskInDb(task);
-                    sendFailureBroadcast("视频下载失败，请检查网络连接");
-                    return;
+                    if (embedCancelled || videoRunId.get() != myRunId || currTask != task)
+                        return;
+                    if (!saveEmbedVideo(video, task, tempFile))
+                        return;
+                    tempFile.delete();
                 }
-                if (!saveEmbedVideo(video, task, tempFile))
-                    return;
-                tempFile.delete();
-            }
-            boolean shouldComplete = false;
-            synchronized (taskLock) {
-                if (!embedCancelled && currTask == task && task.status != STATUS_COMPLETED) {
-                    task.status = STATUS_COMPLETED;
-                    shouldComplete = true;
+                boolean shouldComplete = false;
+                synchronized (taskLock) {
+                    if (!embedCancelled && videoRunId.get() == myRunId
+                            && currTask == task && task.status != STATUS_COMPLETED) {
+                        task.status = STATUS_COMPLETED;
+                        shouldComplete = true;
+                    }
+                }
+                if (shouldComplete) {
+                    completeTask(task);
+                }
+            } finally {
+                synchronized (taskLock) {
+                    if (activeEmbedDownloader == downloader) {
+                        activeEmbedDownloader = null;
+                    }
                 }
             }
-            if (shouldComplete) {
-                completeTask(task);
-            }
-        }).start();
+        }, "embed-video-download").start();
     }
 
     private boolean saveEmbedVideo(Video video, DownloadTask task, File tempFile) {
@@ -1218,6 +1367,18 @@ public class DownloadService extends Service {
         }
     }
 
+    private void failPictureUrlResolve(Picture picture, DownloadTask task) {
+        if (task == null || task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+            return;
+        }
+        task.status = STATUS_PAUSED;
+        if (picture != null && picture.status == STATUS_DOWNLOADING) {
+            picture.status = STATUS_WAITING;
+        }
+        updateTaskInDb(task);
+        sendFailureBroadcast("图片地址获取失败，请检查网络连接");
+    }
+
     private void getPictureUrl(final Picture picture, final DownloadTask task, final Selector selector, final Selector highResSelector) {
         Logger.d("DownloadService", picture.url);
         if (Picture.hasPicPosfix(picture.url)) {
@@ -1233,6 +1394,7 @@ public class DownloadService extends Service {
                     destroyQueuedWebView(picture.pid);
                     WebView webView = new WebView(mContext);
                     webViewsInQueue.put(picture.pid, webView);
+                    pictureInQueue.put(picture.pid, picture);
                     WebSettings mWebSettings = webView.getSettings();
                     mWebSettings.setJavaScriptEnabled(true);
                     mWebSettings.setBlockNetworkImage(true);
@@ -1252,6 +1414,10 @@ public class DownloadService extends Service {
                                     + " desc=" + (error != null ? error.getDescription() : null)
                                     + " url=" + AppLog.safeUrl(request != null && request.getUrl() != null
                                             ? request.getUrl().toString() : picture.url));
+                            if (pictureInQueue.remove(picture.pid) != null) {
+                                destroyQueuedWebView(picture.pid);
+                                failPictureUrlResolve(picture, task);
+                            }
                         }
 
                         @Override
@@ -1270,23 +1436,28 @@ public class DownloadService extends Service {
                         @Override
                         public void onPageFinished(WebView view, String url) {
                             if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                                pictureInQueue.remove(picture.pid);
                                 destroyQueuedWebView(picture.pid);
                                 return;
                             }
-                            pictureInQueue.put(picture.pid, picture);
-                            boolean extra = !selector.equals(task.collection.site.picUrlSelector);
+                            if (!pictureInQueue.containsKey(picture.pid)) {
+                                return;
+                            }
+                            boolean extra = selector != null && !selector.equals(task.collection.site.picUrlSelector);
                             view.loadUrl("javascript:window.HtmlParser.onResultGot(document.documentElement.outerHTML, " + picture.pid + ", " + extra + ");");
                             Logger.d("DownloadService", "onPageFinished");
                         }
                     });
                     webView.loadUrl(picture.url);
                     mainHandler.postDelayed(() -> {
-                        if (pictureInQueue.containsKey(picture.pid)) {
+                        if (pictureInQueue.remove(picture.pid) != null) {
                             AppLog.append("webview", "download picture url JS timeout 30s pid="
                                     + picture.pid + " url=" + AppLog.safeUrl(picture.url));
+                            destroyQueuedWebView(picture.pid);
+                            failPictureUrlResolve(picture, task);
+                        } else {
+                            destroyQueuedWebView(picture.pid);
                         }
-                        pictureInQueue.remove(picture.pid);
-                        destroyQueuedWebView(picture.pid);
                     }, 30000);
                 });
                 Logger.d("DownloadService", "WebView");
@@ -1298,14 +1469,14 @@ public class DownloadService extends Service {
                         if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
                             return;
                         }
-                        if (result == null || "".equals(result)) {
-                            onFailure(null);
-                        } else if (contentType != null && contentType.contains("image")) {
+                        if (contentType != null && contentType.contains("image")) {
                             picture.pic = picture.url;
                             if (result instanceof Bitmap)
                                 savePicture(picture, task, result);
                             else
                                 loadPicture(picture, task, false);
+                        } else if (result == null || "".equals(result)) {
+                            onFailure(null);
                         } else {
                             picture.pic = RuleParser.getPictureUrl((String) result, selector, picture.url);
                             picture.highRes = RuleParser.getPictureUrl((String) result, highResSelector, picture.url);
@@ -1325,11 +1496,11 @@ public class DownloadService extends Service {
 
                     @Override
                     public void onFailure(HViewerHttpClient.HttpError error) {
-                        task.status = STATUS_PAUSED;
-                        picture.status = STATUS_WAITING;
-                        updateTaskInDb(task);
+                        if (task != currTask || task.status != DownloadTask.STATUS_GETTING) {
+                            return;
+                        }
                         Logger.d("DownloadService", "picture.url : " + picture.url);
-                        sendFailureBroadcast("图片地址获取失败，请检查网络连接");
+                        failPictureUrlResolve(picture, task);
                     }
                 });
     }
@@ -1343,8 +1514,17 @@ public class DownloadService extends Service {
                 || activeTask.collection == null || activeTask.collection.site == null)
             return;
         Site site = activeTask.collection.site;
-        Selector selector = (extra && site.extraRule != null) ? site.extraRule.pictureUrl : site.picUrlSelector;
-        Selector highResSelector = (extra && site.extraRule != null) ? site.extraRule.pictureHighRes : null;
+        Selector selector = site.picUrlSelector;
+        Selector highResSelector = null;
+        if (extra && site.extraRule != null) {
+            if (site.extraRule.pictureRule != null && site.extraRule.pictureRule.url != null) {
+                selector = site.extraRule.pictureRule.url;
+                highResSelector = site.extraRule.pictureRule.highRes;
+            } else {
+                selector = site.extraRule.pictureUrl;
+                highResSelector = site.extraRule.pictureHighRes;
+            }
+        }
         picture.pic = RuleParser.getPictureUrl(html, selector, picture.url);
         picture.highRes = RuleParser.getPictureUrl(html, highResSelector, picture.url);
         if (!TextUtils.isEmpty(picture.highRes) && downloadHighRes()) {
@@ -1356,11 +1536,8 @@ public class DownloadService extends Service {
             picture.referer = picture.url;
             loadPicture(picture, activeTask, false);
         } else {
-            activeTask.status = STATUS_PAUSED;
-            picture.status = STATUS_WAITING;
-            updateTaskInDb(activeTask);
             Logger.d("DownloadService", "apiUrl : " + picture.url);
-            sendFailureBroadcast("图片地址获取失败，请检查网络连接");
+            failPictureUrlResolve(picture, activeTask);
         }
     }
 

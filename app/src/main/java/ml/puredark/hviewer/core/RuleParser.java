@@ -61,8 +61,11 @@ public class RuleParser {
         int len = text.length();
         String head = text.substring(0, Math.min(len, 65536));
         String lower = head.toLowerCase(Locale.ROOT);
-        String trimmed = head.trim();
-        boolean looksHtml = trimmed.startsWith("<")
+        int start = 0;
+        while (start < head.length() && Character.isWhitespace(head.charAt(start))) {
+            start++;
+        }
+        boolean looksHtml = (start < head.length() && head.charAt(start) == '<')
                 || lower.contains("<html") || lower.contains("<!doctype");
         boolean cfClue = lower.contains("cloudflare")
                 || lower.contains("cf-challenge")
@@ -77,11 +80,13 @@ public class RuleParser {
             int gt = lower.indexOf('>', t0);
             int t1 = gt >= 0 ? lower.indexOf("</title>", gt) : -1;
             if (gt >= 0 && t1 > gt) {
-                title = head.substring(gt + 1, t1).replaceAll("\\s+", " ").trim();
+                String rawTitle = head.substring(gt + 1, Math.min(t1, gt + 1 + 256));
+                title = rawTitle.replaceAll("\\s+", " ").trim();
                 if (title.length() > 80) title = title.substring(0, 80);
             }
         }
-        String snippet = trimmed.replaceAll("\\s+", " ");
+        String rawSnippet = head.substring(start, Math.min(head.length(), start + 256));
+        String snippet = rawSnippet.replaceAll("\\s+", " ").trim();
         if (snippet.length() > 120) snippet = snippet.substring(0, 120);
         return "len=" + len + " json=" + isJson(text) + " html=" + looksHtml
                 + " cfClue=" + cfClue
@@ -220,35 +225,53 @@ public class RuleParser {
         String pageStr = matchResult.get("page");
         int startPage = 0;
         int pageStep = 1;
+        long pageValue = page;
+        boolean usedIdCursor = false;
         try {
             if ("minid".equals(pageStr) && objs != null) {
-                int min = Integer.MAX_VALUE;
+                long min = Long.MAX_VALUE;
                 for (Object obj : objs) {
                     if (obj instanceof Collection) {
                         String cid = ((Collection) obj).idCode;
                         if (cid != null) {
                             String digits = NON_DIGIT_PATTERN.matcher(cid).replaceAll("");
-                            if (!digits.isEmpty()) min = Math.min(min, Integer.parseInt(digits));
+                            if (!digits.isEmpty()) {
+                                try {
+                                    min = Math.min(min, Long.parseLong(digits));
+                                } catch (NumberFormatException ignored) {
+                                }
+                            }
                         }
                     } else if (obj instanceof Picture) {
                         min = Math.min(min, ((Picture) obj).pid);
                     }
                 }
-                page = min;
+                if (min != Long.MAX_VALUE) {
+                    pageValue = min;
+                    usedIdCursor = true;
+                }
             } else if ("maxid".equals(pageStr) && objs != null) {
-                int max = Integer.MIN_VALUE;
+                long max = Long.MIN_VALUE;
                 for (Object obj : objs) {
                     if (obj instanceof Collection) {
                         String cid = ((Collection) obj).idCode;
                         if (cid != null) {
                             String digits = NON_DIGIT_PATTERN.matcher(cid).replaceAll("");
-                            if (!digits.isEmpty()) max = Math.max(max, Integer.parseInt(digits));
+                            if (!digits.isEmpty()) {
+                                try {
+                                    max = Math.max(max, Long.parseLong(digits));
+                                } catch (NumberFormatException ignored) {
+                                }
+                            }
                         }
                     } else if (obj instanceof Picture) {
                         max = Math.max(max, ((Picture) obj).pid);
                     }
                 }
-                page = max;
+                if (max != Long.MIN_VALUE) {
+                    pageValue = max;
+                    usedIdCursor = true;
+                }
             } else if (pageStr != null) {
                 String[] pageStrs = pageStr.split(":");
                 if (pageStrs.length > 1) {
@@ -261,11 +284,17 @@ public class RuleParser {
             }
         } catch (NumberFormatException e) {
         }
-        if (page < startPage)
-            page = startPage;
-        int realPage = page + (page - startPage) * (pageStep - 1);
+        long realPage;
+        if (usedIdCursor) {
+            realPage = pageValue;
+        } else {
+            if (pageValue < startPage)
+                pageValue = startPage;
+            realPage = pageValue + (pageValue - startPage) * (pageStep - 1L);
+        }
         String pageStrVal = matchResult.get("pageStr");
-        String pageReplacement = (realPage == startPage || pageStrVal == null) ? "" : Matcher.quoteReplacement(pageStrVal);
+        String pageReplacement = (!usedIdCursor && realPage == startPage || pageStrVal == null)
+                ? "" : Matcher.quoteReplacement(pageStrVal);
         String keywordReplacement = (keyword != null) ? Matcher.quoteReplacement(keyword) : "";
         String idCodeReplacement = (idCode != null) ? Matcher.quoteReplacement(idCode) : "";
         result = URL_REPLACE_PAGE_STR.matcher(result).replaceAll(pageReplacement);
@@ -334,8 +363,14 @@ public class RuleParser {
     public static boolean isJson(String string) {
         if (string == null)
             return false;
-        string = string.trim();
-        return string.startsWith("{") || string.startsWith("[");
+        int len = string.length();
+        for (int i = 0; i < len; i++) {
+            char c = string.charAt(i);
+            if (!Character.isWhitespace(c)) {
+                return c == '{' || c == '[';
+            }
+        }
+        return false;
     }
 
     public static JsonArray getJsonArray(ReadContext ctx, String jsonPaths) {
@@ -350,7 +385,7 @@ public class RuleParser {
             } catch (Exception e) {
                 try {
                     if (paths.length > i + 1) {
-                        element = ctx.read(compileJsonPath(paths[i] + paths[i + 1]), JsonElement.class);
+                        element = ctx.read(compileJsonPath(paths[i] + "," + paths[i + 1]), JsonElement.class);
                         i++;
                     } else {
                         AppLog.append("rule", "getJsonArray path[" + i + "]=" + paths[i]
@@ -566,14 +601,7 @@ public class RuleParser {
         List<Tag> tags = new ArrayList<>();
         if (rule.tagRule != null && rule.tagRule.item != null) {
             temp = parseItemMatchAll(source, rule.tagRule.item, sourceUrl);
-            Pattern tagItemPattern = compilePattern(rule.tagRule.item.regex, 0);
             for (Object element : temp) {
-                if (tagItemPattern != null) {
-                    Matcher matcher = tagItemPattern.matcher(element.toString());
-                    if (!matcher.find()) {
-                        continue;
-                    }
-                }
                 String tagTitle = parseSingleProperty(element, rule.tagRule.title, sourceUrl, false);
                 String tagUrl = parseSingleProperty(element, rule.tagRule.url, sourceUrl, true);
                 if (TextUtils.isEmpty(tagUrl))
@@ -608,14 +636,7 @@ public class RuleParser {
         if (pictureUrl != null && pictureThumbnail != null) {
             if (pictureItem != null) {
                 temp = parseItemMatchAll(source, pictureItem, sourceUrl);
-                Pattern picItemPattern = compilePattern(pictureItem.regex, 0);
                 for (Object element : temp) {
-                    if (picItemPattern != null) {
-                        Matcher matcher = picItemPattern.matcher(element.toString());
-                        if (!matcher.find()) {
-                            continue;
-                        }
-                    }
                     String pId = parseSingleProperty(element, pictureId, sourceUrl, false);
                     int pid;
                     try {
@@ -666,14 +687,7 @@ public class RuleParser {
         List<Video> videos = new ArrayList<>();
         if (rule.videoRule != null && rule.videoRule.item != null) {
             temp = parseItemMatchAll(source, rule.videoRule.item, sourceUrl);
-            Pattern videoItemPattern = compilePattern(rule.videoRule.item.regex, 0);
             for (Object element : temp) {
-                if (videoItemPattern != null) {
-                    Matcher matcher = videoItemPattern.matcher(element.toString());
-                    if (!matcher.find()) {
-                        continue;
-                    }
-                }
                 String vId = parseSingleProperty(element, rule.videoRule.id, sourceUrl, false);
                 int vid;
                 try {
@@ -715,14 +729,7 @@ public class RuleParser {
         }
         if (commentItem != null && commentContent != null) {
             temp = parseItemMatchAll(source, commentItem, sourceUrl);
-            Pattern commentItemPattern = compilePattern(commentItem.regex, 0);
             for (Object element : temp) {
-                if (commentItemPattern != null) {
-                    Matcher matcher = commentItemPattern.matcher(element.toString());
-                    if (!matcher.find()) {
-                        continue;
-                    }
-                }
                 String cAvatar = parseSingleProperty(element, commentAvatar, sourceUrl, false);
                 String cAuthor = parseSingleProperty(element, commentAuthor, sourceUrl, false);
                 String cDatetime = parseSingleProperty(element, commentDatetime, sourceUrl, false);
@@ -994,15 +1001,16 @@ public class RuleParser {
                     for (Element elem : temp) {
                         prop = extractElementValue(elem, selector);
                         if (doJsonParse)
-                            props = getPropertyAfterRegex(props, prop, selector, sourceUrl, false);
+                            props = getPropertyAfterRegex(props, prop, selector, sourceUrl, false, false);
                         else
-                            props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
+                            props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl, true);
                     }
                     if (doJsonParse) {
-                        try {
-                            for (int i = 0; i < props.size(); i++) {
-                                prop = props.get(i);
-                                if (TextUtils.isEmpty(prop)) continue;
+                        List<String> jsonProps = new ArrayList<>();
+                        for (int i = 0; i < props.size(); i++) {
+                            prop = props.get(i);
+                            if (TextUtils.isEmpty(prop)) continue;
+                            try {
                                 ReadContext ctx = JsonPath.parse(prop);
                                 JsonArray tempArray = getJsonArray(ctx, selector.path);
                                 if (tempArray.size() > 0) {
@@ -1015,15 +1023,19 @@ public class RuleParser {
                                         prop = applyTransform(prop, selector.transform);
                                     }
                                     if (!TextUtils.isEmpty(prop)) {
-                                        if (isUrl)
+                                        prop = prop.trim();
+                                        if (isUrl && !TextUtils.isEmpty(prop))
                                             prop = RegexValidateUtil.getAbsoluteUrlFromRelative(prop, sourceUrl);
-                                        props.set(i, prop);
+                                        if (!TextUtils.isEmpty(prop)) {
+                                            jsonProps.add(StringEscapeUtils.unescapeHtml(prop.trim()));
+                                        }
                                     }
                                 }
+                            } catch (Exception e) {
+                                logParseFailure("parseSinglePropertyMatchAll.jsonPath", sourceUrl, e);
                             }
-                        } catch (Exception e) {
-                            logParseFailure("parseSinglePropertyMatchAll.jsonPath", sourceUrl, e);
                         }
+                        props = jsonProps;
                     }
                 }
             } else {
@@ -1042,12 +1054,12 @@ public class RuleParser {
                                     Elements element = ("this".equals(selector.selector)) ? new Elements(Jsoup.parse(prop)) : Jsoup.parse(prop).select(selector.selector);
                                     prop = extractElementsValue(element, selector);
                                     if (!TextUtils.isEmpty(prop))
-                                        props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
+                                        props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl, true);
                                 } catch (Exception e) {
                                     logParseFailure("parseSinglePropertyMatchAll.document", sourceUrl, e);
                                 }
                             } else if (!TextUtils.isEmpty(prop) && !"null".equals(prop.trim())) {
-                                props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl);
+                                props = getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl, true);
                             }
                         }
                     }
@@ -1058,11 +1070,15 @@ public class RuleParser {
     }
 
     public static List<String> getPropertyAfterRegex(List<String> props, String prop, Selector selector, String sourceUrl, boolean isUrl) {
+        boolean runTransform = selector != null
+                && (TextUtils.isEmpty(selector.path) || TextUtils.isEmpty(selector.selector));
+        return getPropertyAfterRegex(props, prop, selector, sourceUrl, isUrl, runTransform);
+    }
+
+    private static List<String> getPropertyAfterRegex(List<String> props, String prop, Selector selector, String sourceUrl, boolean isUrl, boolean runTransform) {
         if (prop == null)
             prop = "";
-        boolean applyInlineTransform = selector != null
-                && !TextUtils.isEmpty(selector.transform)
-                && (TextUtils.isEmpty(selector.path) || TextUtils.isEmpty(selector.selector));
+        boolean applyInlineTransform = runTransform && selector != null && !TextUtils.isEmpty(selector.transform);
         if (selector.regex != null) {
             Pattern pattern = compilePattern(selector.regex, DOTALL);
             Matcher matcher = pattern.matcher(prop);
@@ -1079,8 +1095,9 @@ public class RuleParser {
                     matched = applyTransform(matched, selector.transform);
                 }
                 if (isUrl) {
+                    matched = matched.trim();
                     if (TextUtils.isEmpty(matched))
-                        break;
+                        continue;
                     matched = RegexValidateUtil.getAbsoluteUrlFromRelative(matched, sourceUrl);
                 }
                 if (matched != null) {
@@ -1091,8 +1108,11 @@ public class RuleParser {
             if (applyInlineTransform) {
                 prop = applyTransform(prop, selector.transform);
             }
-            if (isUrl && !TextUtils.isEmpty(prop)) {
-                prop = RegexValidateUtil.getAbsoluteUrlFromRelative(prop, sourceUrl);
+            if (isUrl) {
+                prop = prop.trim();
+                if (!TextUtils.isEmpty(prop)) {
+                    prop = RegexValidateUtil.getAbsoluteUrlFromRelative(prop, sourceUrl);
+                }
             }
             if (prop != null) {
                 props.add(StringEscapeUtils.unescapeHtml(prop.trim()));

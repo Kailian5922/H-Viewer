@@ -47,21 +47,24 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.GZIPInputStream;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_IJKPLAYER;
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_H5PLAYER;
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.VIDEO_OTHERPLAYER;
 
 public class VideoViewerActivity extends BaseActivity {
+
+    private static final OkHttpClient EMBED_DOC_CLIENT = HViewerHttpClient.newSharedClientBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build();
 
     WebView webView;
     private ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller composeController;
@@ -80,7 +83,8 @@ public class VideoViewerActivity extends BaseActivity {
     // 表示页面加载完毕，允许第一次重定向，加载完毕后阻止用户点击广告的跳转
     private boolean mLoaded = false;
     // 表示是否应该拦截视频，当嵌入播放器播放失败则尝试使用WebView播放，此时不拦截视频
-    private boolean shouldInterceptVideo = true;
+    private volatile boolean shouldInterceptVideo = true;
+    private final AtomicBoolean videoIntercepted = new AtomicBoolean(false);
     // 使用什么播放器
     private String videoPlayerType = VIDEO_IJKPLAYER;
     // embedVideo 模式：embed 页 URL + 详情页 Referer（cossora 校验 Referer，无则 404 Unknown Error）
@@ -96,19 +100,12 @@ public class VideoViewerActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        webView = new WebView(this);
-        composeController = new ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller(this);
-        composeController.attach(webView, null);
-        MDStatusBarCompat.setImageTransparent(this);
-
-        // 开启按两次返回退出
-        setDoubleBackExitEnabled(true);
 
         //获取传递过来的Video实例
         if (HViewerApplication.temp instanceof Video)
             video = (Video) HViewerApplication.temp;
 
-        //获取失败则结束此界面
+        //获取失败则结束此界面（在创建 WebView/Compose 之前校验，避免无效初始化和泄漏）
         if (video == null || TextUtils.isEmpty(video.content)) {
             AppLog.append("VideoViewerActivity", "finish: "
                     + (video == null ? "video null" : "video content empty"));
@@ -117,6 +114,14 @@ public class VideoViewerActivity extends BaseActivity {
             return;
         }
         HViewerApplication.temp = null;
+
+        webView = new WebView(this);
+        composeController = new ml.puredark.hviewer.ui.compose.VideoViewerComposeHost.Controller(this);
+        composeController.attach(webView, null);
+        MDStatusBarCompat.setImageTransparent(this);
+
+        // 开启按两次返回退出
+        setDoubleBackExitEnabled(true);
 
         // embedVideo: content 是 iframe embed 页面，整页在 WebView 里播，不拦截视频流给内置播放器
         // sniffVideo: 通用流嗅探模式，拦截 .m3u8/.mp4 连同真实 Referer/Origin/Cookie 交给 ExoPlayer 播
@@ -284,7 +289,8 @@ public class VideoViewerActivity extends BaseActivity {
                     if (styled != null)
                         return styled;
                 }
-                if (shouldInterceptVideo && isVideoUrl(Uri.decode(url))) {
+                if (shouldInterceptVideo && isVideoUrl(Uri.decode(url))
+                        && videoIntercepted.compareAndSet(false, true)) {
                     Logger.d("VideoViewerActivity", "Intercepted video: " + url);
                     Map<String, String> reqHeaders = request.getRequestHeaders();
                     if (reqHeaders != null && !reqHeaders.isEmpty()) {
@@ -302,6 +308,7 @@ public class VideoViewerActivity extends BaseActivity {
                             });
                             return new WebResourceResponse(null, null, null);
                         } catch (Exception e) {
+                            videoIntercepted.set(false);
                             AppLog.error("VideoViewerActivity", "shouldInterceptRequest", e);
                         }
                     } else if (VIDEO_OTHERPLAYER.equals(videoPlayerType)) {
@@ -319,6 +326,8 @@ public class VideoViewerActivity extends BaseActivity {
                             }
                         });
                         return new WebResourceResponse(null, null, null);
+                    } else {
+                        videoIntercepted.set(false);
                     }
                 }
                 return super.shouldInterceptRequest(view, request);
@@ -333,12 +342,9 @@ public class VideoViewerActivity extends BaseActivity {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog,
                                           boolean isUserGesture, Message resultMsg) {
-                // embed 模式吞掉 window.open/popunder 广告窗；播放不需要新窗口
-                if (embedVideo) {
-                    Logger.d("VideoViewerActivity", "blocked popup window");
-                    return false;
-                }
-                return true;
+                // 拦截 window.open/popunder 弹窗；播放不需要新窗口
+                Logger.d("VideoViewerActivity", "blocked popup window");
+                return false;
             }
 
             @Override
@@ -413,6 +419,7 @@ public class VideoViewerActivity extends BaseActivity {
         if (!VIDEO_IJKPLAYER.equals(videoPlayerType) && TextUtils.isEmpty(localVideo)) {
             return;
         }
+        final android.content.Context appCtx = getApplicationContext();
         OkHttpClient okHttpClient = HViewerHttpClient.newSharedClientBuilder()
                 .retryOnConnectionFailure(true)
                 .addInterceptor(chain -> {
@@ -458,8 +465,9 @@ public class VideoViewerActivity extends BaseActivity {
                             String cookie = CookieManager.getInstance().getCookie(original.url().toString());
                             if (!TextUtils.isEmpty(cookie)) {
                                 builder.header("Cookie", cookie);
-                                if (cookie.contains("cf_clearance=")) {
-                                    String webUa = ml.puredark.hviewer.helpers.WebViewHelper.browserUserAgent(VideoViewerActivity.this);
+                                if (cookie.contains("cf_clearance=")
+                                        || HViewerHttpClient.isChallengedOrigin(original.url().toString())) {
+                                    String webUa = ml.puredark.hviewer.helpers.WebViewHelper.browserUserAgent(appCtx);
                                     if (!TextUtils.isEmpty(webUa)) builder.header("User-Agent", webUa);
                                 }
                             }
@@ -554,7 +562,18 @@ public class VideoViewerActivity extends BaseActivity {
                 shouldInterceptVideo = false;
                 if (webView != null) {
                     webView.setVisibility(View.VISIBLE);
-                    webView.reload();
+                    if (TextUtils.isEmpty(webView.getUrl()) && video != null && !TextUtils.isEmpty(video.content)) {
+                        if (video.content.startsWith("http")) {
+                            webView.loadUrl(video.content);
+                        } else {
+                            webView.loadData(video.content, "text/html", "utf-8");
+                        }
+                    } else {
+                        webView.reload();
+                    }
+                } else {
+                    Toast.makeText(VideoViewerActivity.this,
+                            "视频播放失败，请返回重试", Toast.LENGTH_SHORT).show();
                 }
             }
         });
@@ -632,44 +651,32 @@ public class VideoViewerActivity extends BaseActivity {
         }
     }
 
-    // 代 fetch embed 文档并注入样式；带 Referer/UA/Cookie 与 WebView 原请求一致，
+    // 代 fetch embed 文档并注入样式；走共享 OkHttpClient 以复用 WARP/VLESS 代理，
     // Set-Cookie 写回 CookieManager。任何异常返回 null，WebView 自行正常加载（不弄坏播放）。
     private WebResourceResponse fetchStyledEmbed(String url) {
-        HttpURLConnection conn = null;
-        InputStream in = null;
         try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
-            if (!TextUtils.isEmpty(embedReferer))
-                conn.setRequestProperty("Referer", embedReferer);
-            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
-            String cookie = CookieManager.getInstance().getCookie(url);
-            if (!TextUtils.isEmpty(cookie))
-                conn.setRequestProperty("Cookie", cookie);
-            if (conn.getResponseCode() != 200)
-                return null;
-            Map<String, List<String>> headers = conn.getHeaderFields();
-            if (headers != null) {
-                for (Map.Entry<String, List<String>> e : headers.entrySet()) {
-                    if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
-                        for (String c : e.getValue())
-                            CookieManager.getInstance().setCookie(url, c);
-                    }
-                }
+            Request.Builder reqBuilder = new Request.Builder()
+                    .url(url)
+                    .header("User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+                    .header("Accept", "text/html,application/xhtml+xml");
+            if (!TextUtils.isEmpty(embedReferer)) {
+                reqBuilder.header("Referer", embedReferer);
             }
-            in = conn.getInputStream();
-            if ("gzip".equalsIgnoreCase(conn.getContentEncoding()))
-                in = new GZIPInputStream(in);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1)
-                out.write(buf, 0, n);
-            String html = new String(out.toByteArray(), "UTF-8");
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookie)) {
+                reqBuilder.header("Cookie", cookie);
+            }
+            String html;
+            try (okhttp3.Response response = EMBED_DOC_CLIENT.newCall(reqBuilder.build()).execute()) {
+                if (response.code() != 200 || response.body() == null) {
+                    return null;
+                }
+                for (String c : response.headers("Set-Cookie")) {
+                    CookieManager.getInstance().setCookie(url, c);
+                }
+                html = response.body().string();
+            }
             // 不同视频初始界面不一（有的 idle 大按钮+封面、有的 Resume 弹窗、有的直接播），
             // 统一处理：idle 时隐藏大按钮/封面/标题黑底等待，隐藏 Resume 弹窗，
             // JS 轮询容错自动播放（playing/buffering 后停止轮询，不干扰用户后续暂停）。
@@ -712,14 +719,6 @@ public class VideoViewerActivity extends BaseActivity {
         } catch (Exception e) {
             Logger.d("VideoViewerActivity", "fetchStyledEmbed failed: " + e);
             return null;
-        } finally {
-            if (in != null) {
-                try {
-                    in.close();
-                } catch (Exception ignored) {}
-            }
-            if (conn != null)
-                conn.disconnect();
         }
     }
 

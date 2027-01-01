@@ -2,6 +2,7 @@ package ml.puredark.hviewer.download;
 
 import android.util.Base64;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -21,6 +22,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -92,17 +94,32 @@ public class EmbedVideoDownloader {
             .readTimeout(60, TimeUnit.SECONDS)
             .build();
 
+    private volatile Call activeCall;
+
+    public void cancelActiveCall() {
+        Call call = activeCall;
+        if (call != null) {
+            try {
+                call.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private String httpGetString(String url, String referer) throws IOException {
         Request.Builder builder = new Request.Builder().url(url).header("User-Agent", UA);
         if (referer != null)
             builder.header("Referer", referer);
-        Response response = SHARED_CLIENT.newCall(builder.build()).execute();
-        try {
+        Call call = SHARED_CLIENT.newCall(builder.build());
+        activeCall = call;
+        try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null)
                 throw new IOException("HTTP " + response.code());
             return response.body().string();
         } finally {
-            response.close();
+            if (activeCall == call) {
+                activeCall = null;
+            }
         }
     }
 
@@ -210,21 +227,26 @@ public class EmbedVideoDownloader {
                 int done = Integer.parseInt(parts[0]);
                 int total = Integer.parseInt(parts[1]);
                 if (total == segments.size() && done > 0 && done <= total) {
-                    // 取消/失败可能留下半截分片，截回最后完整分片的长度
+                    // 取消/失败可能留下半截分片，截回最后完整分片的长度；若文件比记录短则从头重下
                     if (parts.length >= 3) {
                         long length = Long.parseLong(parts[2]);
-                        if (tempFile.length() > length) {
-                            java.io.RandomAccessFile raf =
-                                    new java.io.RandomAccessFile(tempFile, "rw");
-                            try {
-                                raf.setLength(length);
-                            } finally {
-                                raf.close();
+                        if (tempFile.length() < length) {
+                            startIndex = 0;
+                        } else {
+                            if (tempFile.length() > length) {
+                                try (java.io.RandomAccessFile raf =
+                                             new java.io.RandomAccessFile(tempFile, "rw")) {
+                                    raf.setLength(length);
+                                }
                             }
+                            startIndex = done;
                         }
+                    } else {
+                        startIndex = done;
                     }
-                    startIndex = done;
-                    Logger.d("EmbedVideoDownloader", "resume from segment " + done + "/" + total);
+                    if (startIndex > 0) {
+                        Logger.d("EmbedVideoDownloader", "resume from segment " + done + "/" + total);
+                    }
                 }
             } catch (Exception e) {
                 startIndex = 0;
@@ -240,10 +262,14 @@ public class EmbedVideoDownloader {
         final long sessionStartTime = System.currentTimeMillis();
         final long[] sessionBytes = {0};
         final long[] lastReportTime = {0};
+        final byte[] sharedBuffer = new byte[64 * 1024];
+        int completedSegments = startIndex;
+        int lastCheckpointedDone = startIndex;
+        long committedLength = resumedBytes;
         reportProgress(listener, startIndex, segments.size(), resumedBytes, 0, 0);
 
         int reresolve = 0;
-        OutputStream out = new FileOutputStream(tempFile, true);
+        OutputStream out = new BufferedOutputStream(new FileOutputStream(tempFile, true), 64 * 1024);
         try {
             for (int i = startIndex; i < segments.size(); i++) {
                 final int segIndex = i;
@@ -252,9 +278,10 @@ public class EmbedVideoDownloader {
                     throw new EmbedDownloadException("cancelled");
                 boolean ok = false;
                 Exception lastError = null;
+                long segmentWritten = 0L;
                 for (int attempt = 0; attempt < 3 && !ok; attempt++) {
                     try {
-                        downloadSegment(segments.get(i), out, listener, new SegmentProgress() {
+                        segmentWritten = downloadSegment(segments.get(i), out, sharedBuffer, listener, new SegmentProgress() {
                             @Override
                             public void onBytes(long segmentBytes, long segmentTotal) {
                                 long now = System.currentTimeMillis();
@@ -281,8 +308,8 @@ public class EmbedVideoDownloader {
                         lastError = e;
                         // 分片写了一半失败会污染拼接文件：截断回该分片开始前长度
                         out.close();
-                        truncateToSegmentBoundary(tempFile, idxFile, segments.size());
-                        out = new FileOutputStream(tempFile, true);
+                        truncateToLength(tempFile, committedLength);
+                        out = new BufferedOutputStream(new FileOutputStream(tempFile, true), 64 * 1024);
                         if (listener.isCancelled())
                             throw new EmbedDownloadException("cancelled");
                         try {
@@ -317,18 +344,34 @@ public class EmbedVideoDownloader {
                             + (i + 1) + "/" + segments.size() + "）："
                             + (lastError != null ? lastError.getMessage() : "未知错误"));
                 }
-                out.flush();
-                writeText(idxFile, (i + 1) + "/" + segments.size() + "/" + tempFile.length());
-                sessionBytes[0] = tempFile.length() - resumedBytes;
+                committedLength += segmentWritten;
+                completedSegments = i + 1;
+                sessionBytes[0] = committedLength - resumedBytes;
+                if (completedSegments % 5 == 0 || completedSegments == segments.size()) {
+                    out.flush();
+                    writeText(idxFile, completedSegments + "/" + segments.size() + "/" + committedLength);
+                    lastCheckpointedDone = completedSegments;
+                }
                 long elapsed = Math.max(1, System.currentTimeMillis() - sessionStartTime);
-                reportProgress(listener, i + 1, segments.size(), tempFile.length(),
-                        estimateTotal(tempFile.length(), i + 1, segments.size(), 0, 0),
+                reportProgress(listener, completedSegments, segments.size(), committedLength,
+                        estimateTotal(committedLength, completedSegments, segments.size(), 0, 0),
                         sessionBytes[0] * 1000 / elapsed);
             }
         } finally {
             try {
+                out.flush();
+            } catch (IOException ignored) {
+            }
+            try {
                 out.close();
             } catch (IOException ignored) {
+            }
+            if (completedSegments > lastCheckpointedDone && completedSegments < segments.size()) {
+                try {
+                    truncateToLength(tempFile, committedLength);
+                } catch (IOException ignored) {
+                }
+                writeText(idxFile, completedSegments + "/" + segments.size() + "/" + committedLength);
             }
         }
         if (tempFile.length() == 0) {
@@ -340,16 +383,10 @@ public class EmbedVideoDownloader {
         idxFile.delete();
     }
 
-    /** 分片下载中途失败后尾部是半截分片，截回 idx 记录的最后完整长度。 */
-    private void truncateToSegmentBoundary(File tempFile, File idxFile, int total)
-            throws IOException {
-        String[] parts = readText(idxFile).trim().split("/");
-        long length = parts.length >= 3 ? Long.parseLong(parts[2]) : 0;
-        java.io.RandomAccessFile raf = new java.io.RandomAccessFile(tempFile, "rw");
-        try {
-            raf.setLength(length);
-        } finally {
-            raf.close();
+    /** 分片下载中途失败后尾部是半截分片，截回最后完整分片长度。 */
+    private void truncateToLength(File tempFile, long length) throws IOException {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(tempFile, "rw")) {
+            raf.setLength(Math.max(0L, length));
         }
     }
 
@@ -382,17 +419,17 @@ public class EmbedVideoDownloader {
         return 0;
     }
 
-    private void downloadSegment(String url, OutputStream out, Listener listener,
+    private long downloadSegment(String url, OutputStream out, byte[] buffer, Listener listener,
                                  SegmentProgress progress)
             throws IOException, EmbedDownloadException {
         Request request = new Request.Builder().url(url).header("User-Agent", UA).build();
-        Response response = SHARED_CLIENT.newCall(request).execute();
-        try {
+        Call call = SHARED_CLIENT.newCall(request);
+        activeCall = call;
+        try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null)
                 throw new IOException("HTTP " + response.code());
             long segmentTotal = response.body().contentLength();
             InputStream in = response.body().byteStream();
-            byte[] buffer = new byte[64 * 1024];
             int read;
             long segmentBytes = 0;
             while ((read = in.read(buffer)) != -1) {
@@ -403,9 +440,11 @@ public class EmbedVideoDownloader {
                 if (progress != null)
                     progress.onBytes(segmentBytes, segmentTotal);
             }
-            out.flush();
+            return segmentBytes;
         } finally {
-            response.close();
+            if (activeCall == call) {
+                activeCall = null;
+            }
         }
     }
 

@@ -9,6 +9,7 @@ import android.webkit.CookieManager;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.helpers.WebViewHelper;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.ComposeHost;
@@ -48,6 +49,20 @@ public class CloudflareChallengeActivity extends BaseActivity {
         }
     };
 
+    private static boolean isChallengeTitle(String title) {
+        if (TextUtils.isEmpty(title)) return false;
+        String lower = title.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("just a moment")
+                || lower.contains("attention required")
+                || lower.contains("checking browser")
+                || lower.contains("checking your browser")
+                || lower.contains("one more step")
+                || lower.contains("security check")
+                || lower.contains("ddos-guard")
+                || title.contains("请稍候")
+                || title.contains("稍等");
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -62,12 +77,16 @@ public class CloudflareChallengeActivity extends BaseActivity {
         initialClearance = extractClearance(initialCookies);
         String headerTitle = TextUtils.isEmpty(siteTitle)
                 ? "安全验证" : (siteTitle + " · 安全验证");
+        String userAgent = WebViewHelper.browserUserAgent(this);
+        if (TextUtils.isEmpty(userAgent)) {
+            userAgent = getResources().getString(R.string.UA);
+        }
 
         ComposeHost.setLoginWebViewContent(
                 this,
                 headerTitle,
                 targetUrl,
-                WebViewHelper.browserUserAgent(this),
+                userAgent,
                 cookies -> {
                     if (hasFreshClearance()) {
                         completeSuccess();
@@ -90,85 +109,87 @@ public class CloudflareChallengeActivity extends BaseActivity {
     private void checkPagePassed() {
         if (finishedWithResult || webView == null) return;
         if (hasFreshClearance()) {
-            String title = webView.getTitle();
-            if (title == null || (!title.contains("Just a moment") && !title.contains("Attention Required"))) {
-                completeSuccess();
-                return;
-            }
+            completeSuccess();
+            return;
         }
         probePageContent();
     }
 
     /**
-     * Already-passed case: the cookie was earned on an earlier visit, so it
-     * does not change during this one and the cookie-change check never
-     * fires; the WebView just shows the real page (for a JSON rule URL, the
-     * JSON source). If the finished page has a normal title and none of the
-     * challenge markers in its markup, verification is done: return and let
-     * the caller retry (now with the WebView UA aligned for this origin).
+     * Already-passed or generic JS-check case: verify via DOM inspection that
+     * challenge widgets/titles are absent and real content (or JSON source)
+     * has rendered before auto-completing. Title-only fallback is only used
+     * when JS evaluation is unavailable.
      */
     private void probePageContent() {
         if (finishedWithResult || webView == null) return;
-        // Title fallback: a finished load with a normal (non-challenge)
-        // title twice in a row means verification already passed, even if
-        // the JS probe below never answers (JSON source pages included).
+        try {
+            webView.evaluateJavascript(
+                    "(function(){var t=(document.title||'').trim();"
+                            + "var tl=t.toLowerCase();"
+                            + "var h=(document.documentElement?document.documentElement.innerHTML:'').slice(0,200000);"
+                            + "var bad=tl.indexOf('checking browser')>=0||tl.indexOf('checking your browser')>=0"
+                            + "||tl.indexOf('just a moment')>=0||tl.indexOf('attention required')>=0"
+                            + "||tl.indexOf('one more step')>=0||tl.indexOf('security check')>=0"
+                            + "||tl.indexOf('ddos-guard')>=0||t.indexOf('\\u8bf7\\u7a0d\\u5019')>=0||t.indexOf('\\u7a0d\\u7b49')>=0"
+                            + "||h.indexOf('challenge-platform')>=0||h.indexOf('cf-turnstile')>=0"
+                            + "||h.indexOf('__cf_chl_')>=0||h.indexOf('Checking browser...')>=0;"
+                            + "if(bad)return 'waiting';"
+                            + "if(t.length>0&&t!==location.href&&t!==location.host)return 'passed';"
+                            + "var pre=document.querySelector('pre');"
+                            + "if(pre){var tx=(pre.textContent||'').trim();if(tx.startsWith('{')||tx.startsWith('['))return 'passed';}"
+                            + "return 'waiting';})()",
+                    value -> {
+                        if (finishedWithResult) return;
+                        if (value != null && value.contains("passed")) {
+                            completeSuccess();
+                        } else if (value == null || "null".equals(value)) {
+                            checkTitleFallback();
+                        } else {
+                            normalTitlePolls = 0;
+                        }
+                    });
+        } catch (Throwable ignored) {
+            checkTitleFallback();
+        }
+    }
+
+    private void checkTitleFallback() {
+        if (finishedWithResult || webView == null) return;
         try {
             String title = webView.getTitle();
+            String currentUrl = webView.getUrl();
             int progress = webView.getProgress();
-            boolean normalTitle = title != null && !title.trim().isEmpty()
-                    && !title.contains("Checking browser")
-                    && !title.contains("Just a moment")
-                    && !title.contains("Attention Required");
+            boolean normalTitle = !TextUtils.isEmpty(title) && !title.trim().isEmpty()
+                    && !title.equals(currentUrl)
+                    && !isChallengeTitle(title);
             if (normalTitle && progress >= 100) {
                 if (++normalTitlePolls >= 2) {
                     completeSuccess();
-                    return;
                 }
             } else {
                 normalTitlePolls = 0;
             }
         } catch (Throwable ignored) {
         }
-        try {
-            webView.evaluateJavascript(
-                    "(function(){var t=document.title||'';"
-                            + "var h=(document.documentElement?document.documentElement.innerHTML:'').slice(0,200000);"
-                            + "var bad=t.indexOf('Checking browser')>=0||t.indexOf('Just a moment')>=0"
-                            + "||t.indexOf('Attention Required')>=0"
-                            + "||h.indexOf('challenge-platform')>=0||h.indexOf('cf-turnstile')>=0"
-                            + "||h.indexOf('__cf_chl_')>=0||h.indexOf('Checking browser...')>=0;"
-                            + "return (t.length>0&&!bad)?'passed':'waiting';})()",
-                    value -> {
-                        if (!finishedWithResult && value != null && value.contains("passed")) {
-                            completeSuccess();
-                        }
-                    });
-        } catch (Throwable ignored) {
-        }
     }
 
     private boolean hasFreshClearance() {
         String currentUrl = null;
+        String title = null;
         try {
-            if (webView != null) currentUrl = webView.getUrl();
+            if (webView != null) {
+                currentUrl = webView.getUrl();
+                title = webView.getTitle();
+            }
         } catch (Throwable ignored) {}
         String merged = HViewerHttpClient.webViewCookies(currentUrl, targetUrl);
         String nowClearance = extractClearance(merged);
         if (!TextUtils.isEmpty(nowClearance)
                 && (TextUtils.isEmpty(initialClearance) || !nowClearance.equals(initialClearance))) {
-            return true;
+            return !isChallengeTitle(title);
         }
-        // Generic JS browser-check (non-Cloudflare, e.g. Zerochan): the check
-        // page sets some cookie then refreshes to the real page. Treat any
-        // cookie change plus a non-challenge title as passed.
-        if (merged == null || merged.equals(initialCookies)) return false;
-        String title = null;
-        try {
-            if (webView != null) title = webView.getTitle();
-        } catch (Throwable ignored) {}
-        return title == null || (!title.contains("Checking browser")
-                && !title.contains("Just a moment")
-                && !title.contains("Attention Required"));
+        return false;
     }
 
     private static String extractClearance(String cookieStr) {
@@ -233,8 +254,6 @@ public class CloudflareChallengeActivity extends BaseActivity {
         if (webView != null) {
             try {
                 webView.stopLoading();
-                webView.loadUrl("about:blank");
-                webView.destroy();
             } catch (Throwable ignored) {}
             webView = null;
         }

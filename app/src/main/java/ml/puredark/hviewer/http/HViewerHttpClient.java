@@ -247,20 +247,24 @@ public class HViewerHttpClient {
             if (uri.getScheme() == null || uri.getHost() == null) return;
             String origin = uri.getScheme() + "://" + uri.getHost();
             java.util.Set<String> set = challengedOrigins();
-            if (set.add(origin)) {
-                if (HViewerApplication.mContext != null) {
-                    HViewerApplication.mContext
-                            .getSharedPreferences("hviewer_http", android.content.Context.MODE_PRIVATE)
-                            .edit()
-                            .putStringSet(PREF_CHALLENGED_ORIGINS, new java.util.HashSet<>(set))
-                            .apply();
+            java.util.Set<String> snapshot = null;
+            synchronized (set) {
+                if (set.add(origin)) {
+                    snapshot = new java.util.HashSet<>(set);
                 }
+            }
+            if (snapshot != null && HViewerApplication.mContext != null) {
+                HViewerApplication.mContext
+                        .getSharedPreferences("hviewer_http", android.content.Context.MODE_PRIVATE)
+                        .edit()
+                        .putStringSet(PREF_CHALLENGED_ORIGINS, snapshot)
+                        .apply();
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static boolean isChallengedOrigin(String url) {
+    public static boolean isChallengedOrigin(String url) {
         try {
             android.net.Uri uri = android.net.Uri.parse(url);
             if (uri.getScheme() == null || uri.getHost() == null) return false;
@@ -342,6 +346,18 @@ public class HViewerHttpClient {
         return merged;
     }
 
+    private static final Runnable FLUSH_COOKIES_RUNNABLE = () -> {
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {
+        }
+    };
+
+    private static void scheduleCookieFlush() {
+        mHandler.removeCallbacks(FLUSH_COOKIES_RUNNABLE);
+        mHandler.postDelayed(FLUSH_COOKIES_RUNNABLE, 1500L);
+    }
+
     private static okhttp3.Interceptor cookieSyncInterceptor() {
         return chain -> {
             Request request = chain.request();
@@ -371,7 +387,7 @@ public class HViewerHttpClient {
                 if (!setCookies.isEmpty()) {
                     CookieManager cm = CookieManager.getInstance();
                     for (String sc : setCookies) cm.setCookie(request.url().toString(), sc);
-                    cm.flush();
+                    scheduleCookieFlush();
                 }
             } catch (Throwable ignored) {
             }
@@ -719,6 +735,9 @@ public class HViewerHttpClient {
                         return;
                     }
                     body = text;
+                }
+                if (res.isSuccessful()) {
+                    clearChallengeLaunches(res.request().url().toString());
                 }
                 mHandler.post(() -> onResponse(contentType, body));
             } catch (IOException e) {

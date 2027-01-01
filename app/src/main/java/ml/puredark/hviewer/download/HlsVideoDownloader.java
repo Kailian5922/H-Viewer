@@ -5,6 +5,7 @@ import android.webkit.CookieManager;
 
 import androidx.core.util.Pair;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -27,8 +28,11 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import ml.puredark.hviewer.HViewerApplication;
 import ml.puredark.hviewer.helpers.Logger;
+import ml.puredark.hviewer.helpers.WebViewHelper;
 import ml.puredark.hviewer.http.HViewerHttpClient;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -105,6 +109,18 @@ public class HlsVideoDownloader {
             .readTimeout(60, TimeUnit.SECONDS)
             .build();
 
+    private volatile Call activeCall;
+
+    public void cancelActiveCall() {
+        Call call = activeCall;
+        if (call != null) {
+            try {
+                call.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     public static boolean isHlsUrl(String url) {
         if (TextUtils.isEmpty(url)) return false;
         String lower = url.toLowerCase(Locale.ROOT);
@@ -144,10 +160,6 @@ public class HlsVideoDownloader {
         if (!hasReferer && !TextUtils.isEmpty(referer)) {
             builder.header("Referer", referer);
         }
-        if (!hasUa) {
-            builder.header("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
-        }
         try {
             String webCookie = CookieManager.getInstance().getCookie(url);
             if (!TextUtils.isEmpty(webCookie)) {
@@ -157,12 +169,26 @@ public class HlsVideoDownloader {
         if (!TextUtils.isEmpty(mergedCookie)) {
             builder.header("Cookie", mergedCookie);
         }
+        if ((mergedCookie != null && mergedCookie.contains("cf_clearance="))
+                || HViewerHttpClient.isChallengedOrigin(url)) {
+            String browserUa = WebViewHelper.browserUserAgent(HViewerApplication.mContext);
+            if (!TextUtils.isEmpty(browserUa)) {
+                builder.header("User-Agent", browserUa);
+                hasUa = true;
+            }
+        }
+        if (!hasUa) {
+            builder.header("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
+        }
         return builder.build();
     }
 
-    private static byte[] httpGetBytes(String url, String referer, List<Pair<String, String>> siteHeaders)
+    private byte[] httpGetBytes(String url, String referer, List<Pair<String, String>> siteHeaders)
             throws IOException {
-        try (Response resp = SHARED_CLIENT.newCall(buildRequest(url, referer, siteHeaders)).execute()) {
+        Call call = SHARED_CLIENT.newCall(buildRequest(url, referer, siteHeaders));
+        activeCall = call;
+        try (Response resp = call.execute()) {
             if (!resp.isSuccessful()) {
                 throw new IOException("HTTP " + resp.code());
             }
@@ -171,10 +197,14 @@ public class HlsVideoDownloader {
                 throw new IOException("Empty response body");
             }
             return body.bytes();
+        } finally {
+            if (activeCall == call) {
+                activeCall = null;
+            }
         }
     }
 
-    private static String httpGetString(String url, String referer, List<Pair<String, String>> siteHeaders)
+    private String httpGetString(String url, String referer, List<Pair<String, String>> siteHeaders)
             throws IOException {
         return new String(httpGetBytes(url, referer, siteHeaders), StandardCharsets.UTF_8);
     }
@@ -320,13 +350,19 @@ public class HlsVideoDownloader {
                 if (total == segments.size() && done > 0 && done <= total) {
                     if (parts.length >= 3) {
                         long length = Long.parseLong(parts[2]);
-                        if (tempFile.length() > length) {
-                            try (RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
-                                raf.setLength(length);
+                        if (tempFile.length() < length) {
+                            startIndex = 0;
+                        } else {
+                            if (tempFile.length() > length) {
+                                try (RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
+                                    raf.setLength(length);
+                                }
                             }
+                            startIndex = done;
                         }
+                    } else {
+                        startIndex = done;
                     }
-                    startIndex = done;
                 }
             } catch (Exception ignored) {
                 startIndex = 0;
@@ -344,70 +380,92 @@ public class HlsVideoDownloader {
         final long sessionStart = System.currentTimeMillis();
         long sessionBytes = 0L;
         long lastReport = 0L;
+        int lastCheckpointedDone = startIndex;
+        int completedSegments = startIndex;
         Map<String, byte[]> keyCache = new HashMap<>();
 
         reportProgress(listener, startIndex, segments.size(), resumedBytes, 0L, 0L);
 
-        try (OutputStream out = new FileOutputStream(tempFile, true)) {
-            for (int i = startIndex; i < segments.size(); i++) {
-                if (listener != null && listener.isCancelled()) {
-                    throw new HlsDownloadException("cancelled");
-                }
-                Segment seg = segments.get(i);
-                byte[] data = null;
-                IOException lastErr = null;
-                for (int attempt = 0; attempt < 3; attempt++) {
+        try (OutputStream out = new BufferedOutputStream(new FileOutputStream(tempFile, true), 64 * 1024)) {
+            try {
+                for (int i = startIndex; i < segments.size(); i++) {
                     if (listener != null && listener.isCancelled()) {
                         throw new HlsDownloadException("cancelled");
                     }
-                    try {
-                        byte[] raw = httpGetBytes(seg.url, referer, siteHeaders);
-                        if (seg.keyUri != null) {
-                            byte[] key = keyCache.get(seg.keyUri);
-                            if (key == null) {
-                                key = httpGetBytes(seg.keyUri, referer, siteHeaders);
-                                if (key.length != 16) {
-                                    throw new HlsDownloadException("AES-128 密钥长度异常：" + key.length);
-                                }
-                                keyCache.put(seg.keyUri, key);
-                            }
-                            data = decryptAes128(raw, key, seg.iv);
-                        } else {
-                            data = raw;
-                        }
-                        break;
-                    } catch (IOException e) {
-                        lastErr = e;
-                        try { Thread.sleep(500L * (attempt + 1)); } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
+                    Segment seg = segments.get(i);
+                    byte[] data = null;
+                    IOException lastErr = null;
+                    for (int attempt = 0; attempt < 3; attempt++) {
+                        if (listener != null && listener.isCancelled()) {
                             throw new HlsDownloadException("cancelled");
                         }
+                        try {
+                            byte[] raw = httpGetBytes(seg.url, referer, siteHeaders);
+                            if (seg.keyUri != null) {
+                                byte[] key = keyCache.get(seg.keyUri);
+                                if (key == null) {
+                                    key = httpGetBytes(seg.keyUri, referer, siteHeaders);
+                                    if (key.length != 16) {
+                                        throw new HlsDownloadException("AES-128 密钥长度异常：" + key.length);
+                                    }
+                                    keyCache.put(seg.keyUri, key);
+                                }
+                                data = decryptAes128(raw, key, seg.iv);
+                            } else {
+                                data = raw;
+                            }
+                            break;
+                        } catch (IOException e) {
+                            lastErr = e;
+                            if (listener != null && listener.isCancelled()) {
+                                throw new HlsDownloadException("cancelled");
+                            }
+                            try { Thread.sleep(500L * (attempt + 1)); } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                throw new HlsDownloadException("cancelled");
+                            }
+                        }
+                    }
+                    if (data == null) {
+                        ml.puredark.hviewer.helpers.AppLog.append("hls",
+                                "segment final failure " + (i + 1) + "/" + segments.size()
+                                        + " initMap=" + seg.isInitMap
+                                        + " encrypted=" + (seg.keyUri != null)
+                                        + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(seg.url)
+                                        + " " + (lastErr != null
+                                                ? lastErr.getClass().getSimpleName() + ": "
+                                                        + lastErr.getMessage() : "unknown"));
+                        throw lastErr != null ? lastErr : new IOException("Segment download failed");
+                    }
+                    out.write(data);
+                    sessionBytes += data.length;
+                    completedSegments = i + 1;
+                    long totalWritten = resumedBytes + sessionBytes;
+                    if (completedSegments % 5 == 0 || completedSegments == segments.size()) {
+                        out.flush();
+                        writeText(idxFile, completedSegments + "/" + segments.size() + "/" + totalWritten);
+                        lastCheckpointedDone = completedSegments;
+                    }
+
+                    long now = System.currentTimeMillis();
+                    if (now - lastReport >= 250L || completedSegments == segments.size()) {
+                        lastReport = now;
+                        long elapsed = Math.max(1L, now - sessionStart);
+                        long speedBps = sessionBytes * 1000L / elapsed;
+                        long estimatedTotal = (completedSegments > 0)
+                                ? (totalWritten * segments.size() / completedSegments) : 0L;
+                        reportProgress(listener, completedSegments, segments.size(),
+                                totalWritten, estimatedTotal, speedBps);
                     }
                 }
-                if (data == null) {
-                    ml.puredark.hviewer.helpers.AppLog.append("hls",
-                            "segment final failure " + (i + 1) + "/" + segments.size()
-                                    + " initMap=" + seg.isInitMap
-                                    + " encrypted=" + (seg.keyUri != null)
-                                    + " url=" + ml.puredark.hviewer.helpers.AppLog.safeUrl(seg.url)
-                                    + " " + (lastErr != null
-                                            ? lastErr.getClass().getSimpleName() + ": "
-                                                    + lastErr.getMessage() : "unknown"));
-                    throw lastErr != null ? lastErr : new IOException("Segment download failed");
-                }
-                out.write(data);
-                out.flush();
-                sessionBytes += data.length;
-                long totalWritten = resumedBytes + sessionBytes;
-                writeText(idxFile, (i + 1) + "/" + segments.size() + "/" + totalWritten);
-
-                long now = System.currentTimeMillis();
-                if (now - lastReport >= 250L || i + 1 == segments.size()) {
-                    lastReport = now;
-                    long elapsed = Math.max(1L, now - sessionStart);
-                    long speedBps = sessionBytes * 1000L / elapsed;
-                    long estimatedTotal = (i + 1 > 0) ? (totalWritten * segments.size() / (i + 1)) : 0L;
-                    reportProgress(listener, i + 1, segments.size(), totalWritten, estimatedTotal, speedBps);
+            } finally {
+                if (completedSegments > lastCheckpointedDone && completedSegments < segments.size()) {
+                    try {
+                        out.flush();
+                        writeText(idxFile, completedSegments + "/" + segments.size()
+                                + "/" + (resumedBytes + sessionBytes));
+                    } catch (IOException ignored) {
+                    }
                 }
             }
         }
