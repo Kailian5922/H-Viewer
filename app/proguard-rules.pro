@@ -51,21 +51,13 @@
 -dontwarn org.slf4j.impl.StaticLoggerBinder
 
 # ---------------------------------------------------------------------------
-# Networking & DNS (OkHttp, Okio, HttpDns)
+# Networking (OkHttp, Okio)
 # ---------------------------------------------------------------------------
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 -dontwarn okhttp3.**
 -keep class okio.** { *; }
 -dontwarn okio.**
--keep class com.sina.util.dnscache.** { *; }
-
-# ---------------------------------------------------------------------------
-# Analytics (Umeng)
-# ---------------------------------------------------------------------------
--keep class com.umeng.** { *; }
--keep public class * extends com.umeng.**
--dontwarn com.umeng.**
 
 # ---------------------------------------------------------------------------
 # QR Scanning (Google Code Scanner / ML Kit + ZXing fallback)
@@ -84,14 +76,7 @@
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 
-# ---------------------------------------------------------------------------
-# Bundled email jars (commons-email / JavaMail reflection handlers) & optional JDK refs
-# ---------------------------------------------------------------------------
--keep class org.apache.** { *; }
--dontwarn org.apache.**
--keep class com.sun.mail.** { *; }
--dontwarn com.sun.mail.**
-
+# Optional JDK / third-party refs
 -dontwarn java.beans.**
 -dontwarn com.fasterxml.jackson.**
 -dontwarn org.json.**

@@ -31,7 +31,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import android.animation.Animator;
-import com.umeng.analytics.MobclickAgent;
 
 import ml.puredark.hviewer.R;
 import ml.puredark.hviewer.download.DownloadService;
@@ -71,8 +70,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     //允许退出当前Activity
     private boolean allowExit = true;
 
-    //是否开始页面统计
-    private boolean analyze = true;
     private int lastOffset;
 
     // Thin shadow line on the entering/exiting page's left edge during
@@ -211,10 +208,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
                 receiverRegistered = false;
             }
         }
-    }
-
-    protected void setAnalyze(boolean analyze) {
-        this.analyze = analyze;
     }
 
     public boolean isInOneHandMode() {
@@ -368,10 +361,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     public void onResume() {
         super.onResume();
-        if (analyze) {
-            MobclickAgent.onPageStart(this.getClass().getSimpleName());
-            MobclickAgent.onResume(this);
-        }
         if (!receiverRegistered && receiver != null) {
             IntentFilter downloadIntentFilter = new IntentFilter();
             downloadIntentFilter.addAction(DownloadService.ON_START);
@@ -422,10 +411,6 @@ public class BaseActivity extends SwipeBackActivity implements AppBarLayout.OnOf
     @Override
     public void onPause() {
         super.onPause();
-        if (analyze) {
-            MobclickAgent.onPageEnd(this.getClass().getSimpleName());
-            MobclickAgent.onPause(this);
-        }
         unregisterDownloadReceiver();
         if (appBar != null)
             appBar.removeOnOffsetChangedListener(this);

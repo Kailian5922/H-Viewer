@@ -17,7 +17,6 @@ import com.jayway.jsonpath.spi.json.GsonJsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
 import com.jayway.jsonpath.spi.mapper.GsonMappingProvider;
 import com.jayway.jsonpath.spi.mapper.MappingProvider;
-import com.umeng.analytics.MobclickAgent;
 
 import java.util.EnumSet;
 import java.util.Set;
@@ -101,10 +100,6 @@ public class HViewerApplication extends SwipeBackApplication {
         ml.puredark.hviewer.http.CoilSetup.INSTANCE.init(this);
 
         searchHistoryHolder = new SearchHistoryHolder(this);
-
-        MobclickAgent.setScenarioType(this, MobclickAgent.EScenarioType.E_UM_NORMAL);
-        MobclickAgent.openActivityDurationTrack(false);
-        MobclickAgent.setCatchUncaughtExceptions(false);
 
         CrashHandler crashHandler = CrashHandler.getInstance();
         //注册crashHandler

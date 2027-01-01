@@ -23,8 +23,6 @@ import android.webkit.WebViewClient;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.util.Pair;
 
-import com.umeng.analytics.MobclickAgent;
-
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -872,7 +870,6 @@ public class CollectionActivity extends BaseActivity {
                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("url", url));
                 showSnackBar("没有可调用的浏览器，网址已复制到剪贴板");
             }
-            MobclickAgent.onEvent(HViewerApplication.mContext, "SwitchToBrowser");
         } else {
             showSnackBar("网址为空！");
         }
@@ -1098,7 +1095,6 @@ public class CollectionActivity extends BaseActivity {
                 }
             }
         });
-        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     private void createGroupAndFavor(final String rawTitle) {
@@ -1132,7 +1128,6 @@ public class CollectionActivity extends BaseActivity {
                 }
             }
         });
-        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     private void favor() {
@@ -1181,7 +1176,6 @@ public class CollectionActivity extends BaseActivity {
                 }
             }
         });
-        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     private void download() {

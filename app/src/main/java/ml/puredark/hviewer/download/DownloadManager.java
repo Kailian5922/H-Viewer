@@ -10,8 +10,6 @@ import android.os.IBinder;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.core.util.Pair;
 
-import com.umeng.analytics.MobclickAgent;
-
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -211,8 +209,6 @@ public class DownloadManager {
         synchronized (TASKS_LOCK) {
             ensureTasksLoadedLocked().add(task);
         }
-        // 统计添加下载次数
-        MobclickAgent.onEvent(HViewerApplication.mContext, "DownloadTaskCreated");
         if (!isDownloading())
             startDownload(task);
         return true;

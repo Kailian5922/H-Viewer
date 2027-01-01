@@ -18,8 +18,6 @@ import android.webkit.WebViewClient;
 
 import androidx.core.util.Pair;
 
-import com.umeng.analytics.MobclickAgent;
-
 import org.json.JSONObject;
 
 import java.io.UnsupportedEncodingException;
@@ -1550,7 +1548,6 @@ public class MainActivity extends BaseActivity {
                 }
                 updateHasMore();
                 composeController.setCollections(collectionList);
-                MobclickAgent.onEvent(HViewerApplication.mContext, "LoadCollections");
             });
         });
     }

@@ -106,11 +106,9 @@ android {
     productFlavors {
         coolapk {
             dimension "channel"
-            manifestPlaceholders = [UMENG_CHANNEL_VALUE: "coolapk"]
         }
         github {
             dimension "channel"
-            manifestPlaceholders = [UMENG_CHANNEL_VALUE: "github"]
         }
         // full: built-in WARP/VLESS proxy (native libs in src/full/jniLibs)
         full {
@@ -185,12 +183,8 @@ dependencies {
     implementation 'io.coil-kt.coil3:coil-network-okhttp:3.1.0'
     implementation 'io.coil-kt.coil3:coil-gif:3.1.0'
 
-    // umeng analytics
-    implementation 'com.umeng.analytics:analytics:6.1.4'
-
-    // http & dns
+    // http
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation project(':httpdns')
 
     // format, gson, jsoup, etc
     implementation 'com.google.code.gson:gson:2.10.1'

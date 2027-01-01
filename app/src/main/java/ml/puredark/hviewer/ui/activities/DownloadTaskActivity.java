@@ -14,8 +14,6 @@ import androidx.core.content.FileProvider;
 import androidx.core.util.Pair;
 import androidx.documentfile.provider.DocumentFile;
 
-import com.umeng.analytics.MobclickAgent;
-
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -486,7 +484,6 @@ public class DownloadTaskActivity extends BaseActivity {
                 if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("url", url));
                 showSnackBar("没有可调用的浏览器，网址已复制到剪贴板");
             }
-            MobclickAgent.onEvent(HViewerApplication.mContext, "SwitchToBrowser");
         } else {
             showSnackBar("网址为空！");
         }
@@ -696,7 +693,6 @@ public class DownloadTaskActivity extends BaseActivity {
                 }
             }
         });
-        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     private void createGroupAndFavor(final String rawTitle) {
@@ -731,7 +727,6 @@ public class DownloadTaskActivity extends BaseActivity {
                 }
             }
         });
-        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     private void favor() {
@@ -782,7 +777,6 @@ public class DownloadTaskActivity extends BaseActivity {
                 }
             }
         });
-        MobclickAgent.onEvent(HViewerApplication.mContext, "FavorCollection");
     }
 
     @Override

@@ -20,8 +20,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import com.umeng.analytics.MobclickAgent;
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -1120,7 +1118,6 @@ public class DownloadService extends Service {
         task.collection.gid = 0;
         updateTaskInDb(task);
         sendAppBroadcast(new Intent(ON_COMPLETE));
-        MobclickAgent.onEvent(mContext, "DownloadTaskCompleted");
         try {
             String[] pathParts = splitTaskPath(task.path);
             FileHelper.createFileIfNotExist("detail.txt", pathParts[0], pathParts[1]);
