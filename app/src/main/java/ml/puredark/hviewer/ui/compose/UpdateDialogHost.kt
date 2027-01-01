@@ -162,4 +162,51 @@ object UpdateDialogHost {
         }
         return dialog
     }
+
+    @JvmStatic
+    fun showAnnouncement(activity: Activity, message: String, onDismiss: Runnable): Dialog {
+        val (dialog, view) = hostDialog(activity)
+        var notified = false
+        fun notifyDismissed() {
+            if (!notified) {
+                notified = true
+                onDismiss.run()
+            }
+        }
+        dialog.setOnDismissListener { notifyDismissed() }
+        view.setContent {
+            HViewerTheme {
+                FloatingSheetContent(title = "公告", onDismiss = { dialog.dismiss() }) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = HViewerTheme.extendedColors.oiFill,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .height(220.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
+                    SheetFooterButtons(
+                        confirmText = "知道了",
+                        showCancel = false,
+                        onCancel = { dialog.dismiss() },
+                        onConfirm = { dialog.dismiss() },
+                    )
+                }
+            }
+        }
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            dialog.show()
+        }
+        return dialog
+    }
 }

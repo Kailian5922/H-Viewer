@@ -42,6 +42,7 @@ import okhttp3.ConnectionPool;
 import okhttp3.Dispatcher;
 import okhttp3.Dns;
 import okhttp3.FormBody;
+import okhttp3.Headers;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
@@ -559,6 +560,11 @@ public class HViewerHttpClient {
                     void onResponse(String contentType, Object body) {
                         if (callback != null) callback.onSuccess(contentType, body);
                     }
+
+                    @Override
+                    void onHeaders(Headers headers) {
+                        if (callback != null) callback.onResponseHeaders(headers);
+                    }
                 });
                 return call;
             } catch (IllegalArgumentException e) {
@@ -692,6 +698,11 @@ public class HViewerHttpClient {
         void onSuccess(String contentType, Object result);
 
         void onFailure(HttpError error);
+
+        // Optional: response headers, delivered on the UI thread before
+        // onSuccess. Default no-op so existing callers are unaffected.
+        default void onResponseHeaders(Headers headers) {
+        }
     }
 
     // UI Thread Handler
@@ -704,6 +715,9 @@ public class HViewerHttpClient {
 
         abstract void onResponse(String contentType, Object body);
 
+        void onHeaders(Headers headers) {
+        }
+
         @Override
         public void onFailure(Call call, final IOException e) {
             AppLog.error("HViewerHttpClient", "onFailure", e);
@@ -713,6 +727,8 @@ public class HViewerHttpClient {
         @Override
         public void onResponse(Call call, Response response) {
             try (Response res = response) {
+                final Headers headers = res.headers();
+                mHandler.post(() -> onHeaders(headers));
                 final String contentType = res.header("Content-Type");
                 final Object body;
                 if (contentType != null && contentType.contains("image")) {

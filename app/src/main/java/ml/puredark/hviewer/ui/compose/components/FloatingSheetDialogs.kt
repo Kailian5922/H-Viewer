@@ -134,6 +134,7 @@ fun SheetFooterButtons(
     cancelText: String = "取消",
     confirmText: String = "确认",
     destructive: Boolean = false,
+    showCancel: Boolean = true,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -146,7 +147,7 @@ fun SheetFooterButtons(
     ) {
         val cancelInteraction = remember { MutableInteractionSource() }
         val confirmInteraction = remember { MutableInteractionSource() }
-        Surface(
+        if (showCancel) Surface(
             shape = RoundedCornerShape(50),
             color = ext.oiFill,
             modifier = Modifier

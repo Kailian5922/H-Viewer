@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import ml.puredark.hviewer.BuildConfig;
 import ml.puredark.hviewer.beans.MarketSiteCategory;
 import ml.puredark.hviewer.beans.MarketSource;
 import ml.puredark.hviewer.beans.Site;
@@ -33,8 +34,10 @@ import ml.puredark.hviewer.helpers.AppLog;
 import ml.puredark.hviewer.helpers.Logger;
 import ml.puredark.hviewer.http.HViewerHttpClient;
 import ml.puredark.hviewer.ui.compose.MarketComposeHost;
+import ml.puredark.hviewer.ui.compose.UpdateDialogHost;
 import ml.puredark.hviewer.utils.SharedPreferencesUtil;
 import okhttp3.Call;
+import okhttp3.Headers;
 
 import static ml.puredark.hviewer.ui.fragments.SettingFragment.KEY_PREF_MODE_R18_ENABLED;
 
@@ -51,6 +54,8 @@ public class MarketActivity extends BaseActivity {
     private boolean getting = false;
     private int sourceGeneration = 0;
     private Call currentSourceCall = null;
+    private boolean announcementShown = false;
+    private static final String KEY_ANNOUNCEMENT_READ_ID = "market_announcement_read_id";
 
     private void ensureHoldersOnBg() {
         if (siteHolder == null) siteHolder = new SiteHolder(this);
@@ -213,7 +218,21 @@ public class MarketActivity extends BaseActivity {
         Logger.d("MarketActivity", "getSitesFromSource: " + source.jsonUrl);
         final boolean modeR18Enabled = Boolean.TRUE.equals(
                 SharedPreferencesUtil.getData(this, KEY_PREF_MODE_R18_ENABLED, false));
-        currentSourceCall = HViewerHttpClient.getCall(source.jsonUrl, null, false, new HViewerHttpClient.OnResponseListener() {
+        final boolean officialSource = UrlConfig.ourMarketUrl.equals(source.jsonUrl);
+        List<Pair<String, String>> headers = null;
+        if (officialSource) {
+            headers = new ArrayList<>();
+            headers.add(new Pair<>("X-App-Version", BuildConfig.VERSION_NAME));
+            headers.add(new Pair<>("X-App-Flavor", BuildConfig.HAS_PROXY ? "full" : "lite"));
+        }
+        currentSourceCall = HViewerHttpClient.getCall(source.jsonUrl, headers, false, new HViewerHttpClient.OnResponseListener() {
+            @Override
+            public void onResponseHeaders(Headers responseHeaders) {
+                if (!officialSource || responseHeaders == null) return;
+                if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
+                maybeShowAnnouncement(responseHeaders);
+            }
+
             @Override
             public void onSuccess(String contentType, Object result) {
                 if (gen != sourceGeneration || isFinishing() || isDestroyed()) return;
@@ -285,6 +304,29 @@ public class MarketActivity extends BaseActivity {
                     if (error != null) toast(error.getErrorString());
                 });
             }
+        });
+    }
+
+
+    private void maybeShowAnnouncement(Headers responseHeaders) {
+        if (announcementShown) return;
+        String encoded = responseHeaders.get("X-App-Announcement");
+        String id = responseHeaders.get("X-App-Announcement-Id");
+        if (encoded == null || encoded.isEmpty() || id == null || id.isEmpty()) return;
+        Object readId = SharedPreferencesUtil.getData(this, KEY_ANNOUNCEMENT_READ_ID, "");
+        if (id.equals(readId)) return;
+        final String message;
+        try {
+            message = java.net.URLDecoder.decode(encoded, "UTF-8");
+        } catch (Exception e) {
+            return;
+        }
+        if (message.isEmpty()) return;
+        announcementShown = true;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            UpdateDialogHost.showAnnouncement(this, message, () ->
+                    SharedPreferencesUtil.saveData(this, KEY_ANNOUNCEMENT_READ_ID, id));
         });
     }
 
